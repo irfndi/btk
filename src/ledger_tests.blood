@@ -1,0 +1,14 @@
+namespace btk.tests
+
+/// A property test: `blood test` runs seeds 0-7 and shrinks any failing input to a small one.
+test "saving tokens never over-claims" (seed: u64, mut random: std.Tape) {
+    let before = random.pick(100_000u64)
+    let after = random.pick(100_000u64)
+    let saved = btk.ledger.saved(before, after)
+    assert saved <= before
+    if before >= after {
+        assert saved == before - after
+    } else {
+        assert saved == 0u64
+    }
+}

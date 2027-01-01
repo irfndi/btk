@@ -1,0 +1,14 @@
+namespace btk
+
+/// The one entry point: every BTK layer runs behind this binary.
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let command: Option<str> = if args.len() > 0u64 { .Some(args[0u64].clone()) } else { .None }
+    let reply = cli.route(command)
+    if reply.code == 0u8 {
+        std.sys.Stdio.write_out(reply.text)?
+    } else {
+        std.sys.Stdio.eprintln(reply.text)
+    }
+    reply.code
+}

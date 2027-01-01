@@ -1,0 +1,11 @@
+.blood/
+/dist/
+/btk
+*.exe
+*.dll
+*.dylib
+*.pdb
+*.lib
+*.o
+*.obj
+*.k2
