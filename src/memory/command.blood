@@ -1,0 +1,477 @@
+namespace btk.memory
+
+@derive(std.Json)
+pub struct ContextPayload {
+    pub budget: u64,
+    pub tokens: u64,
+    pub count: u64,
+    pub items: Vec<Record>,
+}
+
+@derive(std.Json)
+pub struct SearchPayload {
+    pub query: str,
+    pub budget: u64,
+    pub tokens: u64,
+    pub count: u64,
+    pub items: Vec<Record>,
+}
+
+fn memory_usage() -> btk.cli.Reply {
+    btk.cli.Reply {
+        text: "usage: btk memory <add|search|list|export|prune|ingest|merge> [flags]\n  add <text> [--kind k] [--tags a,b] [--harness h] [--session s] [--ttl n]\n  search <query> [--budget n] [--json]\n  list [--kind k] [--limit n]\n  export [--format jsonl] [--out file]\n  prune [--older-than <span>]\n  ingest [--harness h] [--path p] [--since t]\n  merge <a.db> <b.db> [--out c.db]\n",
+        code: 2u8,
+    }
+}
+
+fn context_usage() -> btk.cli.Reply {
+    btk.cli.Reply {
+        text: "usage: btk context [--budget n] [--harness h] [--session s] [--json]\n       btk context checkpoint [--session s] [--harness h]\n       btk context handoff [--session s] [--out file]\n       btk context resume [--session s]\n",
+        code: 2u8,
+    }
+}
+
+fn flag_value(args: [str], name: str) -> Option<str> {
+    let prefix = "${name}="
+    for i in 0..args.len() {
+        let a = args[i]
+        if a == name && i + 1u64 < args.len() {
+            return .Some(args[i + 1u64].clone())
+        }
+        if a.starts_with(prefix) {
+            return .Some(a[name.len() + 1u64..a.len()].clone())
+        }
+    }
+    .None
+}
+
+fn has_flag(args: [str], name: str) -> bool {
+    for a in args {
+        if a == name || a.starts_with("${name}=") {
+            return true
+        }
+    }
+    false
+}
+
+fn positionals(args: [str], value_flags: Vec<str>) -> Vec<str> {
+    let out = Vec.new()
+    let i = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a.starts_with("--") {
+            let takes_value = false
+            for f in value_flags {
+                if a == f {
+                    takes_value = true
+                }
+            }
+            if takes_value {
+                i += 2u64
+            } else {
+                i += 1u64
+            }
+        } else {
+            out.push(a.clone())
+            i += 1u64
+        }
+    }
+    out
+}
+
+fn join_words(words: Vec<str>, start: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let i = start
+    while i < words.len() {
+        if !out.is_empty() {
+            out.push_byte(32u8)
+        }
+        out.push_str(words[i].clone())
+        i += 1u64
+    }
+    try { out.to_str()? } catch { _ => "".clone() }
+}
+
+fn parse_budget(args: [str]) -> Result<u64, btk.cli.Reply> {
+    match flag_value(args, "--budget") {
+        .Some(v) => {
+            let n = std.num.parse_u64(v.trim()) catch {
+                _ => return .Err(btk.cli.Reply { text: "btk: invalid --budget value '$v'\n", code: 2u8 })
+            }
+            .Ok(n)
+        },
+        .None => .Ok(DEFAULT_BUDGET),
+    }
+}
+
+fn latest_session(records: Vec<Record>) -> str {
+    let best = "default".clone()
+    let best_ts = -1i64
+    for i in 0..records.len() {
+        let r = records[i].clone()
+        if !r.source_session.is_empty() && r.ts > best_ts {
+            best = r.source_session.clone()
+            best_ts = r.ts
+        }
+    }
+    best
+}
+
+fn scope_records(records: Vec<Record>, harness: Option<str>, session: Option<str>) -> Vec<Record> {
+    let out = Vec.new()
+    for i in 0..records.len() {
+        let r = records[i].clone()
+        let pass = true
+        match harness {
+            .Some(h) => {
+                if !h.is_empty() && r.source_harness != h {
+                    pass = false
+                }
+            },
+            .None => (),
+        }
+        match session {
+            .Some(s) => {
+                if !s.is_empty() && r.source_session != s {
+                    pass = false
+                }
+            },
+            .None => (),
+        }
+        if pass {
+            out.push(r)
+        }
+    }
+    out
+}
+
+fn run_add(rest: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let val_flags = ["--kind".clone(), "--tags".clone(), "--harness".clone(), "--session".clone(), "--ttl".clone(), "--ts".clone()].to_vec()
+    let pos = positionals(rest, val_flags)
+    if pos.len() == 0u64 {
+        return memory_usage()
+    }
+    let text = join_words(pos, 0u64)
+    if text.trim().is_empty() {
+        return memory_usage()
+    }
+    let kind = match flag_value(rest, "--kind") {
+        .Some(k) => k.trim().clone(),
+        .None => "note".clone(),
+    }
+    if !valid_kind(kind) {
+        return btk.cli.Reply { text: "btk memory: invalid kind '$kind' (fact|decision|observation|note|handoff)\n", code: 2u8 }
+    }
+    let tags = flag_value(rest, "--tags").unwrap_or("".clone())
+    let harness = flag_value(rest, "--harness").unwrap_or("user".clone())
+    let session = flag_value(rest, "--session").unwrap_or("".clone())
+    let ttl = 0i64
+    match flag_value(rest, "--ttl") {
+        .Some(v) => {
+            ttl = std.num.parse_i64(v.trim()) catch {
+                _ => return btk.cli.Reply { text: "btk memory: invalid --ttl value '$v'\n", code: 2u8 }
+            }
+            if ttl < 0i64 {
+                return btk.cli.Reply { text: "btk memory: --ttl must be non-negative\n", code: 2u8 }
+            }
+        },
+        .None => (),
+    }
+    let ts = btk.core.clock.now_secs()
+    match flag_value(rest, "--ts") {
+        .Some(v) => {
+            ts = std.num.parse_i64(v.trim()) catch {
+                _ => return btk.cli.Reply { text: "btk memory: invalid --ts value '$v'\n", code: 2u8 }
+            }
+        },
+        .None => (),
+    }
+    let record = sealed(ts, kind, text, tags, harness, session, ttl)
+    let short = record.fingerprint[0u64..12u64].clone()
+    let single = Vec.new()
+    single.push(record)
+    let path = default_path()
+    match save_at(path, single) {
+        .Ok(_) => btk.cli.Reply { text: "added ${kind} ($short)\n", code: 0u8 },
+        .Err(msg) => btk.cli.Reply { text: "btk memory: $msg\n", code: 1u8 },
+    }
+}
+
+fn run_search(rest: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let val_flags = ["--budget".clone(), "--harness".clone(), "--session".clone()].to_vec()
+    let pos = positionals(rest, val_flags)
+    let query = join_words(pos, 0u64)
+    let budget = match parse_budget(rest) {
+        .Ok(b) => b,
+        .Err(reply) => return reply,
+    }
+    let now = btk.core.clock.now_secs()
+    let harness = flag_value(rest, "--harness")
+    let session = flag_value(rest, "--session")
+    let all = scope_records(load(), harness, session)
+    let hits = search_records(all, query, now)
+    let picked = select_for_budget(hits, budget)
+    let block = render_records(picked)
+    if has_flag(rest, "--json") {
+        let payload = SearchPayload {
+            query: query.clone(),
+            budget: budget,
+            tokens: btk.core.tokens.estimate(block),
+            count: picked.len(),
+            items: picked.clone(),
+        }
+        return btk.cli.Reply { text: "${std.json.encode(payload)}\n", code: 0u8 }
+    }
+    btk.cli.Reply { text: block, code: 0u8 }
+}
+
+fn run_list(rest: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs } {
+    let val_flags = ["--kind".clone(), "--limit".clone()].to_vec()
+    let _pos = positionals(rest, val_flags)
+    let kind_filter = flag_value(rest, "--kind")
+    let limit = 50u64
+    match flag_value(rest, "--limit") {
+        .Some(v) => {
+            limit = std.num.parse_u64(v.trim()) catch {
+                _ => return btk.cli.Reply { text: "btk memory: invalid --limit value '$v'\n", code: 2u8 }
+            }
+        },
+        .None => (),
+    }
+    let records = load()
+    let out = std.bytes.Bytes.new()
+    let shown = 0u64
+    for i in 0..records.len() {
+        if shown >= limit {
+            break
+        }
+        let r = records[i].clone()
+        match kind_filter {
+            .Some(k) => {
+                if r.kind != k {
+                    continue
+                }
+            },
+            .None => (),
+        }
+        let text = one_line(clamp_bytes(r.text.trim(), 120u64))
+        let fp = if r.fingerprint.len() >= 8u64 { r.fingerprint[0u64..8u64].clone() } else { r.fingerprint.clone() }
+        out.push_str("${r.ts} ${r.kind} $fp ${text}")
+        if !r.tags.is_empty() {
+            out.push_str(" [${r.tags}]")
+        }
+        out.push_byte(10u8)
+        shown += 1u64
+    }
+    let text = try { out.to_str()? } catch { _ => "".clone() }
+    btk.cli.Reply { text: text, code: 0u8 }
+}
+
+fn run_export(rest: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs } {
+    let val_flags = ["--format".clone(), "--out".clone()].to_vec()
+    let _pos = positionals(rest, val_flags)
+    match flag_value(rest, "--format") {
+        .Some(f) => {
+            if f != "jsonl" {
+                return btk.cli.Reply { text: "btk memory: unsupported --format '$f' (jsonl)\n", code: 2u8 }
+            }
+        },
+        .None => (),
+    }
+    let records = load()
+    let out = std.bytes.Bytes.new()
+    for i in 0..records.len() {
+        let r = records[i].clone()
+        out.push_str(std.json.encode(r))
+        out.push_byte(10u8)
+    }
+    let text = try { out.to_str()? } catch { _ => "".clone() }
+    match flag_value(rest, "--out") {
+        .Some(path) => {
+            let wrote: Result<(), std.sys.IoError> = try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? }
+            match wrote {
+                .Ok(_) => btk.cli.Reply { text: "wrote ${records.len()} record(s) to $path\n", code: 0u8 },
+                .Err(e) => btk.cli.Reply { text: "btk memory: cannot write $path: $e\n", code: 1u8 },
+            }
+        },
+        .None => btk.cli.Reply { text: text, code: 0u8 },
+    }
+}
+
+fn run_prune(rest: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let now = btk.core.clock.now_secs()
+    let cutoff: Option<i64> = .None
+    match flag_value(rest, "--older-than") {
+        .Some(spec) => {
+            match btk.ledger.parse_since(spec, now) {
+                .Some(ts) => cutoff = .Some(ts),
+                .None => return btk.cli.Reply { text: "btk memory: invalid --older-than value '$spec'\n", code: 2u8 },
+            }
+        },
+        .None => (),
+    }
+    let deleted = prune_at(default_path(), cutoff, now)
+    btk.cli.Reply { text: "pruned $deleted record(s)\n", code: 0u8 }
+}
+
+fn run_ingest(rest: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let now = btk.core.clock.now_secs()
+    let harness = flag_value(rest, "--harness")
+    let path = flag_value(rest, "--path")
+    let since: Option<i64> = .None
+    match flag_value(rest, "--since") {
+        .Some(spec) => {
+            match btk.ledger.parse_since(spec, now) {
+                .Some(ts) => since = .Some(ts),
+                .None => return btk.cli.Reply { text: "btk memory: invalid --since value '$spec'\n", code: 2u8 },
+            }
+        },
+        .None => (),
+    }
+    let stats = ingest(path, harness, since, default_path())
+    btk.cli.Reply {
+        text: "ingested ${stats.files} file(s): ${stats.lines} line(s), ${stats.malformed} malformed, ${stats.items} item(s), ${stats.records} record(s)\n",
+        code: 0u8,
+    }
+}
+
+fn run_merge(rest: [str]) -> btk.cli.Reply needs { std.sys.Fs, std.sys.Clock } {
+    let val_flags = ["--out".clone()].to_vec()
+    let pos = positionals(rest, val_flags)
+    if pos.len() < 2u64 {
+        return memory_usage()
+    }
+    let a = pos[0u64].clone()
+    let b = pos[1u64].clone()
+    let out = flag_value(rest, "--out").unwrap_or(a.clone())
+    match merge_dbs(a, b, out.clone()) {
+        .Ok(n) => btk.cli.Reply { text: "merged $n record(s) into $out\n", code: 0u8 },
+        .Err(msg) => btk.cli.Reply { text: "btk memory: $msg\n", code: 1u8 },
+    }
+}
+
+fn run_memory(rest: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if rest.len() == 0u64 {
+        return memory_usage()
+    }
+    let sub = rest[0u64]
+    let tail = rest[1u64..]
+    match sub {
+        "add" => run_add(tail),
+        "search" => run_search(tail),
+        "list" => run_list(tail),
+        "export" => run_export(tail),
+        "prune" => run_prune(tail),
+        "ingest" => run_ingest(tail),
+        "merge" => run_merge(tail),
+        other => btk.cli.Reply { text: "btk memory: unknown subcommand '$other'\n", code: 2u8 },
+    }
+}
+
+fn run_context_block(rest: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let budget = match parse_budget(rest) {
+        .Ok(b) => b,
+        .Err(reply) => return reply,
+    }
+    let now = btk.core.clock.now_secs()
+    let harness = flag_value(rest, "--harness")
+    let session = flag_value(rest, "--session")
+    let ranked = rank_for_context(load(), harness, session, now)
+    let picked = select_for_budget(ranked, budget)
+    let block = render_records(picked)
+    if has_flag(rest, "--json") {
+        let payload = ContextPayload {
+            budget: budget,
+            tokens: btk.core.tokens.estimate(block),
+            count: picked.len(),
+            items: picked.clone(),
+        }
+        return btk.cli.Reply { text: "${std.json.encode(payload)}\n", code: 0u8 }
+    }
+    btk.cli.Reply { text: block, code: 0u8 }
+}
+
+fn run_checkpoint(rest: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let now = btk.core.clock.now_secs()
+    let records = load()
+    let harness = flag_value(rest, "--harness")
+    let session = match flag_value(rest, "--session") {
+        .Some(s) => s,
+        .None => latest_session(records),
+    }
+    let scoped = scope_records(records, harness.clone(), .Some(session.clone()))
+    let doc = checkpoint_doc(session, scoped, now)
+    let harness_label = match harness {
+        .Some(h) => h,
+        .None => "memory".clone(),
+    }
+    let rec = sealed(now, "handoff", doc, "checkpoint", harness_label, session, 0i64)
+    let short = rec.fingerprint[0u64..12u64].clone()
+    let single = Vec.new()
+    single.push(rec)
+    match save_at(default_path(), single) {
+        .Ok(_) => btk.cli.Reply { text: "checkpoint written ($short)\n", code: 0u8 },
+        .Err(msg) => btk.cli.Reply { text: "btk context: $msg\n", code: 1u8 },
+    }
+}
+
+fn run_handoff(rest: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let now = btk.core.clock.now_secs()
+    let harness = flag_value(rest, "--harness")
+    let session = flag_value(rest, "--session")
+    let records = load()
+    let doc = handoff_doc(session.clone(), harness.clone(), records, now)
+    let session_label = session.unwrap_or("all".clone())
+    let harness_label = harness.unwrap_or("memory".clone())
+    let rec = sealed(now, "handoff", doc.clone(), "handoff", harness_label, session_label, 0i64)
+    let single = Vec.new()
+    single.push(rec)
+    let _saved: Result<u64, str> = save_at(default_path(), single)
+    match flag_value(rest, "--out") {
+        .Some(path) => {
+            let wrote: Result<(), std.sys.IoError> = try { std.sys.Fs.write_atomic(path, std.bytes.of_str(doc))? }
+            match wrote {
+                .Ok(_) => btk.cli.Reply { text: "wrote handoff to $path\n", code: 0u8 },
+                .Err(e) => btk.cli.Reply { text: "btk context: cannot write $path: $e\n", code: 1u8 },
+            }
+        },
+        .None => btk.cli.Reply { text: doc, code: 0u8 },
+    }
+}
+
+fn run_resume(rest: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let session = flag_value(rest, "--session")
+    let records = load()
+    match latest_handoff(records.clone(), session.clone()) {
+        .Some(r) => btk.cli.Reply { text: r.text.clone(), code: 0u8 },
+        .None => {
+            let now = btk.core.clock.now_secs()
+            let doc = handoff_doc(session, .None, records, now)
+            btk.cli.Reply { text: doc, code: 0u8 }
+        },
+    }
+}
+
+fn run_context(rest: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if rest.len() > 0u64 {
+        match rest[0u64] {
+            "checkpoint" => return run_checkpoint(rest[1u64..]),
+            "handoff" => return run_handoff(rest[1u64..]),
+            "resume" => return run_resume(rest[1u64..]),
+            _ => (),
+        }
+    }
+    run_context_block(rest)
+}
+
+/// The memory layer entry point: `btk memory ...` and `btk context ...`.
+pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if args.len() == 0u64 {
+        return memory_usage()
+    }
+    match args[0u64] {
+        "memory" => run_memory(args[1u64..]),
+        "context" => run_context(args[1u64..]),
+        other => btk.cli.Reply { text: "btk: unknown memory command '$other'\n", code: 2u8 },
+    }
+}

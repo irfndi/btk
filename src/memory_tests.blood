@@ -1,0 +1,373 @@
+namespace btk.memorytests
+
+fn run_shell(script: str) -> (u8, str, str) needs { std.sys.Process, std.sys.Env } {
+    let output = std.sys.Process.run_status(std.sys.shell_command(script)) catch {
+        _ => return (255u8, "".clone(), "spawn failed".clone())
+    }
+    let code = match output.status {
+        std.sys.Exit.Code { code } => code,
+        _ => 254u8,
+    }
+    (code, output.stdout.clone(), output.stderr.clone())
+}
+
+fn test_binary(tmp_path: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match std.sys.Env.var("BTK_TEST_BIN") {
+        .Some(p) => return .Ok(p),
+        .None => (),
+    }
+    let local = "./btk"
+    let present = std.sys.Fs.exists(local) catch { _ => false }
+    if present {
+        return .Ok(local.clone())
+    }
+    let built = std.path.join(tmp_path, "btk-test-bin")
+    let output = std.sys.Process.run_status(std.sys.shell_command("blood build -o $built")) catch {
+        _ => return .Err("blood build could not run".clone())
+    }
+    let ok = match output.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        _ => false,
+    }
+    if ok {
+        .Ok(built)
+    } else {
+        .Err("blood build failed".clone())
+    }
+}
+
+fn pick_kind(n: u64) -> str {
+    let kinds = ["fact", "decision", "observation", "note", "handoff"]
+    kinds[n % 5u64].clone()
+}
+
+fn pick_tags(n: u64) -> str {
+    let tags = ["", "user", "error,observation", "path", "decision,user"]
+    tags[n % 5u64].clone()
+}
+
+fn pick_text(a: u64, b: u64) -> str {
+    let words = [
+        "use sqlite",
+        "fix the tests",
+        "src/memory/store.blood",
+        "decision: newest ts wins",
+        "Error: failed blood test",
+        "email alice@example.com",
+    ]
+    let w1 = words[a % 6u64].clone()
+    let w2 = words[b % 6u64].clone()
+    "$w1 $w2"
+}
+
+fn random_records(mut random: std.Tape) -> Vec<btk.memory.Record> {
+    let out = Vec.new()
+    let count = random.pick(5u64)
+    for _i in 0..count {
+        let ts = random.pick(5u64).to_i64()
+        let kind = pick_kind(random.pick(5u64))
+        let text = pick_text(random.pick(6u64), random.pick(6u64))
+        let tags = pick_tags(random.pick(5u64))
+        out.push(btk.memory.build(ts, kind, text, tags, "claude-code", "s1", 0i64))
+    }
+    out
+}
+
+fn digest(records: Vec<btk.memory.Record>) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..records.len() {
+        out.push_str(btk.memory.canonical(records[i]))
+        out.push_byte(10u8)
+    }
+    try { out.to_str()? } catch { _ => "".clone() }
+}
+
+fn make_opencode_fixture(path: str) needs { std.sys.Fs } {
+    let opened: Result<bsqlite.Database, bsqlite.Error> = try { bsqlite.Database.open_rw(path)? }
+    let db = match opened {
+        .Ok(d) => d,
+        .Err(_) => return,
+    }
+    defer bsqlite.Database.close(move db)
+    let schema = """
+CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT, time_created INTEGER);
+CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT);
+CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT);
+"""
+    let _s = db.exec(schema) catch { _ => return }
+    let msg_user: Vec<bsqlite.OwnedVal> = [
+        bsqlite.OwnedVal.Text(std.bytes.of_str("m1".clone())),
+        bsqlite.OwnedVal.Text(std.bytes.of_str("ses-oc-1".clone())),
+        bsqlite.OwnedVal.Int(1767088800i64),
+        bsqlite.OwnedVal.Text(std.bytes.of_str(r#"{"role":"user"}"#.clone())),
+    ]
+    let _m1 = db.exec_params("INSERT INTO message VALUES (?,?,?,?)", msg_user.view_of()) catch { _ => 0i64 }
+    let part_one: Vec<bsqlite.OwnedVal> = [
+        bsqlite.OwnedVal.Text(std.bytes.of_str("p1".clone())),
+        bsqlite.OwnedVal.Text(std.bytes.of_str("m1".clone())),
+        bsqlite.OwnedVal.Text(std.bytes.of_str("ses-oc-1".clone())),
+        bsqlite.OwnedVal.Int(1767088800i64),
+        bsqlite.OwnedVal.Text(std.bytes.of_str(r#"{"type":"text","text":"We decided to keep the merge rule newest ts wins in src/memory/record.blood"}"#.clone())),
+    ]
+    let _p1 = db.exec_params("INSERT INTO part VALUES (?,?,?,?,?)", part_one.view_of()) catch { _ => 0i64 }
+    let part_two: Vec<bsqlite.OwnedVal> = [
+        bsqlite.OwnedVal.Text(std.bytes.of_str("p2".clone())),
+        bsqlite.OwnedVal.Text(std.bytes.of_str("m1".clone())),
+        bsqlite.OwnedVal.Text(std.bytes.of_str("ses-oc-1".clone())),
+        bsqlite.OwnedVal.Int(1767088860i64),
+        bsqlite.OwnedVal.Text(std.bytes.of_str(r#"{"type":"tool","tool":"bash","state":{"status":"error","input":{"command":"blood check"},"output":"Error: memory store type mismatch"}}"#.clone())),
+    ]
+    let _p2 = db.exec_params("INSERT INTO part VALUES (?,?,?,?,?)", part_two.view_of()) catch { _ => 0i64 }
+}
+
+test "memory merge is commutative, idempotent and associative" (seed: u64, mut random: std.Tape) {
+    let a = random_records(mut random)
+    let b = random_records(mut random)
+    let c = random_records(mut random)
+    let ab = btk.memory.merge_records(a.clone(), b.clone())
+    let ba = btk.memory.merge_records(b.clone(), a.clone())
+    assert digest(ab.clone()) == digest(ba)
+    let aa = btk.memory.merge_records(a.clone(), a.clone())
+    let empty = Vec.new()
+    let a_sorted = btk.memory.merge_records(a.clone(), empty)
+    assert digest(aa) == digest(a_sorted)
+    let bc = btk.memory.merge_records(b.clone(), c.clone())
+    let left = btk.memory.merge_records(ab.clone(), c.clone())
+    let right = btk.memory.merge_records(a.clone(), bc)
+    assert digest(left) == digest(right)
+}
+
+test "newest timestamp wins on conflicting records" {
+    let older = btk.memory.build(100i64, "fact", "same text", "a", "claude-code", "s", 0i64)
+    let newer = btk.memory.build(200i64, "decision", "same text", "b", "codex", "s", 0i64)
+    let a = Vec.new()
+    a.push(older.clone())
+    let b = Vec.new()
+    b.push(newer.clone())
+    let merged = btk.memory.merge_records(a, b)
+    assert merged.len() == 1u64
+    let rec = merged[0u64].clone()
+    assert rec.ts == 200i64
+    assert rec.kind == "decision"
+}
+
+test "JSONL ingest never crashes on random input" (seed: u64, mut random: std.Tape) {
+    let alphabet = [
+        "{",
+        "}",
+        "[",
+        "]",
+        "\"",
+        ":",
+        ",",
+        "1",
+        "a",
+        " ",
+        "type",
+        "message",
+        "role",
+        "user",
+        "content",
+        "null",
+        "\n",
+    ]
+    let out = std.bytes.Bytes.new()
+    let lines = random.pick(6u64)
+    for _i in 0..lines {
+        let n = random.pick(40u64)
+        for _j in 0..n {
+            let idx = random.pick(17u64)
+            out.push_str(alphabet[idx])
+        }
+        out.push_byte(10u8)
+    }
+    let text = try { out.to_str()? } catch { _ => "".clone() }
+    let items = Vec.new()
+    let (nlines, _malformed) = btk.memory.parse_jsonl_text(text, "claude-code", "sess", mut items)
+    assert nlines <= 128u64
+    let valid = r#"{"type":"user","message":{"role":"user","content":"remember src/memory/store.blood"},"timestamp":"2026-12-30T10:00:00Z","sessionId":"s-rand"}"#
+    let items2 = Vec.new()
+    let (l2, m2) = btk.memory.parse_jsonl_text(valid, "claude-code", "sess", mut items2)
+    assert l2 == 1u64
+    assert m2 == 0u64
+    assert items2.len() >= 1u64
+}
+
+test "redaction never leaks a fake secret" (seed: u64, mut random: std.Tape) {
+    let tail = random.pick(1_000_000_000u64)
+    let num = random.pick(1_000_000_000u64)
+    let secret = "sk-fake$tail"
+    let email = "user$num@example.com"
+    let raw = "token $secret mail $email home /home/person/project"
+    let clean = btk.core.redact.text_with(raw, "/home/person")
+    let rec = btk.memory.build(1i64, "note", clean, "", "", "", 0i64)
+    assert !rec.text.contains(secret)
+    assert !rec.text.contains(email)
+    assert !rec.text.contains("/home/person")
+    assert rec.text.contains("[REDACTED]")
+    assert rec.text.contains("[email]")
+}
+
+test "context block never exceeds its token budget" (seed: u64, mut random: std.Tape) {
+    let records = random_records(mut random)
+    let budget = random.pick(120u64)
+    let block = btk.memory.render_block(records.clone(), budget)
+    assert btk.core.tokens.estimate(block) <= budget
+    if budget == 0u64 {
+        assert block.is_empty()
+    }
+}
+
+test "memory e2e: ingest, search, context budget, export, prune and fail-open" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-mem")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let bin = match test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let fixture = "tests/fixtures/memory/claude-session.jsonl"
+    let (ic, iout, _) = run_shell("BTK_HOME=$home $bin memory ingest --path $fixture --harness claude-code")
+    assert ic == 0u8
+    assert iout.contains("1 malformed")
+    assert iout.contains("record(s)")
+    let oc = tmp.join("opencode.db")?
+    make_opencode_fixture(oc)
+    let (oc_code, oout, _) = run_shell("BTK_HOME=$home $bin memory ingest --path $oc")
+    assert oc_code == 0u8
+    assert oout.contains("1 file(s)")
+
+    let (sc, sout, _) = run_shell("BTK_HOME=$home $bin memory search merge --budget 200 --json")
+    assert sc == 0u8
+    assert sout.contains("\"query\":\"merge\"")
+    assert sout.contains("newest ts wins")
+
+    let (ac, aout, _) = run_shell("BTK_HOME=$home $bin memory add 'Use budget-safe context injection' --kind fact --tags budget,inject --session s2 --harness codex")
+    assert ac == 0u8
+    assert aout.contains("added fact")
+
+    let (lc, lout, _) = run_shell("BTK_HOME=$home $bin memory list --limit 50")
+    assert lc == 0u8
+    assert lout.contains("budget-safe context injection")
+    assert !lout.contains("sk-1234567890abcdef")
+    assert !lout.contains("alice@example.com")
+    assert lout.contains("[REDACTED]")
+    assert lout.contains("[email]")
+
+    let (z0, zout, _) = run_shell("BTK_HOME=$home $bin context --budget 0")
+    assert z0 == 0u8
+    assert zout.trim().is_empty()
+    let (b1, bout1, _) = run_shell("BTK_HOME=$home $bin context --budget 60")
+    assert b1 == 0u8
+    assert bout1.len() <= 240u64
+    let (b2, bout2, _) = run_shell("BTK_HOME=$home $bin context --budget 200")
+    assert b2 == 0u8
+    assert bout2.contains("## BTK memory")
+    assert bout2.len() <= 800u64
+    let (jc, jout, _) = run_shell("BTK_HOME=$home $bin context --budget 300 --json")
+    assert jc == 0u8
+    assert jout.contains("\"budget\":300")
+    assert jout.contains("\"items\"")
+
+    let (ec, eout, _) = run_shell("BTK_HOME=$home $bin memory export --format jsonl")
+    assert ec == 0u8
+    assert eout.contains("\"fingerprint\"")
+    assert !eout.contains("sk-1234567890abcdef")
+    assert !eout.contains("alice@example.com")
+
+    let (pc, pout, _) = run_shell("BTK_HOME=$home $bin memory prune --older-than 1d")
+    assert pc == 0u8
+    assert pout.contains("pruned")
+    let (lc2, lout2, _) = run_shell("BTK_HOME=$home $bin memory list")
+    assert lc2 == 0u8
+    assert lout2.contains("budget-safe context injection")
+
+    let _w = run_shell("printf 'not a sqlite database' > $home/memory.db")
+    let (fc, fout, _) = run_shell("BTK_HOME=$home $bin memory list")
+    assert fc == 0u8
+    assert fout.trim().is_empty()
+    let (fc2, fout2, _) = run_shell("BTK_HOME=$home $bin context --budget 100")
+    assert fc2 == 0u8
+    assert fout2.trim().is_empty()
+    }
+}
+
+test "checkpoint to resume round trip across invocations" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-mem-ckpt")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let bin = match test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let (ic, _, _) = run_shell("BTK_HOME=$home $bin memory ingest --path tests/fixtures/memory/claude-session.jsonl --harness claude-code")
+    assert ic == 0u8
+    let (cc, cout, _) = run_shell("BTK_HOME=$home $bin context checkpoint --session claude-sess-1")
+    assert cc == 0u8
+    assert cout.contains("checkpoint written")
+    let (rc, rout, _) = run_shell("BTK_HOME=$home $bin context resume --session claude-sess-1")
+    assert rc == 0u8
+    assert rout.contains("# BTK checkpoint")
+    assert rout.contains("newest ts wins")
+    let handoff_file = tmp.join("handoff.md")?
+    let (hc, hout, _) = run_shell("BTK_HOME=$home $bin context handoff --out $handoff_file")
+    assert hc == 0u8
+    assert hout.contains("wrote handoff")
+    let (rc2, rout2, _) = run_shell("BTK_HOME=$home $bin context resume")
+    assert rc2 == 0u8
+    assert rout2.contains("# BTK handoff")
+    assert rout2.contains("We decided to use newest ts wins")
+    }
+}
+
+test "memory merge is order-independent across stores" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-mem-merge")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home_a = tmp.join("a")?
+    let home_b = tmp.join("b")?
+    let bin = match test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let (a1, _, _) = run_shell("BTK_HOME=$home_a $bin memory add 'shared fact text' --kind fact --ts 100")
+    assert a1 == 0u8
+    let (a2, _, _) = run_shell("BTK_HOME=$home_a $bin memory add 'only in a' --kind note --ts 100")
+    assert a2 == 0u8
+    let (b1, _, _) = run_shell("BTK_HOME=$home_b $bin memory add 'shared fact text' --kind decision --ts 200")
+    assert b1 == 0u8
+    let (b2, _, _) = run_shell("BTK_HOME=$home_b $bin memory add 'only in b' --kind fact --ts 150")
+    assert b2 == 0u8
+    let out1 = tmp.join("out1.db")?
+    let out2 = tmp.join("out2.db")?
+    let (m1, _, _) = run_shell("$bin memory merge $home_a/memory.db $home_b/memory.db --out $out1")
+    assert m1 == 0u8
+    let (m2, _, _) = run_shell("$bin memory merge $home_b/memory.db $home_a/memory.db --out $out2")
+    assert m2 == 0u8
+    let r1 = btk.memory.load_at(out1)
+    let r2 = btk.memory.load_at(out2)
+    assert digest(r1.clone()) == digest(r2)
+    assert r1.len() == 3u64
+    let found_newer = false
+    for i in 0..r1.len() {
+        let rec = r1[i].clone()
+        if rec.text == "shared fact text" {
+            if rec.ts == 200i64 && rec.kind == "decision" {
+                found_newer = true
+            }
+        }
+    }
+    assert found_newer
+    }
+}

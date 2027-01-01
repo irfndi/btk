@@ -1,0 +1,431 @@
+namespace btk.memory
+
+/// Default token budget for `btk context` and `btk memory search`.
+pub const DEFAULT_BUDGET: u64 = 600u64
+
+fn one_line(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let bytes: [u8] = s
+    for b in bytes {
+        if b == 10u8 || b == 13u8 || b == 9u8 {
+            out.push_byte(32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    try { out.to_str()? } catch { _ => s.clone() }
+}
+
+fn clamp_bytes(s: str, max_bytes: u64) -> str {
+    let bytes: [u8] = s
+    if bytes.len <= max_bytes {
+        return s.clone()
+    }
+    let end = max_bytes
+    while end > 0u64 && !s.is_char_boundary(end) {
+        end -= 1u64
+    }
+    s[0u64..end].clone()
+}
+
+/// Split a query into unique lowercase terms.
+pub fn query_terms(query: str) -> Vec<str> {
+    let out = Vec.new()
+    let seen = std.Set.new<str>()
+    for part in query.split(" ") {
+        let t = std.text.ascii_lower_str(part.trim()).clone()
+        if !t.is_empty() && seen.insert(t.clone()) {
+            out.push(t)
+        }
+    }
+    out
+}
+
+/// Relevance score of one record for the query terms: term hits in text, tags and kind.
+pub fn score_record(r: Record, terms: Vec<str>) -> i64 {
+    let text_l = std.text.ascii_lower_str(r.text).clone()
+    let tags_l = std.text.ascii_lower_str(r.tags).clone()
+    let kind_l = std.text.ascii_lower_str(r.kind).clone()
+    let score = 0i64
+    for i in 0..terms.len() {
+        let t = terms[i].clone()
+        if text_l.contains(t.clone()) {
+            score += 10i64
+        }
+        if tags_l.contains(t.clone()) {
+            score += 5i64
+        }
+        if kind_l == t {
+            score += 3i64
+        }
+    }
+    score
+}
+
+@derive(Eq, Show)
+struct Scored {
+    score: i64,
+    record: Record,
+}
+
+fn compare_scored(a: Scored, b: Scored) -> std.Ordering {
+    if a.score > b.score {
+        return .Less
+    }
+    if a.score < b.score {
+        return .Greater
+    }
+    if a.record.ts > b.record.ts {
+        return .Less
+    }
+    if a.record.ts < b.record.ts {
+        return .Greater
+    }
+    order_by_str(a.record.fingerprint, b.record.fingerprint)
+}
+
+/// Search records, newest/relevant first. Expired TTL records are dropped. An empty query
+/// returns every live record by recency.
+pub fn search_records(records: Vec<Record>, query: str, now: i64) -> Vec<Record> {
+    let terms = query_terms(query)
+    let scored = Vec.new()
+    for i in 0..records.len() {
+        let r = records[i].clone()
+        if expired(r, now) {
+            continue
+        }
+        let sc = if terms.len() == 0u64 { 1i64 } else { score_record(r, terms) }
+        if sc > 0i64 {
+            scored.push(Scored { score: sc, record: r })
+        }
+    }
+    scored.sort_by { a, b => compare_scored(a, b) }
+    let out = Vec.new()
+    for s in scored {
+        out.push(s.record.clone())
+    }
+    out
+}
+
+fn kind_priority(kind: str) -> i64 {
+    match kind {
+        "handoff" => 50i64,
+        "decision" => 40i64,
+        "fact" => 30i64,
+        "observation" => 20i64,
+        _ => 10i64,
+    }
+}
+
+fn compare_context(a: Scored, b: Scored) -> std.Ordering {
+    if a.score > b.score {
+        return .Less
+    }
+    if a.score < b.score {
+        return .Greater
+    }
+    if a.record.ts > b.record.ts {
+        return .Less
+    }
+    if a.record.ts < b.record.ts {
+        return .Greater
+    }
+    order_by_str(a.record.fingerprint, b.record.fingerprint)
+}
+
+/// Order records for session-start injection: handoffs and decisions first, then facts,
+/// observations and notes; records from the given session are boosted. Expired TTLs dropped.
+pub fn rank_for_context(
+    records: Vec<Record>,
+    harness: Option<str>,
+    session: Option<str>,
+    now: i64,
+) -> Vec<Record> {
+    let scored = Vec.new()
+    for i in 0..records.len() {
+        let r = records[i].clone()
+        if expired(r, now) {
+            continue
+        }
+        let pass = true
+        match harness {
+            .Some(h) => {
+                if !h.is_empty() && r.source_harness != h {
+                    pass = false
+                }
+            },
+            .None => (),
+        }
+        match session {
+            .Some(s) => {
+                if !s.is_empty() && r.source_session != s {
+                    pass = false
+                }
+            },
+            .None => (),
+        }
+        if !pass {
+            continue
+        }
+        let score = kind_priority(r.kind)
+        match session {
+            .Some(s) => {
+                if !s.is_empty() && r.source_session == s {
+                    score += 100i64
+                }
+            },
+            .None => (),
+        }
+        scored.push(Scored { score: score, record: r })
+    }
+    scored.sort_by { a, b => compare_context(a, b) }
+    let out = Vec.new()
+    for s in scored {
+        out.push(s.record.clone())
+    }
+    out
+}
+
+/// One compact markdown line per record: `- [kind] text (tags; session)`.
+pub fn record_line(r: Record) -> str {
+    let text = one_line(clamp_bytes(r.text.trim(), 300u64))
+    let suffix = "".clone()
+    if !r.tags.is_empty() {
+        suffix = "${suffix}tags: ${r.tags}"
+    }
+    if !r.source_session.is_empty() {
+        if !suffix.is_empty() {
+            suffix = "${suffix}; "
+        }
+        suffix = "${suffix}session: ${r.source_session}"
+    }
+    if suffix.is_empty() {
+        "- [${r.kind}] $text".clone()
+    } else {
+        "- [${r.kind}] $text ($suffix)".clone()
+    }
+}
+
+const BLOCK_HEADER: str = "## BTK memory\n"
+
+/// Pick the highest-ranked records that fit the token budget together with the block header.
+pub fn select_for_budget(records: Vec<Record>, budget_tokens: u64) -> Vec<Record> {
+    let out = Vec.new()
+    if budget_tokens == 0u64 {
+        return out
+    }
+    let max_bytes = budget_tokens * 4u64
+    let used = BLOCK_HEADER.len()
+    if used > max_bytes {
+        return out
+    }
+    for i in 0..records.len() {
+        let r = records[i].clone()
+        let line = record_line(r.clone())
+        let cost = line.len() + 1u64
+        if used + cost <= max_bytes {
+            out.push(r)
+            used += cost
+        }
+    }
+    out
+}
+
+/// Render an already-selected record list as one compact markdown block.
+pub fn render_records(records: Vec<Record>) -> str {
+    if records.len() == 0u64 {
+        return "".clone()
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str(BLOCK_HEADER)
+    for i in 0..records.len() {
+        let line = record_line(records[i].clone())
+        out.push_str(line)
+        out.push_byte(10u8)
+    }
+    try { out.to_str()? } catch { _ => "".clone() }
+}
+
+/// Render a budgeted context block: its token estimate is always `<= budget_tokens`.
+pub fn render_block(records: Vec<Record>, budget_tokens: u64) -> str {
+    if budget_tokens == 0u64 {
+        return "".clone()
+    }
+    let max_bytes = budget_tokens * 4u64
+    if BLOCK_HEADER.len() > max_bytes {
+        return clamp_bytes(BLOCK_HEADER, max_bytes)
+    }
+    let picked = select_for_budget(records, budget_tokens)
+    render_records(picked)
+}
+
+fn format_ts(ts: i64) -> str {
+    if ts <= 0i64 {
+        return "unknown".clone()
+    }
+    let t = std.time.Timestamp { ns: ts * 1_000_000_000i64 }
+    std.time.format_rfc3339(t)
+}
+
+fn append_section(mut out: std.bytes.Bytes, title: str, items: Vec<Record>, limit: u64) {
+    if items.len() == 0u64 {
+        return
+    }
+    out.push_str("\n### ${title}\n")
+    let n = 0u64
+    for i in 0..items.len() {
+        if n >= limit {
+            break
+        }
+        out.push_str(record_line(items[i].clone()))
+        out.push_byte(10u8)
+        n += 1u64
+    }
+}
+
+/// Build the pre-compact checkpoint summary for a session: counts plus the most important
+/// decisions, facts, observations and notes. Deterministic given the same records.
+pub fn checkpoint_doc(session: str, records: Vec<Record>, now: i64) -> str {
+    let facts = Vec.new()
+    let decisions = Vec.new()
+    let observations = Vec.new()
+    let notes = Vec.new()
+    let handoffs = Vec.new()
+    for i in 0..records.len() {
+        let r = records[i].clone()
+        if expired(r, now) {
+            continue
+        }
+        match r.kind {
+            "fact" => facts.push(r),
+            "decision" => decisions.push(r),
+            "observation" => observations.push(r),
+            "handoff" => handoffs.push(r),
+            _ => notes.push(r),
+        }
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("# BTK checkpoint\n\n")
+    out.push_str("session: ${session}\n")
+    out.push_str("generated: ${format_ts(now)}\n")
+    out.push_str("counts: fact=${facts.len()} decision=${decisions.len()} observation=${observations.len()} note=${notes.len()} handoff=${handoffs.len()}\n")
+    append_section(mut out, "Decisions", decisions, 20u64)
+    append_section(mut out, "Facts", facts, 20u64)
+    append_section(mut out, "Observations", observations, 30u64)
+    append_section(mut out, "Notes", notes, 20u64)
+    append_section(mut out, "Handoffs", handoffs, 5u64)
+    let text = try { out.to_str()? } catch { _ => "".clone() }
+    clamp_bytes(text, 8000u64)
+}
+
+fn filter_session(records: Vec<Record>, session: Option<str>) -> Vec<Record> {
+    let out = Vec.new()
+    for i in 0..records.len() {
+        let r = records[i].clone()
+        let pass = true
+        match session {
+            .Some(s) => {
+                if !s.is_empty() && r.source_session != s {
+                    pass = false
+                }
+            },
+            .None => (),
+        }
+        if pass {
+            out.push(r)
+        }
+    }
+    out
+}
+
+/// Build the self-contained handoff document: one markdown file a fresh session or a different
+/// harness can read to resume. It carries the latest checkpoint plus the live records.
+pub fn handoff_doc(
+    session: Option<str>,
+    harness: Option<str>,
+    records: Vec<Record>,
+    now: i64,
+) -> str {
+    let session_label = match session {
+        .Some(s) => if s.is_empty() { "all".clone() } else { s.clone() },
+        .None => "all".clone(),
+    }
+    let harness_label = match harness {
+        .Some(h) => if h.is_empty() { "any".clone() } else { h.clone() },
+        .None => "any".clone(),
+    }
+    let scoped = filter_session(records, session)
+    let ranked = rank_for_context(scoped, harness, .None, now)
+    let out = std.bytes.Bytes.new()
+    out.push_str("# BTK handoff\n\n")
+    out.push_str("session: ${session_label}\n")
+    out.push_str("harness: ${harness_label}\n")
+    out.push_str("generated: ${format_ts(now)}\n")
+    out.push_str("records: ${ranked.len()}\n")
+    let facts = Vec.new()
+    let decisions = Vec.new()
+    let observations = Vec.new()
+    let notes = Vec.new()
+    let handoffs = Vec.new()
+    for i in 0..ranked.len() {
+        let r = ranked[i].clone()
+        match r.kind {
+            "fact" => facts.push(r),
+            "decision" => decisions.push(r),
+            "observation" => observations.push(r),
+            "handoff" => handoffs.push(r),
+            _ => notes.push(r),
+        }
+    }
+    append_section(mut out, "Latest checkpoint", handoffs, 3u64)
+    append_section(mut out, "Decisions", decisions, 30u64)
+    append_section(mut out, "Facts", facts, 30u64)
+    append_section(mut out, "Observations", observations, 40u64)
+    append_section(mut out, "Notes", notes, 30u64)
+    let text = try { out.to_str()? } catch { _ => "".clone() }
+    clamp_bytes(text, 16000u64)
+}
+
+fn handoff_newer(cand: Record, cur: Record) -> bool {
+    if cand.ts != cur.ts {
+        return cand.ts > cur.ts
+    }
+    let cand_full = has_tag(cand.tags, "handoff")
+    let cur_full = has_tag(cur.tags, "handoff")
+    if cand_full != cur_full {
+        return cand_full
+    }
+    str_order(cand.fingerprint, cur.fingerprint) > 0i32
+}
+
+/// Latest stored handoff/checkpoint document, optionally scoped to one session.
+pub fn latest_handoff(records: Vec<Record>, session: Option<str>) -> Option<Record> {
+    let newest: Option<Record> = .None
+    for i in 0..records.len() {
+        let r = records[i].clone()
+        if r.kind != "handoff" {
+            continue
+        }
+        let pass = true
+        match session {
+            .Some(s) => {
+                if !s.is_empty() && r.source_session != s {
+                    pass = false
+                }
+            },
+            .None => (),
+        }
+        if !pass {
+            continue
+        }
+        match newest {
+            .Some(cur) => {
+                if handoff_newer(r, cur) {
+                    newest = .Some(r)
+                }
+            },
+            .None => newest = .Some(r),
+        }
+    }
+    newest
+}

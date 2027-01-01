@@ -1,0 +1,1038 @@
+namespace btk.memory
+
+/// One durable item extracted from a transcript, before redaction/fingerprinting.
+@derive(Eq, Show)
+pub struct Item {
+    pub ts: i64,
+    pub kind: str,
+    pub text: str,
+    pub tags: str,
+    pub session: str,
+    pub harness: str,
+}
+
+/// Totals for one ingest run.
+@derive(Eq, Show)
+pub struct IngestStats {
+    pub files: u64,
+    pub lines: u64,
+    pub malformed: u64,
+    pub items: u64,
+    pub records: u64,
+    pub written: u64,
+}
+
+pub fn empty_stats() -> IngestStats {
+    IngestStats { files: 0u64, lines: 0u64, malformed: 0u64, items: 0u64, records: 0u64, written: 0u64 }
+}
+
+fn clamp_text(s: str, max_bytes: u64) -> str {
+    let trimmed = s.trim()
+    let bytes: [u8] = trimmed
+    if bytes.len <= max_bytes {
+        return trimmed.clone()
+    }
+    let end = max_bytes
+    while end > 0u64 && !trimmed.is_char_boundary(end) {
+        end -= 1u64
+    }
+    trimmed[0u64..end].clone()
+}
+
+fn looks_decision(s: str) -> bool {
+    let l = std.text.ascii_lower_str(s).clone()
+    l.contains("decision:") || l.contains("decided to") || l.contains("we decided")
+        || l.contains("we will use") || l.contains("we'll use") || l.contains("agreed to")
+        || l.contains("chose to") || l.contains("chosen approach") || l.contains("must use")
+}
+
+fn looks_error(s: str) -> bool {
+    let l = std.text.ascii_lower_str(s).clone()
+    l.contains("error") || l.contains("failed") || l.contains("traceback")
+        || l.contains("exception") || l.contains("panic") || l.contains("fatal")
+}
+
+fn push_item(mut items: Vec<Item>, ts: i64, kind: str, text: str, tags: str, session: str, harness: str) {
+    let clean = clamp_text(text, 4000u64)
+    if clean.is_empty() {
+        return
+    }
+    items.push(Item {
+        ts: ts,
+        kind: clamp_kind(kind),
+        text: clean,
+        tags: normalize_tags(tags),
+        session: session.clone(),
+        harness: harness.clone(),
+    })
+}
+
+fn is_path_byte(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+        || b == 47u8 || b == 92u8 || b == 46u8 || b == 95u8 || b == 45u8 || b == 126u8
+        || b == 43u8 || b == 64u8 || b == 44u8
+}
+
+fn trim_path_token(tok: str) -> str {
+    let bytes: [u8] = tok
+    let start = 0u64
+    let end = bytes.len
+    while start < end {
+        let b = bytes[start]
+        if b == 40u8 || b == 91u8 || b == 123u8 || b == 60u8 || b == 34u8 || b == 39u8 || b == 96u8 {
+            start += 1u64
+        } else {
+            break
+        }
+    }
+    while end > start {
+        let b = bytes[end - 1u64]
+        if b == 41u8 || b == 93u8 || b == 125u8 || b == 62u8 || b == 34u8 || b == 39u8 || b == 96u8
+            || b == 46u8 || b == 44u8 || b == 59u8 || b == 58u8 || b == 33u8 || b == 63u8 {
+            end -= 1u64
+        } else {
+            break
+        }
+    }
+    tok[start..end].clone()
+}
+
+fn last_segment(tok: str) -> str {
+    let bytes: [u8] = tok
+    let at = bytes.len
+    for i in 0..bytes.len {
+        let idx = bytes.len - 1u64 - i
+        if bytes[idx] == 47u8 || bytes[idx] == 92u8 {
+            at = idx + 1u64
+            break
+        }
+    }
+    tok[at..bytes.len].clone()
+}
+
+fn path_prefix_ok(tok: str) -> bool {
+    tok.starts_with("/") || tok.starts_with("./") || tok.starts_with("../")
+        || tok.starts_with("~/") || tok.starts_with("src/") || tok.starts_with("tests/")
+        || tok.starts_with("docs/") || tok.starts_with("corpus/") || tok.starts_with("scripts/")
+        || tok.starts_with("research/") || tok.starts_with("verify/") || tok.starts_with(".github/")
+        || tok.starts_with("home/") || tok.starts_with("tmp/") || tok.starts_with("workspace/")
+        || tok.starts_with("usr/") || tok.starts_with("var/") || tok.starts_with("opt/")
+}
+
+fn looks_like_path(tok: str) -> bool {
+    if tok.len() < 3u64 || tok.len() > 512u64 {
+        return false
+    }
+    if tok.contains("://") || tok.starts_with("//") {
+        return false
+    }
+    if !(tok.contains("/") || tok.contains("\\")) {
+        return false
+    }
+    let seg = last_segment(tok)
+    if seg.is_empty() || seg == "." || seg == ".." {
+        return false
+    }
+    seg.contains(".") || path_prefix_ok(tok)
+}
+
+/// Extract file-path-shaped tokens from free text (deterministic byte scan).
+pub fn extract_paths(s: str) -> Vec<str> {
+    let out = Vec.new()
+    let bytes: [u8] = s
+    let start = 0u64
+    let i = 0u64
+    while i <= bytes.len {
+        let at_end = i >= bytes.len
+        let is_sep = if at_end { true } else { !is_path_byte(bytes[i]) }
+        if is_sep {
+            if i > start {
+                let raw = s[start..i].clone()
+                let tok = trim_path_token(raw)
+                if looks_like_path(tok) && !out.contains(tok.clone()) {
+                    out.push(tok)
+                }
+            }
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    out
+}
+
+fn c_str(c: std.json.Cursor, key: str) -> Option<str> {
+    let v = c.opt_str(key) catch { _ => return .None }
+    v
+}
+
+fn c_i64(c: std.json.Cursor, key: str) -> Option<i64> {
+    let v = c.opt_i64(key) catch { _ => return .None }
+    v
+}
+
+fn c_field(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> {
+    let v = c.get_field(key) catch { _ => return .None }
+    v
+}
+
+fn cursor_kind(c: std.json.Cursor) -> Option<std.json.Kind> {
+    let k = c.kind() catch { _ => return .None }
+    .Some(k)
+}
+
+fn normalize_epoch(n: i64) -> i64 {
+    if n > 1_000_000_000_000_000i64 {
+        n / 1_000_000_000i64
+    } else if n > 1_000_000_000_000i64 {
+        n / 1000i64
+    } else if n < 0i64 {
+        0i64
+    } else {
+        n
+    }
+}
+
+fn parse_iso_ts(s: str) -> i64 {
+    let t = std.time.parse_rfc3339(s.trim()) catch { _ => return 0i64 }
+    t.ns / 1_000_000_000i64
+}
+
+fn extract_ts(c: std.json.Cursor) -> i64 {
+    match c_i64(c, "timestamp") {
+        .Some(n) => return normalize_epoch(n),
+        .None => (),
+    }
+    match c_str(c, "timestamp") {
+        .Some(s) => return parse_iso_ts(s),
+        .None => (),
+    }
+    for key in ["ts", "time", "time_created", "created_at", "createdAt"] {
+        match c_i64(c, key) {
+            .Some(n) => return normalize_epoch(n),
+            .None => (),
+        }
+        match c_str(c, key) {
+            .Some(s) => {
+                let parsed = parse_iso_ts(s)
+                if parsed > 0i64 {
+                    return parsed
+                }
+            },
+            .None => (),
+        }
+    }
+    0i64
+}
+
+fn extract_session(c: std.json.Cursor, fallback: str) -> str {
+    for key in ["sessionId", "session_id", "session", "conversationId", "thread_id", "threadId"] {
+        match c_str(c, key) {
+            .Some(s) => {
+                if !s.trim().is_empty() {
+                    return s.trim().clone()
+                }
+            },
+            .None => (),
+        }
+    }
+    fallback.clone()
+}
+
+fn emit_paths(mut items: Vec<Item>, text: str, ts: i64, session: str, harness: str) {
+    let paths = extract_paths(text)
+    let k = 0u64
+    for p in paths {
+        if k >= 16u64 {
+            break
+        }
+        push_item(mut items, ts, "observation", p, "path", session, harness)
+        k += 1u64
+    }
+}
+
+fn emit_command(mut items: Vec<Item>, ts: i64, tool: str, command: str, session: str, harness: str) {
+    let label = if tool.is_empty() { "command".clone() } else { tool.clone() }
+    let text = "$label: ${command.trim()}"
+    push_item(mut items, ts, "observation", text, "command", session, harness)
+    emit_paths(mut items, command, ts, session, harness)
+}
+
+fn handle_text(
+    text: str,
+    ts: i64,
+    role: str,
+    session: str,
+    harness: str,
+    mut items: Vec<Item>,
+) {
+    let r = std.text.ascii_lower_str(role.trim()).clone()
+    let is_user = r == "user" || r == "human"
+    let is_assistant = r == "assistant" || r == "model" || r == "gemini" || r == "ai" || r == "agent"
+    if is_user {
+        if looks_decision(text) {
+            push_item(mut items, ts, "decision", text, "user,decision", session, harness)
+        } else {
+            push_item(mut items, ts, "note", text, "user", session, harness)
+        }
+        emit_paths(mut items, text, ts, session, harness)
+    } else if is_assistant {
+        if looks_decision(text) {
+            push_item(mut items, ts, "decision", text, "assistant,decision", session, harness)
+            emit_paths(mut items, text, ts, session, harness)
+        }
+    } else if looks_decision(text) {
+        push_item(mut items, ts, "decision", text, "decision", session, harness)
+    }
+}
+
+fn handle_block(
+    elem: std.json.Cursor,
+    ts: i64,
+    role: str,
+    session: str,
+    harness: str,
+    mut items: Vec<Item>,
+) {
+    let btype = match c_str(elem, "type") {
+        .Some(t) => t.trim().clone(),
+        .None => "".clone(),
+    }
+    if btype == "text" || btype == "input_text" || btype == "output_text" {
+        match c_str(elem, "text") {
+            .Some(t) => handle_text(t, ts, role, session, harness, mut items),
+            .None => (),
+        }
+        return
+    }
+    if btype == "tool_use" || btype == "tool_call" || btype == "function_call" {
+        let tool = match c_str(elem, "name") {
+            .Some(n) => n.clone(),
+            .None => "tool".clone(),
+        }
+        let input = c_field(elem, "input")
+        match input {
+            .Some(inp) => {
+                match c_str(inp, "command") {
+                    .Some(cmd) => emit_command(mut items, ts, tool.clone(), cmd, session, harness),
+                    .None => (),
+                }
+                for key in ["file_path", "path", "filePath", "filename"] {
+                    match c_str(inp, key) {
+                        .Some(fp) => push_item(mut items, ts, "observation", fp, "path", session, harness),
+                        .None => (),
+                    }
+                }
+            },
+            .None => (),
+        }
+        return
+    }
+    if btype == "tool_result" || btype == "tool_response" {
+        let collected = std.bytes.Bytes.new()
+        match c_field(elem, "content") {
+            .Some(cc) => match cursor_kind(cc) {
+                .Some(std.json.Kind.Str) => {
+                    let t = cc.as_str() catch { _ => "" }
+                    collected.push_str(t)
+                },
+                .Some(std.json.Kind.Array) => {
+                    let arr = cc
+                    loop (i: u64 = 0) {
+                        if i >= 128u64 {
+                            break
+                        }
+                        let nxt = arr.next_elem() catch { _ => break }
+                        match nxt {
+                            .Some(sub) => match c_str(sub, "text") {
+                                .Some(t) => {
+                                    if !collected.is_empty() {
+                                        collected.push_byte(10u8)
+                                    }
+                                    collected.push_str(t)
+                                },
+                                .None => (),
+                            },
+                            .None => break,
+                        }
+                        continue(i + 1u64)
+                    }
+                },
+                _ => (),
+            },
+            .None => (),
+        }
+        let text = try { collected.to_str()? } catch { _ => "".clone() }
+        if text.is_empty() {
+            return
+        }
+        if looks_error(text) {
+            push_item(mut items, ts, "observation", text, "error", session, harness)
+        } else {
+            emit_paths(mut items, text, ts, session, harness)
+        }
+        return
+    }
+    if btype == "tool" {
+        let tool = match c_str(elem, "tool") {
+            .Some(t) => t.clone(),
+            .None => "tool".clone(),
+        }
+        match c_field(elem, "state") {
+            .Some(state) => {
+                match c_field(state, "input") {
+                    .Some(inp) => match c_str(inp, "command") {
+                        .Some(cmd) => emit_command(mut items, ts, tool.clone(), cmd, session, harness),
+                        .None => (),
+                    },
+                    .None => (),
+                }
+                match c_str(state, "output") {
+                    .Some(out) => {
+                        if looks_error(out) {
+                            push_item(mut items, ts, "observation", out, "error", session, harness)
+                        }
+                    },
+                    .None => (),
+                }
+            },
+            .None => (),
+        }
+        return
+    }
+    match c_str(elem, "text") {
+        .Some(t) => handle_text(t, ts, role, session, harness, mut items),
+        .None => (),
+    }
+}
+
+fn handle_content(
+    cc: std.json.Cursor,
+    ts: i64,
+    role: str,
+    session: str,
+    harness: str,
+    mut items: Vec<Item>,
+) {
+    match cursor_kind(cc) {
+        .Some(std.json.Kind.Str) => {
+            let text = cc.as_str() catch { _ => return }
+            handle_text(text, ts, role, session, harness, mut items)
+        },
+        .Some(std.json.Kind.Array) => {
+            let arr = cc
+            loop (i: u64 = 0) {
+                if i >= 256u64 {
+                    break
+                }
+                let nxt = arr.next_elem() catch { _ => break }
+                match nxt {
+                    .Some(elem) => handle_block(elem, ts, role, session, harness, mut items),
+                    .None => break,
+                }
+                continue(i + 1u64)
+            }
+        },
+        _ => (),
+    }
+}
+
+/// Parse one JSONL line into durable items. Returns false when the line is not valid JSON.
+pub fn parse_jsonl_line(
+    line: str,
+    harness: str,
+    fallback_session: str,
+    mut items: Vec<Item>,
+) -> bool {
+    let trimmed = line.trim()
+    if trimmed.is_empty() {
+        return true
+    }
+    let bytes: [u8] = trimmed
+    let c = std.json.Cursor.new(bytes)
+    let _raw = c.raw() catch { _ => return false }
+    match cursor_kind(c) {
+        .Some(std.json.Kind.Object) => (),
+        .Some(_) => return true,
+        .None => return false,
+    }
+    let session = extract_session(c, fallback_session)
+    let ts = extract_ts(c)
+    if ts <= 0i64 {
+        ts = 0i64
+    }
+    let top_type = match c_str(c, "type") {
+        .Some(t) => t.trim().clone(),
+        .None => "".clone(),
+    }
+    let role = top_type.clone()
+    let content: Option<std.json.Cursor> = .None
+    match c_field(c, "message") {
+        .Some(msg) => {
+            match c_str(msg, "role") {
+                .Some(r) => role = r.trim().clone(),
+                .None => (),
+            }
+            match c_field(msg, "content") {
+                .Some(mc) => content = .Some(mc),
+                .None => (),
+            }
+        },
+        .None => (),
+    }
+    if content.is_none() {
+        match c_field(c, "content") {
+            .Some(cc) => content = .Some(cc),
+            .None => (),
+        }
+    }
+    match content {
+        .Some(cc) => handle_content(cc, ts, role, session, harness, mut items),
+        .None => (),
+    }
+    match c_field(c, "input") {
+        .Some(inp) => match c_str(inp, "command") {
+            .Some(cmd) => emit_command(mut items, ts, "tool", cmd, session, harness),
+            .None => (),
+        },
+        .None => (),
+    }
+    match c_str(c, "command") {
+        .Some(cmd) => emit_command(mut items, ts, top_type, cmd, session, harness),
+        .None => (),
+    }
+    true
+}
+
+/// Parse a whole JSONL transcript. Malformed lines are counted and skipped, never fatal.
+pub fn parse_jsonl_text(
+    text: str,
+    harness: str,
+    fallback_session: str,
+    mut items: Vec<Item>,
+) -> (u64, u64) {
+    let lines = 0u64
+    let malformed = 0u64
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue
+        }
+        lines += 1u64
+        let ok = parse_jsonl_line(line, harness, fallback_session, mut items)
+        if !ok {
+            malformed += 1u64
+        }
+    }
+    (lines, malformed)
+}
+
+pub fn infer_harness(path: str) -> str {
+    let l = std.text.ascii_lower_str(path).clone()
+    if l.contains("opencode") {
+        "opencode".clone()
+    } else if l.contains("goose") {
+        "goose".clone()
+    } else if l.contains("zed") {
+        "zed".clone()
+    } else if l.contains("crush") {
+        "crush".clone()
+    } else if l.contains("cline") {
+        "cline".clone()
+    } else if l.contains("codex") {
+        "codex".clone()
+    } else if l.contains("gemini") {
+        "gemini-cli".clone()
+    } else if l.contains("claude") {
+        "claude-code".clone()
+    } else {
+        "generic".clone()
+    }
+}
+
+pub fn file_stem(path: str) -> str {
+    let bytes: [u8] = path
+    let name_start = 0u64
+    for i in 0..bytes.len {
+        if bytes[i] == 47u8 {
+            name_start = i + 1u64
+        }
+    }
+    let name = path[name_start..bytes.len].clone()
+    let nb: [u8] = name
+    let dot = nb.len
+    for i in 0..nb.len {
+        if nb[i] == 46u8 {
+            dot = i
+            break
+        }
+    }
+    name[0u64..dot].clone()
+}
+
+fn file_ext(path: str) -> str {
+    let bytes: [u8] = path
+    let name_start = 0u64
+    for i in 0..bytes.len {
+        if bytes[i] == 47u8 {
+            name_start = i + 1u64
+        }
+    }
+    let name = path[name_start..bytes.len]
+    let nb: [u8] = name
+    let last_dot: Option<u64> = .None
+    for i in 0..nb.len {
+        if nb[i] == 46u8 {
+            last_dot = .Some(i)
+        }
+    }
+    match last_dot {
+        .Some(d) => {
+            let tail = name[d + 1u64..nb.len].clone()
+            std.text.ascii_lower_str(tail).clone()
+        },
+        .None => "".clone(),
+    }
+}
+
+fn is_sqlite_path(path: str) -> bool {
+    let ext = file_ext(path)
+    ext == "db" || ext == "sqlite" || ext == "sqlite3"
+}
+
+fn is_candidate_file(path: str) -> bool {
+    let ext = file_ext(path)
+    ext == "jsonl" || ext == "ndjson" || ext == "json" || ext == "db" || ext == "sqlite" || ext == "sqlite3"
+}
+
+fn collect_files(path: str, depth: u64, mut out: Vec<str>) needs { std.sys.Fs } {
+    if depth > 6u64 {
+        return
+    }
+    let info = std.sys.Fs.lstat(path) catch { _ => return }
+    match info.kind {
+        std.sys.FileKind.File => out.push(path.clone()),
+        std.sys.FileKind.Dir => {
+            let entries = std.sys.Fs.list(path) catch { _ => return }
+            for e in entries {
+                let child = std.path.join(path, e.name.clone())
+                if is_candidate_file(child) {
+                    collect_files(child, depth + 1u64, mut out)
+                }
+            }
+        },
+        _ => (),
+    }
+}
+
+fn file_mtime(path: str) -> i64 needs { std.sys.Fs } {
+    let info = std.sys.Fs.lstat(path) catch { _ => return 0i64 }
+    info.modified.ns / 1_000_000_000i64
+}
+
+fn cell_str(v: bsqlite.OwnedVal, fallback: str) -> str {
+    match v.as_str() {
+        .Some(s) => s.clone(),
+        .None => fallback.clone(),
+    }
+}
+
+fn cell_i64(v: bsqlite.OwnedVal) -> i64 {
+    v.as_i64() ?? 0i64
+}
+
+fn parse_data_json(
+    data: str,
+    ts: i64,
+    role: str,
+    session: str,
+    harness: str,
+    mut items: Vec<Item>,
+) {
+    let trimmed = data.trim()
+    if trimmed.is_empty() {
+        return
+    }
+    let bytes: [u8] = trimmed
+    let c = std.json.Cursor.new(bytes)
+    match cursor_kind(c) {
+        .Some(std.json.Kind.Object) => (),
+        _ => return,
+    }
+    match c_str(c, "text") {
+        .Some(t) => handle_text(t, ts, role, session, harness, mut items),
+        .None => (),
+    }
+    match c_str(c, "command") {
+        .Some(cmd) => emit_command(mut items, ts, "tool", cmd, session, harness),
+        .None => (),
+    }
+    match c_field(c, "state") {
+        .Some(state) => {
+            match c_field(state, "input") {
+                .Some(inp) => match c_str(inp, "command") {
+                    .Some(cmd) => emit_command(mut items, ts, "tool", cmd, session, harness),
+                    .None => (),
+                },
+                .None => (),
+            }
+            match c_str(state, "output") {
+                .Some(out) => {
+                    if looks_error(out) {
+                        push_item(mut items, ts, "observation", out, "error", session, harness)
+                    }
+                },
+                .None => (),
+            }
+        },
+        .None => (),
+    }
+    match c_str(c, "output") {
+        .Some(out) => {
+            if looks_error(out) {
+                push_item(mut items, ts, "observation", out, "error", session, harness)
+            }
+        },
+        .None => (),
+    }
+    match c_str(c, "content") {
+        .Some(txt) => handle_text(txt, ts, role, session, harness, mut items),
+        .None => (),
+    }
+}
+
+fn open_sqlite_copy(file: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let paths = btk.core.paths.resolve()
+    std.sys.Fs.make_dir_all(paths.cache_dir) catch { _ => () }
+    let tag = btk.core.fingerprint.content(file)
+    let short = tag[0u64..12u64].clone()
+    let stamp = btk.core.clock.now_ms()
+    let copy = std.path.join(paths.cache_dir, "ingest-$short-$stamp.db")
+    let copied = std.sys.Fs.copy_file(file, copy) catch { _ => return .None }
+    if copied == 0u64 {
+        let _rm = std.sys.Fs.remove(copy) catch { _ => () }
+        return .None
+    }
+    let wal = "$file-wal"
+    let wal_exists = std.sys.Fs.exists(wal) catch { _ => false }
+    if wal_exists {
+        let _w = std.sys.Fs.copy_file(wal, "$copy-wal") catch { _ => 0u64 }
+    }
+    .Some(copy)
+}
+
+fn cleanup_sqlite_copy(copy: str) needs { std.sys.Fs } {
+    let _a = std.sys.Fs.remove(copy) catch { _ => () }
+    let _b = std.sys.Fs.remove("$copy-wal") catch { _ => () }
+    let _c = std.sys.Fs.remove("$copy-shm") catch { _ => () }
+}
+
+@derive(Eq, Show)
+struct SqliteMessageMeta {
+    role: str,
+    session: str,
+    ts: i64,
+}
+
+fn ingest_opencode(mut db: bsqlite.Database, harness: str, session_fallback: str, mut items: Vec<Item>, mut stats: IngestStats) needs { std.sys.Fs } {
+    let roles = std.Map.new<str, SqliteMessageMeta>()
+    let msg_query: Result<bsqlite.RowSet, bsqlite.Error> = try {
+        db.query("SELECT id, session_id, time_created, data FROM message ORDER BY time_created ASC")?
+    }
+    match msg_query {
+        .Ok(rows) => {
+            for i in 0..rows.len() {
+                match rows.get(i) {
+                    .Some(row) => {
+                        stats.lines += 1u64
+                        let id = cell_str(row.vals[0u64], "")
+                        let sess = cell_str(row.vals[1u64], session_fallback)
+                        let ts = normalize_epoch(cell_i64(row.vals[2u64]))
+                        let data = cell_str(row.vals[3u64], "")
+                        let role = "".clone()
+                        if !data.is_empty() {
+                            let bytes: [u8] = data.trim()
+                            let c = std.json.Cursor.new(bytes)
+                            match c_str(c, "role") {
+                                .Some(r) => role = r.clone(),
+                                .None => (),
+                            }
+                        }
+                        roles.insert(id, SqliteMessageMeta { role: role, session: sess, ts: ts })
+                    },
+                    .None => (),
+                }
+            }
+        },
+        .Err(_) => (),
+    }
+    let part_query: Result<bsqlite.RowSet, bsqlite.Error> = try {
+        db.query("SELECT message_id, session_id, time_created, data FROM part ORDER BY time_created ASC")?
+    }
+    match part_query {
+        .Ok(rows) => {
+            for i in 0..rows.len() {
+                match rows.get(i) {
+                    .Some(row) => {
+                        stats.lines += 1u64
+                        let mid = cell_str(row.vals[0u64], "")
+                        let sess = cell_str(row.vals[1u64], session_fallback)
+                        let ts = normalize_epoch(cell_i64(row.vals[2u64]))
+                        let data = cell_str(row.vals[3u64], "")
+                        let role = "".clone()
+                        let use_session = sess.clone()
+                        let use_ts = ts
+                        match roles.lookup(mid.clone()) {
+                            .Some(meta) => {
+                                role = meta.role.clone()
+                                if !meta.session.is_empty() {
+                                    use_session = meta.session.clone()
+                                }
+                                if use_ts <= 0i64 {
+                                    use_ts = meta.ts
+                                }
+                            },
+                            .None => (),
+                        }
+                        parse_data_json(data, use_ts, role, use_session, harness, mut items)
+                    },
+                    .None => (),
+                }
+            }
+        },
+        .Err(_) => (),
+    }
+}
+
+fn ingest_generic_sqlite(mut db: bsqlite.Database, harness: str, session_fallback: str, mut items: Vec<Item>, mut stats: IngestStats) needs { std.sys.Fs } {
+    let tables_query: Result<bsqlite.RowSet, bsqlite.Error> = try {
+        db.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")?
+    }
+    let tables = match tables_query {
+        .Ok(r) => r,
+        .Err(_) => return,
+    }
+    let t = 0u64
+    while t < tables.len() && t < 64u64 {
+        let name = match tables.get(t) {
+            .Some(row) => cell_str(row.vals[0u64], ""),
+            .None => "".clone(),
+        }
+        let lower = std.text.ascii_lower_str(name).clone()
+        let interesting = lower.contains("message") || lower.contains("content") || lower.contains("history")
+            || lower.contains("event") || lower.contains("thread") || lower.contains("data")
+        if interesting && lower != "message" && lower != "part" && lower != "messages" {
+            let sql = "SELECT * FROM \"$name\" LIMIT 500"
+            let rows_query: Result<bsqlite.RowSet, bsqlite.Error> = try { db.query(sql)? }
+            match rows_query {
+                .Ok(rows) => {
+                    for i in 0..rows.len() {
+                        match rows.get(i) {
+                            .Some(row) => {
+                                stats.lines += 1u64
+                                for v in row.vals {
+                                    match v {
+                                        bsqlite.OwnedVal.Text(raw) => {
+                                            let cell = try { raw.to_str()? } catch { _ => continue }
+                                            if cell.trim().len() >= 8u64 {
+                                                parse_data_json(cell, 0i64, "", session_fallback, harness, mut items)
+                                            }
+                                        },
+                                        _ => (),
+                                    }
+                                }
+                            },
+                            .None => (),
+                        }
+                    }
+                },
+                .Err(_) => (),
+            }
+        } else if interesting && lower == "messages" {
+            let sql = "SELECT * FROM \"$name\" LIMIT 500"
+            let rows_query: Result<bsqlite.RowSet, bsqlite.Error> = try { db.query(sql)? }
+            match rows_query {
+                .Ok(rows) => {
+                    for i in 0..rows.len() {
+                        match rows.get(i) {
+                            .Some(row) => {
+                                stats.lines += 1u64
+                                for v in row.vals {
+                                    match v {
+                                        bsqlite.OwnedVal.Text(raw) => {
+                                            let cell = try { raw.to_str()? } catch { _ => continue }
+                                            if cell.trim().len() >= 8u64 {
+                                                parse_data_json(cell, 0i64, "", session_fallback, harness, mut items)
+                                            }
+                                        },
+                                        _ => (),
+                                    }
+                                }
+                            },
+                            .None => (),
+                        }
+                    }
+                },
+                .Err(_) => (),
+            }
+        }
+        t += 1u64
+    }
+}
+
+fn ingest_sqlite_file(
+    file: str,
+    harness: str,
+    session_fallback: str,
+    mut items: Vec<Item>,
+    mut stats: IngestStats,
+) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let copy = match open_sqlite_copy(file) {
+        .Some(c) => c,
+        .None => return,
+    }
+    defer cleanup_sqlite_copy(copy)
+    let opened: Result<bsqlite.Database, bsqlite.Error> = try { bsqlite.Database.open(copy)? }
+    let db = match opened {
+        .Ok(d) => d,
+        .Err(_) => return,
+    }
+    defer bsqlite.Database.close(move db)
+    let before = items.len()
+    if harness == "opencode" {
+        ingest_opencode(mut db, harness, session_fallback, mut items, mut stats)
+        if items.len() == before {
+            ingest_generic_sqlite(mut db, harness, session_fallback, mut items, mut stats)
+        }
+    } else {
+        ingest_generic_sqlite(mut db, harness, session_fallback, mut items, mut stats)
+    }
+    stats.files += 1u64
+}
+
+fn default_location(harness: str) -> Option<str> needs { std.sys.Env } {
+    let home = btk.core.paths.home_dir()
+    match harness {
+        "claude-code" => .Some(std.path.join(home, ".claude/projects")),
+        "codex" => {
+            match std.sys.Env.var("CODEX_HOME") {
+                .Some(p) => .Some(std.path.join(p, "sessions")),
+                .None => .Some(std.path.join(home, ".codex/sessions")),
+            }
+        },
+        "gemini-cli" => .Some(std.path.join(home, ".gemini/tmp")),
+        "opencode" => {
+            match std.sys.Env.var("OPENCODE_DB") {
+                .Some(p) => .Some(p),
+                .None => .Some(std.path.join(home, ".local/share/opencode/opencode.db")),
+            }
+        },
+        "goose" => .Some(std.path.join(home, ".local/share/goose/sessions/sessions.db")),
+        "zed" => .Some(std.path.join(home, ".local/share/zed/threads/threads.db")),
+        "crush" => .Some(".crush/crush.db".clone()),
+        "cline" => .Some(std.path.join(home, ".cline/data/db/sessions.db")),
+        _ => .None,
+    }
+}
+
+fn known_harnesses() -> Vec<str> {
+    let v = Vec.new()
+    v.push("claude-code".clone())
+    v.push("codex".clone())
+    v.push("gemini-cli".clone())
+    v.push("opencode".clone())
+    v.push("goose".clone())
+    v.push("zed".clone())
+    v.push("crush".clone())
+    v.push("cline".clone())
+    v
+}
+
+fn collect_items_from_files(
+    files: Vec<str>,
+    harness_opt: Option<str>,
+    since: Option<i64>,
+    mut items: Vec<Item>,
+    mut stats: IngestStats,
+) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    for f in files {
+        let harness = match harness_opt {
+            .Some(h) => h.clone(),
+            .None => infer_harness(f),
+        }
+        let session = file_stem(f)
+        if is_sqlite_path(f) {
+            ingest_sqlite_file(f, harness, session, mut items, mut stats)
+        } else {
+            let text = std.sys.Fs.read_text(f) catch { _ => continue }
+            let (lines, malformed) = parse_jsonl_text(text, harness, session, mut items)
+            stats.lines += lines
+            stats.malformed += malformed
+            stats.files += 1u64
+        }
+    }
+}
+
+/// Parse the given files into items, then store the extracted records. `--since` filters records
+/// by timestamp. JSONL files never crash on malformed lines; SQLite files are copied before
+/// reading so a live harness database is never locked.
+pub fn ingest(
+    path: Option<str>,
+    harness_opt: Option<str>,
+    since: Option<i64>,
+    store_path: str,
+) -> IngestStats needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let items = Vec.new()
+    let stats = empty_stats()
+    let files = Vec.new()
+    match path {
+        .Some(p) => collect_files(p, 0u64, mut files),
+        .None => {
+            match harness_opt {
+                .Some(h) => match default_location(h) {
+                    .Some(loc) => collect_files(loc, 0u64, mut files),
+                    .None => (),
+                },
+                .None => {
+                    for h in known_harnesses() {
+                        match default_location(h) {
+                            .Some(loc) => collect_files(loc, 0u64, mut files),
+                            .None => (),
+                        }
+                    }
+                },
+            }
+        },
+    }
+    collect_items_from_files(files, harness_opt, since, mut items, mut stats)
+    let records = items_to_records(items, since, mut stats)
+    match save_at(store_path, records) {
+        .Ok(_) => (),
+        .Err(_) => (),
+    }
+    stats
+}
+
+fn items_to_records(items: Vec<Item>, since: Option<i64>, mut stats: IngestStats) -> Vec<Record> needs { std.sys.Env } {
+    let out = Vec.new()
+    for i in 0..items.len() {
+        let it = items[i].clone()
+        stats.items += 1u64
+        let keep = true
+        let ts = it.ts
+        if ts <= 0i64 {
+            ts = 1i64
+        }
+        match since {
+            .Some(min) => {
+                if ts < min {
+                    keep = false
+                }
+            },
+            .None => (),
+        }
+        if keep {
+            out.push(sealed(ts, it.kind, it.text, it.tags, it.harness, it.session, 0i64))
+        }
+    }
+    stats.records = out.len()
+    out
+}
