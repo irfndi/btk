@@ -13,7 +13,7 @@ commands:
   doctor     check config, paths and ledger health
   init       wire a harness (planned: adapters layer)
   gain       summarise tokens saved per command and per session
-  exec       run a command through transparent output shaping (planned: exec layer)
+  exec       run a command through transparent output shaping
   proxy      local prompt-cache-safe LLM gateway (planned: proxy layer)
   memory     local harness-agnostic memory store (planned: memory layer)
   context    assemble a budgeted context for a session (planned: memory layer)
@@ -37,7 +37,7 @@ pub struct Reply {
 /// `pub fn run(args: [str]) -> Reply` in its own module, where `args` is the whole argument
 /// vector (`args[0]` is the command name). Registering a layer is one line in the match below and
 /// nothing else here changes.
-pub fn route(args: [str]) -> Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub fn route(args: [str]) -> Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
     if args.len() == 0u64 {
         return Reply { text: USAGE, code: 0u8 }
     }
@@ -49,6 +49,9 @@ pub fn route(args: [str]) -> Reply needs { std.sys.Env, std.sys.Fs, std.sys.Cloc
         "doctor" => btk.core.doctor.run(args),
         "gain" | "ledger" => btk.ledger.run(args),
         "corpus" => btk.corpus.run(args),
+        "exec" => btk.exec.run(args) catch {
+            _ => Reply { text: "btk: exec failed\n", code: 1u8 },
+        },
         other => Reply { text: "btk: unknown command '$other' (try `btk help`)\n", code: 2u8 },
     }
 }

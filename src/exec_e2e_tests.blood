@@ -1,0 +1,174 @@
+namespace btk.tests
+
+/// End-to-end: build the real binary once, run it over recorded command output committed under
+/// tests/fixtures/, and check the promise a harness relies on — nothing over budget, the signal
+/// still there, the exit code and stderr untouched.
+fn spawn(argv: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(argv[0u64])
+    for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i].clone()) }
+    std.sys.Process.run(cmd) catch {
+        std.sys.Nonzero { output } => output,
+        _ => ?,
+    }
+}
+
+fn exit_of(out: std.sys.Output) -> u64 {
+    match out.status {
+        .Code { code } => code.to_u64(),
+        .Signal { number } => 128u64 + number.to_u64(),
+        .Unknown => 1u64,
+    }
+}
+
+fn btk_argv(bin: str, tail: [str]) -> Vec<str> {
+    let argv = Vec.new<str>()
+    argv.push(bin.clone())
+    for i in 0..tail.len() { argv.push(tail[i].clone()) }
+    argv
+}
+
+/// `BTK_TEST_BIN` when the harness built one, an existing `./btk`, else `blood build` into the
+/// test's temp dir. Same three-step rule the ledger's integration test uses.
+fn exec_test_binary(tmp_path: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match std.sys.Env.var("BTK_TEST_BIN") {
+        .Some(p) => return .Ok(p),
+        .None => (),
+    }
+    let local = "./btk"
+    let present = std.sys.Fs.exists(local) catch { _ => false }
+    if present { return .Ok(local.clone()) }
+    let built = std.path.join(tmp_path, "btk-e2e-bin")
+    let output = std.sys.Process.run_status(std.sys.shell_command("blood build -o $built")) catch {
+        _ => return .Err("blood build could not run".clone())
+    }
+    let ok = match output.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        _ => false,
+    }
+    if ok { .Ok(built) } else { .Err("blood build failed".clone()) }
+}
+
+struct Fixture {
+    path: str,
+    kind: str,
+    budget: u64,
+    signal: str,
+}
+
+fn fixtures() -> Vec<Fixture> {
+    let out = Vec.new<Fixture>()
+    out.push(Fixture { path: "tests/fixtures/git_status.txt", kind: "git-status", budget: 2000u64, signal: "modified:" })
+    out.push(Fixture { path: "tests/fixtures/git_diff.txt", kind: "git-diff", budget: 2500u64, signal: "diff --git" })
+    out.push(Fixture { path: "tests/fixtures/git_log.txt", kind: "git-log", budget: 2000u64, signal: "0a1f17e" })
+    out.push(Fixture { path: "tests/fixtures/cargo_test.txt", kind: "test", budget: 2000u64, signal: "test result: FAILED" })
+    out.push(Fixture { path: "tests/fixtures/pytest.txt", kind: "test", budget: 2000u64, signal: "short test summary info" })
+    out.push(Fixture { path: "tests/fixtures/vitest.txt", kind: "test", budget: 2000u64, signal: "Failed Tests" })
+    out.push(Fixture { path: "tests/fixtures/tsc.txt", kind: "build", budget: 2000u64, signal: "error TS" })
+    out.push(Fixture { path: "tests/fixtures/rg.txt", kind: "search", budget: 2000u64, signal: "corpus" })
+    out.push(Fixture { path: "tests/fixtures/ls.txt", kind: "listing", budget: 2000u64, signal: "tests" })
+    out.push(Fixture { path: "tests/fixtures/docker_build.txt", kind: "docker", budget: 2000u64, signal: "ERROR" })
+    out
+}
+
+@timeout(ms: 600000)
+test "e2e: btk exec over recorded command output" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-e2e")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let bin = match exec_test_binary(tmp.path()) {
+            .Ok(b) => b,
+            .Err(_) => {
+                assert false
+                return
+            },
+        }
+
+        // 1. every fixture: under budget, its signal intact, nothing on stderr
+        let all = fixtures()
+        for i in 0..all.len() {
+            let fx = all[i]
+            let argv = btk_argv(bin.clone(), [
+                "exec",
+                "--budget",
+                std.text.show(fx.budget),
+                "--kind",
+                fx.kind.clone(),
+                "--",
+                "cat",
+                fx.path.clone(),
+            ])
+            let out = spawn(argv)?
+            assert exit_of(out) == 0u64
+            assert out.stdout.len() <= fx.budget
+            assert out.stdout.contains(fx.signal)
+            assert out.stderr.is_empty()
+        }
+
+        // 2. a failing child keeps its exit code, its stderr and its failure lines
+        let script = tmp.join("faketest.sh")?
+        let text = "printf '".clone()
+        for i in 0..30u64 { text.push("test t$i ... ok\\n") }
+        text.push("test c ... FAILED\\n'\n")
+        text.push("printf 'boom\\n' >&2\n")
+        text.push("exit 7\n")
+        std.sys.write_text(script.clone(), text)?
+        let failed = spawn(btk_argv(bin.clone(), [ "exec", "--kind", "test", "--", "sh", script ]))?
+        assert exit_of(failed) == 7u64
+        assert failed.stderr == "boom\n"
+        assert failed.stdout.contains("test c ... FAILED")
+        assert !failed.stdout.contains("test t0 ... ok")
+
+        // 3. --raw bypasses shaping, --tee keeps the original on disk
+        let raw = spawn(btk_argv(bin.clone(), [ "exec", "--raw", "--", "cat", "tests/fixtures/cargo_test.txt" ]))?
+        assert exit_of(raw) == 0u64
+        assert raw.stdout.contains("test tests::adds ... ok")
+        assert raw.stdout.len() > 600u64
+
+        let spill = tmp.join("full.txt")?
+        let teed = spawn(btk_argv(bin.clone(), [
+            "exec",
+            "--budget",
+            "600",
+            "--kind",
+            "test",
+            "--tee",
+            spill.clone(),
+            "--",
+            "cat",
+            "tests/fixtures/cargo_test.txt",
+        ]))?
+        assert exit_of(teed) == 0u64
+        assert teed.stdout.len() <= 600u64
+        assert teed.stdout.contains(spill)
+        assert (std.sys.Fs.read_text(spill) ?? "") == raw.stdout
+
+        // 4. a cut answer can be recalled in full by the id it printed
+        let cut = spawn(btk_argv(bin.clone(), [
+            "exec",
+            "--budget",
+            "400",
+            "--kind",
+            "git-diff",
+            "--",
+            "cat",
+            "tests/fixtures/git_diff.txt",
+        ]))?
+        assert exit_of(cut) == 0u64
+        assert cut.stdout.len() <= 400u64
+        let at = cut.stdout.find("--recall ") ?? 0u64
+        assert at > 0u64
+        let id = cut.stdout[at + 9u64..cut.stdout.len()].trim()
+        let full = spawn(btk_argv(bin.clone(), [ "exec", "--recall", id.clone() ]))?
+        assert exit_of(full) == 0u64
+        assert full.stdout == (std.sys.Fs.read_text("tests/fixtures/git_diff.txt") ?? "")
+
+        // 5. a program that cannot be started is 127, a child that outlives --timeout is 124
+        let missing = spawn(btk_argv(bin.clone(), [ "exec", "--", "definitely-not-a-real-binary-xyz" ]))?
+        assert exit_of(missing) == 127u64
+        assert missing.stderr.contains("could not run")
+
+        let slow = spawn(btk_argv(bin.clone(), [ "exec", "--timeout", "100", "--", "sh", "-c", "sleep 30" ]))?
+        assert exit_of(slow) == 124u64
+        assert slow.stderr.contains("budget")
+    }
+}

@@ -1,0 +1,146 @@
+namespace btk.tests
+
+/// The shaping engine's contract, as properties. Every one of these is checked over random
+/// input with shrinking, so a failure arrives as a tiny counterexample rather than a transcript.
+fn draw_kind(mut t: std.Tape) -> btk.exec.classify.Kind {
+    match t.pick(12u64) {
+        0u64 => .GitStatus,
+        1u64 => .GitDiff,
+        2u64 => .GitLog,
+        3u64 => .Git,
+        4u64 => .Test,
+        5u64 => .Build,
+        6u64 => .Lint,
+        7u64 => .Search,
+        8u64 => .Listing,
+        9u64 => .Docker,
+        10u64 => .Net,
+        _ => .Generic,
+    }
+}
+
+/// A random command line to classify: program names, paths, flags and env prefixes.
+fn draw_argv(mut t: std.Tape) -> Vec<str> {
+    let out = Vec.new<str>()
+    let n = t.uint_span(0u64, 6u64)
+    let i = 0u64
+    while i < n {
+        out.push(t.ascii(12u64))
+        i = i + 1u64
+    }
+    out
+}
+
+test "shaping never exceeds the budget it was given" (seed: u64, mut random: std.Tape) {
+    let kind = draw_kind(mut random)
+    let text = random.utf8(4000u64)
+    let budget = random.uint_span(0u64, 3000u64)
+    let shaped = btk.exec.shape.shape(kind, text, budget)
+    assert shaped.len() <= budget
+}
+
+test "shaping is idempotent on already-shaped output" (seed: u64, mut random: std.Tape) {
+    let kind = draw_kind(mut random)
+    let text = random.utf8(2000u64)
+    let budget = random.uint_span(0u64, 2000u64)
+    let once = btk.exec.shape.shape(kind, text, budget)
+    let twice = btk.exec.shape.shape(kind, once, budget)
+    assert once == twice
+}
+
+test "shaping random bytes never crashes and never grows past the input" (seed: u64, mut random: std.Tape) {
+    let kind = draw_kind(mut random)
+    let text = random.ascii(3000u64)
+    let budget = random.uint_span(0u64, 6000u64)
+    let shaped = btk.exec.shape.fail_open(kind, text, budget)
+    assert shaped.len() <= budget
+    if shaped != text {
+        assert shaped.len() <= text.len()
+    }
+}
+
+test "fail-open returns the input untouched whenever it cannot vouch for the answer" (seed: u64, mut random: std.Tape) {
+    let kind = draw_kind(mut random)
+    let text = random.utf8(1500u64)
+    let budget = random.uint_span(0u64, 1500u64)
+    let out = btk.exec.shape.fail_open(kind, text, budget)
+    assert out.len() <= budget || out == text
+}
+
+test "a generic filter only ever removes or folds lines, never invents one" (seed: u64, mut random: std.Tape) {
+    let text = random.ascii(1800u64)
+    let budget = random.uint_span(200u64, 4000u64)
+    let out = btk.exec.shape.shape(.Generic, text, budget)
+    let source = text.lines()
+    let produced = out.lines()
+    for i in 0..produced.len() {
+        let line = produced[i]
+        if btk.exec.shape.is_marker(line) { continue }
+        let base = if line.ends_with(")") && line.contains(" (×") { first_part(line) } else { line }
+        let found = false
+        for j in 0..source.len() {
+            if source[j] == base { found = true }
+        }
+        assert found
+    }
+}
+
+/// `x (×12)` -> `x`; the collapse marker is the only rewrite the generic filter performs.
+fn first_part(line: str) -> str {
+    let at = line.find(" (×") ?? line.len()
+    if at == 0u64 { return line.clone() }
+    line[0u64..at].clone()
+}
+
+test "classifying a random command line never traps and is deterministic" (seed: u64, mut random: std.Tape) {
+    let argv = draw_argv(mut random)
+    let once = btk.exec.classify.classify(argv)
+    let twice = btk.exec.classify.classify(argv)
+    assert once == twice
+    assert !btk.exec.classify.name(once).is_empty()
+}
+
+test "every kind round-trips through its name" (seed: u64, mut random: std.Tape) {
+    let kind = draw_kind(mut random)
+    let named = btk.exec.classify.name(kind)
+    match btk.exec.classify.parse(named) {
+        .Some(back) => assert back == kind,
+        .None => assert false,
+    }
+}
+
+test "the command a harness types classifies to the filter that fits it" {
+    assert btk.exec.classify.classify(["git", "status"]) == .GitStatus
+    assert btk.exec.classify.classify(["git", "diff", "HEAD"]) == .GitDiff
+    assert btk.exec.classify.classify(["git", "log", "--oneline"]) == .GitLog
+    assert btk.exec.classify.classify(["/usr/bin/git", "status"]) == .GitStatus
+    assert btk.exec.classify.classify(["sudo", "env", "A=1", "cargo", "test", "--all"]) == .Test
+    assert btk.exec.classify.classify(["cargo", "clippy"]) == .Lint
+    assert btk.exec.classify.classify(["cargo", "build", "--release"]) == .Build
+    assert btk.exec.classify.classify(["pytest", "-q"]) == .Test
+    assert btk.exec.classify.classify(["python3", "-m", "pytest"]) == .Test
+    assert btk.exec.classify.classify(["npx", "vitest", "run"]) == .Test
+    assert btk.exec.classify.classify(["pnpm", "test"]) == .Test
+    assert btk.exec.classify.classify(["npm", "run", "build"]) == .Build
+    assert btk.exec.classify.classify(["tsc", "--noEmit"]) == .Build
+    assert btk.exec.classify.classify(["go", "test", "./..."]) == .Test
+    assert btk.exec.classify.classify(["golangci-lint", "run"]) == .Lint
+    assert btk.exec.classify.classify(["rg", "pattern", "src"]) == .Search
+    assert btk.exec.classify.classify(["grep", "-rn", "x", "."]) == .Search
+    assert btk.exec.classify.classify(["ls", "-la"]) == .Listing
+    assert btk.exec.classify.classify(["find", ".", "-name", "*.rs"]) == .Listing
+    assert btk.exec.classify.classify(["docker", "build", "."]) == .Docker
+    assert btk.exec.classify.classify(["curl", "https://example.com"]) == .Net
+    assert btk.exec.classify.classify(["echo", "hi"]) == .Generic
+    assert btk.exec.classify.classify([]) == .Generic
+}
+
+test "a shaped failure keeps every line that explains it" {
+    let raw = "   Compiling fx v0.1.0\n    Finished `test` profile in 1.51s\n\nrunning 3 tests\ntest tests::adds ... ok\ntest tests::multiplies ... ok\ntest tests::subs ... FAILED\n\nfailures:\n\n---- tests::subs stdout ----\nthread 'tests::subs' panicked at src/lib.rs:7:25:\nassertion `left == right` failed\n  left: 3\n right: 4\n\ntest result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
+    let shaped = btk.exec.shape.shape(.Test, raw, 8000u64)
+    assert shaped.contains("tests::subs")
+    assert shaped.contains("assertion `left == right` failed")
+    assert shaped.contains("left: 3")
+    assert shaped.contains("test result: FAILED")
+    assert !shaped.contains("test tests::adds ... ok")
+}

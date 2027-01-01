@@ -1,0 +1,16 @@
+total 409
+drwxr-xr-x 9 user user   4096 Jan  1 16:49 .
+drwxr-xr-x 3 user user     60 Jan  1 16:46 ..
+drwxr-xr-x 7 user user   4096 Jan  1 16:47 .git
+drwxr-xr-x 3 user user     60 Jan  1 16:46 .github
+-rw-r--r-- 1 user user     67 Jan  1 16:46 .gitignore
+-rw-r--r-- 1 user user   1651 Jan  1 16:46 AGENTS.md
+-rw-r--r-- 1 user user   1066 Jan  1 16:46 LICENSE
+-rw-r--r-- 1 user user   1577 Jan  1 16:46 README.md
+-rwxr-xr-x 1 user user 391584 Jan  1 16:49 btk
+drwxr-xr-x 3 user user    128 Jan  1 16:47 corpus
+-rw-r--r-- 1 user user    110 Jan  1 16:46 package.blood
+drwxr-xr-x 2 user user    128 Jan  1 16:47 research
+drwxr-xr-x 2 user user     60 Jan  1 16:46 scripts
+drwxr-xr-x 3 user user   4096 Jan  1 16:49 src
+drwxr-xr-x 3 user user     60 Jan  1 16:47 tests

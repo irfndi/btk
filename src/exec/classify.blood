@@ -1,0 +1,290 @@
+namespace btk.exec.classify
+
+/// What a command line is, once argv has been normalized: which shaping rule applies.
+@derive(Eq, Show, Copy)
+pub enum Kind {
+    GitStatus,
+    GitDiff,
+    GitLog,
+    Git,
+    Test,
+    Build,
+    Lint,
+    Search,
+    Listing,
+    Docker,
+    Net,
+    Generic,
+}
+
+/// Stable, lowercase name for a kind (used by `--kind` and the ledger).
+pub fn name(kind: Kind) -> str {
+    match kind {
+        .GitStatus => "git-status",
+        .GitDiff => "git-diff",
+        .GitLog => "git-log",
+        .Git => "git",
+        .Test => "test",
+        .Build => "build",
+        .Lint => "lint",
+        .Search => "search",
+        .Listing => "listing",
+        .Docker => "docker",
+        .Net => "net",
+        .Generic => "generic",
+    }
+}
+
+/// The inverse of `name`: `--kind <name>` forces a filter, `.None` when unknown.
+pub fn parse(name: str) -> Option<Kind> {
+    match name {
+        "git-status" => .Some(.GitStatus),
+        "git-diff" => .Some(.GitDiff),
+        "git-log" => .Some(.GitLog),
+        "git" => .Some(.Git),
+        "test" => .Some(.Test),
+        "build" => .Some(.Build),
+        "lint" => .Some(.Lint),
+        "search" => .Some(.Search),
+        "listing" => .Some(.Listing),
+        "docker" => .Some(.Docker),
+        "net" => .Some(.Net),
+        "generic" => .Some(.Generic),
+        _ => .None,
+    }
+}
+
+/// The last path segment: `/usr/bin/git` and `git` are the same command.
+fn base_name(prog: str) -> str {
+    let parts = prog.split("/")
+    let last = ""
+    for i in 0..parts.len() {
+        if !parts[i].is_empty() {
+            last = parts[i].clone()
+        }
+    }
+    if last.is_empty() { prog.clone() } else { last }
+}
+
+/// A shell wrapper that runs another command: skip it to find the real program.
+fn is_wrapper(tok: str) -> bool {
+    match tok {
+        "sudo" | "env" | "time" | "command" | "nohup" | "nice" | "stdbuf" | "exec" => true,
+        "ionice" | "timeout" | "chrt" | "setsid" => true,
+        _ => false,
+    }
+}
+
+/// `NAME=value`: an environment assignment, not a program.
+fn is_assignment(tok: str) -> bool {
+    if tok.is_empty() { return false }
+    let parts = tok.split("=")
+    if parts.len() < 2u64 { return false }
+    let head = parts[0u64]
+    if head.is_empty() { return false }
+    let first = head.byte(0u64)
+    let lead_ok = first == 95u8 || (first >= 65u8 && first <= 90u8) || (first >= 97u8 && first <= 122u8)
+    if !lead_ok { return false }
+    for i in 0..head.len() {
+        let b = head.byte(i)
+        let rest_ok = b == 95u8 || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8)
+        if !rest_ok { return false }
+    }
+    true
+}
+
+/// Where the program actually starts in argv.
+fn program_index(argv: [str]) -> u64 {
+    let i = 0u64
+    while i < argv.len() {
+        if is_wrapper(argv[i]) || is_assignment(argv[i]) { i += 1u64 } else { return i }
+    }
+    argv.len()
+}
+
+fn nth(argv: [str], idx: u64) -> Option<str> {
+    if idx < argv.len() { .Some(argv[idx].clone()) } else { .None }
+}
+
+fn has(tokens: [str], word: str) -> bool {
+    for i in 0..tokens.len() {
+        if tokens[i] == word { return true }
+    }
+    false
+}
+
+/// A flag such as `-j8` or `--watch` never changes what the command is.
+fn is_flag(tok: str) -> bool {
+    tok.starts_with("-")
+}
+
+/// The first positional argument after the program: `cargo test --all` and `cargo test` agree.
+fn subcommand(argv: [str], start: u64) -> Option<str> {
+    let i = start
+    let swallow = false
+    let found: Option<str> = .None
+    while i < argv.len() && found.is_none() {
+        let t = argv[i]
+        if swallow {
+            swallow = false
+            i += 1u64
+        } else if t == "-C" || t == "--directory" || t == "-f" || t == "--file" || t == "--config" {
+            swallow = true
+            i += 1u64
+        } else if is_flag(t) {
+            i += 1u64
+        } else {
+            found = .Some(t.clone())
+        }
+    }
+    found
+}
+
+fn any_flag(argv: [str], start: u64, word: str) -> bool {
+    for i in start..argv.len() {
+        if argv[i] == word { return true }
+    }
+    false
+}
+
+fn git_kind(argv: [str], at: u64) -> Kind {
+    match subcommand(argv, at + 1u64) {
+        .Some(sub) => match sub {
+            "status" => .GitStatus,
+            "diff" | "show" | "stash" => .GitDiff,
+            "log" | "shortlog" | "reflog" => .GitLog,
+            _ => .Git,
+        },
+        .None => .Git,
+    }
+}
+
+fn cargo_kind(argv: [str], at: u64) -> Kind {
+    match subcommand(argv, at + 1u64) {
+        .Some(sub) => match sub {
+            "test" | "nextest" | "bench" => .Test,
+            "clippy" | "fmt" => .Lint,
+            _ => .Build,
+        },
+        .None => .Build,
+    }
+}
+
+fn go_kind(argv: [str], at: u64) -> Kind {
+    match subcommand(argv, at + 1u64) {
+        .Some(sub) => match sub {
+            "test" => .Test,
+            "vet" | "lint" => .Lint,
+            _ => .Build,
+        },
+        .None => .Build,
+    }
+}
+
+fn docker_kind(argv: [str], at: u64) -> Kind {
+    match subcommand(argv, at + 1u64) {
+        .Some(sub) => match sub {
+            "build" | "buildx" | "compose" | "run" | "pull" | "push" | "ps" | "images" => .Docker,
+            _ => .Docker,
+        },
+        .None => .Docker,
+    }
+}
+
+/// `npm test`, `pnpm run build`, `yarn vitest`: the runner is a sub-command of the package manager.
+fn index_of(argv: [str], start: u64, word: str) -> u64 {
+    for i in start..argv.len() {
+        if argv[i] == word { return i }
+    }
+    argv.len()
+}
+
+/// The script name behind `npm run <script>`, `pnpm exec <tool>` and friends.
+fn script_kind(script: str) -> Kind {
+    match script {
+        "build" | "compile" | "typecheck" | "check" => .Build,
+        "test" | "test:e2e" | "e2e" => .Test,
+        "lint" | "format" | "fmt" => .Lint,
+        _ => .Generic,
+    }
+}
+
+fn pkg_kind(argv: [str], at: u64) -> Kind {
+    match subcommand(argv, at + 1u64) {
+        .Some(sub) => match sub {
+            "test" | "t" | "vitest" | "jest" | "mocha" => .Test,
+            "build" | "compile" | "tsc" | "install" | "i" | "ci" | "add" => .Build,
+            "lint" | "format" | "fmt" => .Lint,
+            "run" => match subcommand(argv, index_of(argv, at + 1u64, sub) + 1u64) {
+                .Some(script) => script_kind(script),
+                .None => .Generic,
+            },
+            "exec" | "dlx" | "x" => match subcommand(argv, index_of(argv, at + 1u64, sub) + 1u64) {
+                .Some(inner) => by_program(inner, argv, at + 1u64),
+                .None => .Generic,
+            },
+            _ => .Generic,
+        },
+        .None => .Generic,
+    }
+}
+
+fn python_kind(argv: [str], at: u64) -> Kind {
+    if any_flag(argv, at + 1u64, "-m") {
+        match subcommand_after(argv, at + 1u64, "-m") {
+            .Some(mod_name) => match mod_name {
+                "pytest" | "unittest" => .Test,
+                "ruff" | "flake8" | "mypy" | "black" | "pylint" => .Lint,
+                "build" => .Build,
+                _ => .Generic,
+            },
+            .None => .Generic,
+        }
+    } else {
+        .Generic
+    }
+}
+
+fn subcommand_after(argv: [str], start: u64, word: str) -> Option<str> {
+    for i in start..argv.len() {
+        if argv[i] == word {
+            return nth(argv, i + 1u64)
+        }
+    }
+    .None
+}
+
+/// The program token decides most kinds; this is the dispatch table.
+fn by_program(prog: str, argv: [str], at: u64) -> Kind {
+    match prog {
+        "cargo" => cargo_kind(argv, at),
+        "go" => go_kind(argv, at),
+        "git" => git_kind(argv, at),
+        "docker" | "podman" => docker_kind(argv, at),
+        "npm" | "pnpm" | "yarn" | "bun" | "deno" => pkg_kind(argv, at),
+        "npx" | "bunx" => match nth(argv, at + 1u64) {
+            .Some(inner) => by_program(inner, argv, at + 1u64),
+            .None => .Generic,
+        },
+        "python" | "python3" => python_kind(argv, at),
+
+        "pytest" | "py.test" | "vitest" | "jest" | "mocha" | "ava" | "rspec" | "phpunit" | "ctest" => .Test,
+        "make" | "cmake" | "ninja" | "meson" | "bazel" | "buck" | "msbuild" | "xcodebuild" => .Build,
+        "tsc" | "esbuild" | "swc" | "webpack" | "rollup" | "vite" | "gradle" | "gradlew" | "mvn" | "ant" => .Build,
+        "gcc" | "g++" | "cc" | "c++" | "clang" | "clang++" | "rustc" | "javac" | "kotlinc" | "zig" | "dotnet" => .Build,
+        "eslint" | "prettier" | "ruff" | "flake8" | "mypy" | "black" | "pylint" | "shellcheck" => .Lint,
+        "golangci-lint" | "hadolint" | "rubocop" | "stylelint" | "markdownlint" | "yamllint" | "basedpyright" => .Lint,
+        "rg" | "ripgrep" | "grep" | "egrep" | "fgrep" | "ag" | "ack" | "git-grep" => .Search,
+        "ls" | "ll" | "dir" | "tree" | "du" | "find" | "fd" | "fdfind" | "exa" | "eza" | "stat" => .Listing,
+        "curl" | "wget" | "http" | "https" | "xh" => .Net,
+        _ => .Generic,
+    }
+}
+
+/// Classify one command line: `argv[0]` is the program, the rest its arguments.
+pub fn classify(argv: [str]) -> Kind {
+    let at = program_index(argv)
+    if at >= argv.len() { return .Generic }
+    let prog = base_name(argv[at])
+    by_program(prog, argv, at)
+}

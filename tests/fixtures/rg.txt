@@ -1,0 +1,80 @@
+4:  schema_version: 1
+5:  project: btk
+6:  name: BTK capability corpus
+7:  updated: '2027-01-01'
+8:  description: Seed capability corpus for Blood Token Killer (BTK). Single source of truth for capability promises, per-harness support + hook mechanism, evidence
+9:    type and status. Docs, skills and the compatibility matrix are generated from this file.
+10:  status_values:
+11:  - planned
+12:  - in-progress
+13:  - implemented
+14:  - verified
+15:  - deprecated
+16:  evidence_values:
+17:  - integration
+18:  - e2e
+19:  - fuzz
+20:  - lean
+21:  - tla
+22:  support_values:
+23:  - full
+24:  - partial
+25:  - rules-only
+26:  - none
+27:  - unknown
+28:  confidence_values:
+29:  - verified
+30:  - likely
+31:  - unverified
+32:  default_support: none
+33:  default_confidence: verified
+34:  layers:
+35:    exec: transparent command-output shaping, fail-open
+36:    proxy: local LLM gateway, prompt-cache-safe by construction
+37:    memory: local harness-agnostic memory + context store
+38:    adapters: harness detection and hook/config installation
+39:    corpus: machine-readable capability corpus and generated docs
+40:    telemetry: local ledger, gain accounting
+41:    reporting: opt-in redacted deduped upstream issue reporting
+42:    install: one-line install and init/detect/dry-run/verify
+43:    verify: Lean 4 and TLA+ invariants plus replay e2e
+44:  harnesses:
+45:    claude-code:
+46:      name: Claude Code
+47:      tier: tier1
+48:      detection: binary claude; ~/.claude/ or $CLAUDE_CONFIG_DIR; .claude/; .mcp.json; ~/.claude.json; env CLAUDECODE=1
+49:    codex:
+50:      name: OpenAI Codex CLI
+51:      tier: tier1
+52:      detection: binary codex; ~/.codex/ or $CODEX_HOME; config.toml; .codex/hooks.json
+53:    gemini-cli:
+54:      name: Gemini CLI
+55:      tier: tier1
+56:      detection: binary gemini; ~/.gemini/settings.json; .gemini/settings.json; GEMINI.md
+57:    opencode:
+58:      name: opencode
+59:      tier: tier1
+60:      detection: binary opencode; ~/.config/opencode/opencode.json(c); .opencode/; ~/.local/share/opencode/opencode.db
+61:    grok-build:
+62:      name: Grok Build (Cursor, incl. legacy cursor-agent)
+63:      tier: tier1
+64:      detection: binary grok or cursor-agent; ~/.cursor/, .cursor/hooks.json; ~/.grok/, .grok/hooks/; env GROK_HOME
+65:    devin-local:
+66:      name: Devin Desktop / Devin Local (legacy Windsurf/Cascade)
+67:      tier: tier1
+68:      detection: binary devin; ~/.config/devin/; .devin/; legacy ~/.codeium/windsurf/, .windsurf/; env DEVIN_PROJECT_DIR
+69:    cline:
+70:      name: Cline (VS Code/CLI/SDK)
+71:      tier: tier1
+72:      detection: binary cline; ~/.cline/ or $CLINE_DIR; .cline/; .clinerules/; ~/.cline/data/settings/
+73:    copilot-cli:
+74:      name: GitHub Copilot CLI
+75:      tier: tier1
+76:      detection: binary copilot; ~/.copilot/ or $COPILOT_HOME; .github/hooks/*.json; ~/.copilot/settings.json
+77:    copilot-vscode:
+78:      name: GitHub Copilot in VS Code
+79:      tier: tier2
+80:      detection: .github/hooks/*.json; .github/copilot-instructions.md
+81:    aider:
+82:      name: Aider
+83:      tier: tier2

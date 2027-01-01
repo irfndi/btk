@@ -1,7 +1,7 @@
 namespace btk.tests
 
 fn route_of(argv: Vec<str>) -> btk.cli.Reply {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Test } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
         btk.cli.route(argv)
     }
 }
