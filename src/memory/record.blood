@@ -1,0 +1,206 @@
+namespace btk.memory
+
+/// One durable memory item. `fingerprint` is the record key (SHA-256 of the normalized text),
+/// `ts` is unix seconds, `ttl` is seconds after `ts` when the record expires (0 = never).
+@derive(Eq, Show, std.Json)
+pub struct Record {
+    pub ts: i64,
+    pub kind: str,
+    pub text: str,
+    pub tags: str,
+    pub source_harness: str,
+    pub source_session: str,
+    pub fingerprint: str,
+    pub ttl: i64,
+}
+
+/// The five memory kinds the CLI accepts: fact, decision, observation, note, handoff.
+pub fn valid_kind(kind: str) -> bool {
+    match kind {
+        "fact" | "decision" | "observation" | "note" | "handoff" => true,
+        _ => false,
+    }
+}
+
+pub fn clamp_kind(kind: str) -> str {
+    let k = kind.trim()
+    if valid_kind(k) { k.clone() } else { "note".clone() }
+}
+
+/// Comma-separated tags, trimmed, lowercased and deduped in first-seen order.
+pub fn normalize_tags(raw: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let seen = std.Set.new<str>()
+    for part in raw.split(",") {
+        let t = part.trim()
+        if !t.is_empty() {
+            let lower = std.text.ascii_lower_str(t).clone()
+            if seen.insert(lower.clone()) {
+                if !out.is_empty() {
+                    out.push_byte(44u8)
+                }
+                out.push_str(lower)
+            }
+        }
+    }
+    try { out.to_str()? } catch { _ => "".clone() }
+}
+
+pub fn has_tag(tags: str, wanted: str) -> bool {
+    for part in tags.split(",") {
+        if std.text.ascii_lower_str(part.trim()) == wanted {
+            return true
+        }
+    }
+    false
+}
+
+fn bytes_cmp(a: [u8], b: [u8]) -> i32 {
+    let n = if a.len < b.len { a.len } else { b.len }
+    for i in 0..n {
+        let x = a[i]
+        let y = b[i]
+        if x < y {
+            return -1i32
+        }
+        if x > y {
+            return 1i32
+        }
+    }
+    if a.len < b.len {
+        return -1i32
+    }
+    if a.len > b.len {
+        return 1i32
+    }
+    0i32
+}
+
+/// Lexicographic byte order over two strings: <0, 0 or >0.
+pub fn str_order(a: str, b: str) -> i32 {
+    let av: [u8] = a
+    let bv: [u8] = b
+    bytes_cmp(av, bv)
+}
+
+fn ordering(c: i32) -> std.Ordering {
+    if c < 0i32 {
+        .Less
+    } else if c > 0i32 {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+pub fn order_by_str(a: str, b: str) -> std.Ordering {
+    ordering(str_order(a, b))
+}
+
+/// Deterministic payload serialization used only to break ties between two records that share a
+/// timestamp and fingerprint.
+pub fn canonical(r: Record) -> str {
+    "${r.ts}|${r.kind}|${r.text}|${r.tags}|${r.source_harness}|${r.source_session}|${r.fingerprint}|${r.ttl}"
+}
+
+/// Merge conflict order, matching the Lean proof in `verify/lean/BTK/Memory.lean` (`pick`):
+/// higher `ts` wins; on equal `ts` the larger `fingerprint` wins; if both match, the larger
+/// canonical payload wins. That is a total order, so merging stores keyed by fingerprint is
+/// commutative, idempotent and associative: newest timestamp wins and ties fall to fingerprint
+/// order, independent of the order stores are merged.
+pub fn wins(a: Record, b: Record) -> bool {
+    if a.ts > b.ts {
+        return true
+    }
+    if b.ts > a.ts {
+        return false
+    }
+    let fc = str_order(a.fingerprint, b.fingerprint)
+    if fc > 0i32 {
+        return true
+    }
+    if fc < 0i32 {
+        return false
+    }
+    str_order(canonical(a), canonical(b)) >= 0i32
+}
+
+/// Construct a record from already-redacted text (pure; tests call this).
+pub fn build(
+    ts: i64,
+    kind: str,
+    text: str,
+    tags: str,
+    harness: str,
+    session: str,
+    ttl: i64,
+) -> Record {
+    let fp = btk.core.fingerprint.content(text)
+    Record {
+        ts: ts,
+        kind: clamp_kind(kind),
+        text: text.clone(),
+        tags: normalize_tags(tags),
+        source_harness: harness.clone(),
+        source_session: session.clone(),
+        fingerprint: fp,
+        ttl: if ttl < 0i64 { 0i64 } else { ttl },
+    }
+}
+
+/// Construct a record the way every write path does: `btk.core.redact` first, then fingerprint.
+pub fn sealed(
+    ts: i64,
+    kind: str,
+    text: str,
+    tags: str,
+    harness: str,
+    session: str,
+    ttl: i64,
+) -> Record needs { std.sys.Env } {
+    let redacted = btk.core.redact.text(text)
+    let clean_tags = btk.core.redact.text(tags)
+    let clean_session = btk.core.redact.text(session)
+    build(ts, kind, redacted, clean_tags, harness, clean_session, ttl)
+}
+
+/// Whether a record's TTL has elapsed at `now`.
+pub fn expired(r: Record, now: i64) -> bool {
+    r.ttl > 0i64 && now > r.ts + r.ttl
+}
+
+fn absorb(mut map: std.Map<str, Record>, records: Vec<Record>) {
+    for i in 0..records.len() {
+        let r = records[i].clone()
+        let key = r.fingerprint.clone()
+        match map.lookup(key.clone()) {
+            .Some(existing) => {
+                if wins(r, existing) {
+                    map.insert(key, r)
+                }
+            },
+            .None => map.insert(key, r),
+        }
+    }
+}
+
+/// Order-independent merge of two record sets (the proof's pointwise `pick` over a map keyed by
+/// fingerprint). Output is sorted by fingerprint so equal merges produce identical bytes.
+pub fn merge_records(a: Vec<Record>, b: Vec<Record>) -> Vec<Record> {
+    let map = std.Map.new<str, Record>()
+    absorb(mut map, a)
+    absorb(mut map, b)
+    let keys = Vec.new()
+    for k in map.keys_view() {
+        keys.push(k.clone())
+    }
+    keys.sort_by { x, y => order_by_str(x, y) }
+    let out = Vec.new()
+    for k in keys {
+        match map.lookup(k.clone()) {
+            .Some(r) => out.push(r),
+            .None => (),
+        }
+    }
+    out
+}

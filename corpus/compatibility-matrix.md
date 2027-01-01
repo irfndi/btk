@@ -406,15 +406,15 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `proxy.model_route` | proxy | Eligible auxiliary or large-read requests route to a cheaper model while keeping the cache warm and sticky. | e2e, tla | planned | 22 |
 | `proxy.endpoint_config` | proxy | `btk init` writes the proxy base URL and token into the detected harness's config or env. | integration, e2e | planned | 31 |
 | `proxy.request_hook_bridge` | proxy | Apply the same cache-safe edits through native request hooks where a harness exposes them. | integration, e2e | planned | 5 |
-| `memory.store` | memory | One local schema for observations, decisions, facts and the session ledger. | integration, lean | planned | 20 |
-| `memory.ingest.transcripts` | memory | Parse harness session transcripts (JSONL/SQLite/JSON) into normalized memory records. | integration, e2e | planned | 23 |
-| `memory.inject.session_start` | memory | Inject a budgeted memory slice at session start or prompt submit through the harness's context hook or instruction file. | integration, e2e, lean | planned | 17 |
-| `memory.merge.conflicts` | memory | Merge memories deterministically, resolving conflicting facts by recency and provenance rules. | lean, fuzz | planned | 20 |
-| `memory.checkpoint_precompact` | memory | Write a checkpoint before compaction and restore it after, never blocking the harness. | integration, e2e | planned | 14 |
-| `memory.checkpoint_handoff` | memory | Explicit checkpoint, handoff and resume across sessions and machines. | integration, e2e, tla | planned | 17 |
-| `memory.cross_harness` | memory | The same memory carries across harnesses (Claude Code today, Codex tomorrow) without re-teaching. | integration, e2e | planned | 23 |
-| `memory.search_cli` | memory | `btk recall` / MCP tool lets the agent search memory on demand. | integration, e2e | planned | 28 |
-| `memory.redaction` | memory | Secrets are redacted before memory is injected, stored or reported. | fuzz, lean | planned | 20 |
+| `memory.store` | memory | One local schema for observations, decisions, facts and the session ledger. | integration, lean | implemented | 20 |
+| `memory.ingest.transcripts` | memory | Parse harness session transcripts (JSONL/SQLite/JSON) into normalized memory records. | integration, e2e | implemented | 23 |
+| `memory.inject.session_start` | memory | Inject a budgeted memory slice at session start or prompt submit through the harness's context hook or instruction file. | integration, e2e, lean | implemented | 17 |
+| `memory.merge.conflicts` | memory | Merge memories deterministically, resolving conflicting facts by recency and provenance rules. | lean, fuzz | implemented | 20 |
+| `memory.checkpoint_precompact` | memory | Write a checkpoint before compaction and restore it after, never blocking the harness. | integration, e2e | implemented | 14 |
+| `memory.checkpoint_handoff` | memory | Explicit checkpoint, handoff and resume across sessions and machines. | integration, e2e, tla | implemented | 17 |
+| `memory.cross_harness` | memory | The same memory carries across harnesses (Claude Code today, Codex tomorrow) without re-teaching. | integration, e2e | implemented | 23 |
+| `memory.search_cli` | memory | `btk recall` / MCP tool lets the agent search memory on demand. | integration, e2e | implemented | 28 |
+| `memory.redaction` | memory | Secrets are redacted before memory is injected, stored or reported. | fuzz, lean | implemented | 20 |
 | `adapters.registry_detect` | adapters | Detect installed harnesses (old and new names) and their hook capabilities before writing anything. | integration | planned | 31 |
 | `adapters.hook_installer` | adapters | Idempotently patch, back up and uninstall harness hook configuration in exact per-harness JSON/TOML shapes. | integration, e2e | planned | 24 |
 | `adapters.claude_code` | adapters | Full Claude Code adapter: hooks, base URL, CLAUDE.md/AGENTS.md, MCP, transcript ingest. | e2e | planned | 1 |

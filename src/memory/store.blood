@@ -1,0 +1,299 @@
+namespace btk.memory
+
+/// A store operation that could not be completed. Read paths stay fail-open and return an empty
+/// list; write paths report the failure to the CLI.
+@derive(Eq, Show)
+pub enum StoreError {
+    Open { path: str },
+    Query { msg: str },
+}
+
+const SCHEMA_VERSION: u64 = 1u64
+
+/// Migration v1: one table keyed by content fingerprint, carrying the session ledger fields.
+const MIGRATION_V1: str = """
+PRAGMA user_version = 1;
+CREATE TABLE IF NOT EXISTS records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('fact','decision','observation','note','handoff')),
+    text TEXT NOT NULL,
+    tags TEXT NOT NULL DEFAULT '',
+    source_harness TEXT NOT NULL DEFAULT '',
+    source_session TEXT NOT NULL DEFAULT '',
+    fingerprint TEXT NOT NULL UNIQUE,
+    ttl INTEGER NOT NULL DEFAULT 0 CHECK (ttl >= 0)
+);
+CREATE INDEX IF NOT EXISTS records_ts ON records(ts);
+CREATE INDEX IF NOT EXISTS records_kind ON records(kind);
+"""
+
+const SELECT_ALL_SQL: str = """
+SELECT ts, kind, text, tags, source_harness, source_session, fingerprint, ttl
+FROM records
+ORDER BY ts DESC, fingerprint ASC
+"""
+
+const SELECT_BY_FP_SQL: str = """
+SELECT ts, kind, text, tags, source_harness, source_session, fingerprint, ttl
+FROM records
+WHERE fingerprint = ?
+"""
+
+const INSERT_SQL: str = """
+INSERT OR REPLACE INTO records
+    (ts, kind, text, tags, source_harness, source_session, fingerprint, ttl)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+"""
+
+const DELETE_OLDER_SQL: str = "DELETE FROM records WHERE ts < ?"
+
+const DELETE_EXPIRED_SQL: str = "DELETE FROM records WHERE ttl > 0 AND ts + ttl < ?"
+
+/// Store schema version, written into SQLite `PRAGMA user_version`.
+pub fn schema_version() -> u64 {
+    SCHEMA_VERSION
+}
+
+/// Path of the memory store: `$BTK_HOME/memory.db` or `$XDG_DATA_HOME/btk/memory.db`.
+pub fn default_path() -> str needs { std.sys.Env } {
+    let paths = btk.core.paths.resolve()
+    std.path.join(paths.data_dir, "memory.db")
+}
+
+fn ensure_parent(path: str) needs { std.sys.Fs } {
+    let parent: Option<str> = try std.path.parent(path)
+    match parent {
+        .Some(dir) => std.sys.Fs.make_dir_all(dir) catch { _ => () },
+        .None => (),
+    }
+}
+
+fn quarantine(path: str) needs { std.sys.Fs, std.sys.Clock } {
+    let present = std.sys.Fs.exists(path) catch { _ => false }
+    if !present {
+        return
+    }
+    let stamp = btk.core.clock.now_secs()
+    let aside = "$path.corrupt-$stamp"
+    std.sys.Fs.rename(path, aside) catch { _ => () }
+}
+
+fn text_cell(v: bsqlite.OwnedVal, fallback: str) -> str {
+    match v.as_str() {
+        .Some(s) => s.clone(),
+        .None => fallback.clone(),
+    }
+}
+
+fn int_cell(v: bsqlite.OwnedVal) -> i64 {
+    v.as_i64() ?? 0i64
+}
+
+fn record_from_row(row: view bsqlite.OutRow) -> Record {
+    Record {
+        ts: int_cell(row.vals[0u64]),
+        kind: text_cell(row.vals[1u64], "note"),
+        text: text_cell(row.vals[2u64], ""),
+        tags: text_cell(row.vals[3u64], ""),
+        source_harness: text_cell(row.vals[4u64], ""),
+        source_session: text_cell(row.vals[5u64], ""),
+        fingerprint: text_cell(row.vals[6u64], ""),
+        ttl: int_cell(row.vals[7u64]),
+    }
+}
+
+fn insert_params(r: Record) -> Vec<bsqlite.OwnedVal> {
+    let params: Vec<bsqlite.OwnedVal> = [
+        bsqlite.OwnedVal.Int(r.ts),
+        bsqlite.OwnedVal.Text(std.bytes.of_str(r.kind.clone())),
+        bsqlite.OwnedVal.Text(std.bytes.of_str(r.text.clone())),
+        bsqlite.OwnedVal.Text(std.bytes.of_str(r.tags.clone())),
+        bsqlite.OwnedVal.Text(std.bytes.of_str(r.source_harness.clone())),
+        bsqlite.OwnedVal.Text(std.bytes.of_str(r.source_session.clone())),
+        bsqlite.OwnedVal.Text(std.bytes.of_str(r.fingerprint.clone())),
+        bsqlite.OwnedVal.Int(r.ttl),
+    ]
+    params
+}
+
+fn db_msg(e: bsqlite.Error) -> str {
+    bsqlite.error_text(e).clone()
+}
+
+fn ensure_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { StoreError } {
+    let queried: Result<bsqlite.RowSet, bsqlite.Error> = try { db.query("PRAGMA user_version")? }
+    let rows = match queried {
+        .Ok(r) => r,
+        .Err(e) => fail StoreError.Query { msg: db_msg(e) },
+    }
+    let version: i64 = match rows.get(0u64) {
+        .Some(row) => int_cell(row.vals[0u64]),
+        .None => 0i64,
+    }
+    if version > SCHEMA_VERSION.to_i64() {
+        fail StoreError.Query { msg: "memory store schema $version is newer than this btk (${SCHEMA_VERSION})".clone() }
+    }
+    if version < 1i64 {
+        let _m: bsqlite.Outcome = db.exec(MIGRATION_V1) catch { e => fail StoreError.Query { msg: db_msg(e) } }
+    }
+}
+
+fn upsert_one(mut db: bsqlite.Database, r: Record) needs { std.sys.Fs } fails { StoreError } {
+    let key_params: Vec<bsqlite.OwnedVal> = [
+        bsqlite.OwnedVal.Text(std.bytes.of_str(r.fingerprint.clone())),
+    ]
+    let queried: Result<bsqlite.RowSet, bsqlite.Error> = try { db.query_params(SELECT_BY_FP_SQL, key_params.view_of())? }
+    let existing_rows = match queried {
+        .Ok(rows) => rows,
+        .Err(e) => fail StoreError.Query { msg: db_msg(e) },
+    }
+    let write_it = true
+    match existing_rows.get(0u64) {
+        .Some(row) => {
+            let existing = record_from_row(row)
+            if !wins(r, existing) {
+                write_it = false
+            }
+        },
+        .None => (),
+    }
+    if !write_it {
+        return
+    }
+    let params = insert_params(r)
+    let _n: i64 = db.exec_params(INSERT_SQL, params.view_of()) catch { e => fail StoreError.Query { msg: db_msg(e) } }
+}
+
+fn write_records_once(path: str, records: Vec<Record>) needs { std.sys.Fs, std.sys.Clock } fails { StoreError } {
+    ensure_parent(path)
+    let opened: Result<bsqlite.Database, bsqlite.Error> = try { bsqlite.Database.open_rw(path)? }
+    let db = match opened {
+        .Ok(d) => d,
+        .Err(_) => fail StoreError.Open { path: path.clone() },
+    }
+    defer bsqlite.Database.close(move db)
+    ensure_schema(mut db)?
+    let _b: bsqlite.Outcome = db.exec("BEGIN IMMEDIATE") catch { e => fail StoreError.Query { msg: db_msg(e) } }
+    for i in 0..records.len() {
+        let r = records[i].clone()
+        upsert_one(mut db, r)?
+    }
+    let _c: bsqlite.Outcome = db.exec("COMMIT") catch { e => fail StoreError.Query { msg: db_msg(e) } }
+}
+
+/// Write records into the store at `path` with the merge rule applied per fingerprint. A corrupt
+/// database is moved aside and recreated once, like the ledger.
+pub fn save_at(path: str, records: Vec<Record>) -> Result<u64, str> needs { std.sys.Fs, std.sys.Clock } {
+    let n = records.len()
+    let first: Result<(), StoreError> = try { write_records_once(path, records)? }
+    match first {
+        .Ok(_) => .Ok(n),
+        .Err(_) => {
+            quarantine(path)
+            let second: Result<(), StoreError> = try { write_records_once(path, records)? }
+            match second {
+                .Ok(_) => .Ok(n),
+                .Err(StoreError.Open { path: p }) => .Err("cannot open memory store at $p".clone()),
+                .Err(StoreError.Query { msg }) => .Err("memory store write failed: $msg".clone()),
+            }
+        },
+    }
+}
+
+/// Read every record in the store at `path`. A missing or corrupt database reads as empty
+/// (fail-open).
+pub fn load_at(path: str) -> Vec<Record> needs { std.sys.Fs } {
+    let result = Vec.new()
+    let present = std.sys.Fs.exists(path) catch { _ => false }
+    if !present {
+        return result
+    }
+    let opened: Result<bsqlite.Database, bsqlite.Error> = try { bsqlite.Database.open(path)? }
+    let db = match opened {
+        .Ok(d) => d,
+        .Err(_) => return result,
+    }
+    defer bsqlite.Database.close(move db)
+    let queried: Result<bsqlite.RowSet, bsqlite.Error> = try { db.query(SELECT_ALL_SQL)? }
+    let rows = match queried {
+        .Ok(r) => r,
+        .Err(_) => return result,
+    }
+    for i in 0..rows.len() {
+        match rows.get(i) {
+            .Some(row) => result.push(record_from_row(row)),
+            .None => (),
+        }
+    }
+    result
+}
+
+/// Read the configured memory store.
+pub fn load() -> Vec<Record> needs { std.sys.Env, std.sys.Fs } {
+    load_at(default_path())
+}
+
+/// Write records into the configured memory store.
+pub fn save(records: Vec<Record>) -> Result<u64, str> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    save_at(default_path(), records)
+}
+
+/// Merge the stores at `a_path` and `b_path` and write the result to `out_path`. The result is
+/// independent of argument order (see `btk.memory.wins`).
+pub fn merge_dbs(a_path: str, b_path: str, out_path: str) -> Result<u64, str> needs { std.sys.Fs, std.sys.Clock } {
+    let a = load_at(a_path)
+    let b = load_at(b_path)
+    let merged = merge_records(a, b)
+    let n = merged.len()
+    match save_at(out_path, merged) {
+        .Ok(_) => .Ok(n),
+        .Err(msg) => .Err(msg),
+    }
+}
+
+/// Delete records older than `cutoff` (when given) plus every record whose TTL has elapsed at
+/// `now`. Returns the number of deleted rows. Fail-open: a missing/corrupt store deletes nothing.
+pub fn prune_at(path: str, cutoff: Option<i64>, now: i64) -> u64 needs { std.sys.Fs, std.sys.Clock } {
+    let present = std.sys.Fs.exists(path) catch { _ => false }
+    if !present {
+        return 0u64
+    }
+    let opened: Result<bsqlite.Database, bsqlite.Error> = try { bsqlite.Database.open_rw(path)? }
+    let db = match opened {
+        .Ok(d) => d,
+        .Err(_) => return 0u64,
+    }
+    defer bsqlite.Database.close(move db)
+    let schema_ok: Result<(), StoreError> = try { ensure_schema(mut db)? }
+    match schema_ok {
+        .Ok(_) => (),
+        .Err(_) => return 0u64,
+    }
+    let deleted = 0i64
+    let expire_run: Result<i64, bsqlite.Error> = try {
+        db.exec_params(DELETE_EXPIRED_SQL, [bsqlite.OwnedVal.Int(now)].to_vec().view_of())?
+    }
+    match expire_run {
+        .Ok(_) => deleted += db.changes(),
+        .Err(_) => return 0u64,
+    }
+    match cutoff {
+        .Some(ts) => {
+            let older_run: Result<i64, bsqlite.Error> = try {
+                db.exec_params(DELETE_OLDER_SQL, [bsqlite.OwnedVal.Int(ts)].to_vec().view_of())?
+            }
+            match older_run {
+                .Ok(_) => deleted += db.changes(),
+                .Err(_) => (),
+            }
+        },
+        .None => (),
+    }
+    if deleted < 0i64 { 0u64 } else { deleted.to_u64() }
+}
+
+/// Delete from the configured store.
+pub fn prune(cutoff: Option<i64>, now: i64) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    prune_at(default_path(), cutoff, now)
+}

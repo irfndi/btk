@@ -15,8 +15,8 @@ commands:
   gain       summarise tokens saved per command and per session
   exec       run a command through transparent output shaping
   proxy      local prompt-cache-safe LLM gateway (planned: proxy layer)
-  memory     local harness-agnostic memory store (planned: memory layer)
-  context    assemble a budgeted context for a session (planned: memory layer)
+  memory     local harness-agnostic memory store (add, search, ingest, merge, ...)
+  context    assemble budgeted context; checkpoint, handoff and resume a session
   report     opt-in, redacted defect report (planned: reporting layer)
   corpus     validate, generate and check the capability corpus
   hook       harness hook entry point (planned: adapters layer)
@@ -52,6 +52,7 @@ pub fn route(args: [str]) -> Reply needs { std.sys.Env, std.sys.Fs, std.sys.Cloc
         "exec" => btk.exec.run(args) catch {
             _ => Reply { text: "btk: exec failed\n", code: 1u8 },
         },
+        "memory" | "context" => btk.memory.run(args),
         other => Reply { text: "btk: unknown command '$other' (try `btk help`)\n", code: 2u8 },
     }
 }
