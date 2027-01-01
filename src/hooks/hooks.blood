@@ -6,9 +6,8 @@ namespace btk.hooks
 // Fail-open is absolute: a bad payload, unknown event or internal failure prints the neutral
 // response `{}` and exits 0, so the harness behaves exactly as it did before BTK.
 //
-// The output-shaping path calls the exec layer's shaping engine when `src/exec` lands on main.
-// TODO: replace `cap_output` with the exec shaper once the exec layer is merged; until then this
-// falls back to the core token budget cap (`config.max_output_bytes`).
+// The output-shaping path delegates to the exec layer's shaping engine (`btk.exec.shape`), with
+// the byte budget taken from `config.max_output_bytes`.
 
 fn neutral() -> btk.cli.Reply {
     btk.cli.Reply { text: "{}\n", code: 0u8 }
@@ -23,36 +22,29 @@ fn flag_value(args: [str], name: str) -> Option<str> {
     .None
 }
 
-fn floor_boundary(s: str, at: u64) -> u64 {
-    if at >= s.len() {
-        return s.len()
+fn command_kind(payload: std.json.Value) -> btk.exec.classify.Kind {
+    match btk.adapters.get(payload, "tool_input") {
+        .Some(input) => match field_str(input, "command") {
+            .Some(cmd) => {
+                let argv: Vec<str> = Vec.new()
+                for token in cmd.split(" ") {
+                    let t = token.trim().clone()
+                    if !t.is_empty() {
+                        argv.push(t)
+                    }
+                }
+                btk.exec.classify.classify(argv)
+            },
+            .None => .Generic,
+        },
+        .None => .Generic,
     }
-    let i = at
-    while i > 0u64 {
-        let b = s.byte(i)
-        if b < 128u8 || b >= 192u8 {
-            return i
-        }
-        i -= 1u64
-    }
-    0u64
 }
 
-/// Deterministic head cap: the result is never longer than `budget_bytes`, and it carries a
-/// visible marker so the agent knows output was cut. Idempotent for text that already fits.
-pub fn cap_output(text: str, budget_bytes: u64) -> str {
-    if text.len() <= budget_bytes {
-        return text.clone()
-    }
-    let marker = "\n[btk] output truncated to $budget_bytes bytes (was ${text.len()} bytes)\n"
-    if budget_bytes <= marker.len() {
-        let cut = floor_boundary(text, budget_bytes)
-        return text[0u64..cut].clone()
-    }
-    let keep = budget_bytes - marker.len()
-    let cut = floor_boundary(text, keep)
-    let prefix = text[0u64..cut].clone()
-    "$prefix$marker"
+/// Use the exec shaping engine; it is fail-open, so output that would grow or overflow the
+/// budget comes back unchanged.
+fn shape_output(text: str, budget: u64, payload: std.json.Value) -> str {
+    btk.exec.shape.fail_open(command_kind(payload), text, budget)
 }
 
 fn field_str(v: std.json.Value, key: str) -> Option<str> {
@@ -116,7 +108,7 @@ fn claude_post_tool_use(payload: std.json.Value, harness: str, session: str) -> 
     let updated = match response.clone() {
         std.json.Value.Object { .. } => match field_str(response.clone(), "stdout") {
             .Some(original) => {
-                let shaped = cap_output(original.clone(), budget)
+                let shaped = shape_output(original.clone(), budget, payload.clone())
                 if shaped == original {
                     return neutral()
                 }
@@ -126,7 +118,7 @@ fn claude_post_tool_use(payload: std.json.Value, harness: str, session: str) -> 
             .None => return neutral(),
         },
         std.json.Value.Str { value } => {
-            let shaped = cap_output(value.clone(), budget)
+            let shaped = shape_output(value.clone(), budget, payload.clone())
             if shaped == value {
                 return neutral()
             }
@@ -152,7 +144,7 @@ fn replaced_result(payload: std.json.Value, harness: str, session: str, decision
         .Some(t) => t,
         .None => return neutral(),
     }
-    let shaped = cap_output(original.clone(), budget_bytes())
+    let shaped = shape_output(original.clone(), budget_bytes(), payload.clone())
     if shaped == original {
         return neutral()
     }
@@ -172,7 +164,7 @@ fn opencode_execute_after(payload: std.json.Value, harness: str, session: str) -
         .Some(t) => t,
         .None => return neutral(),
     }
-    let shaped = cap_output(original.clone(), budget_bytes())
+    let shaped = shape_output(original.clone(), budget_bytes(), payload.clone())
     if shaped == original {
         return neutral()
     }

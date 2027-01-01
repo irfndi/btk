@@ -223,7 +223,7 @@ test "hook rewrites tool output for each harness within the budget" {
     assert o1.contains("hookSpecificOutput")
     assert o1.contains("updatedToolOutput")
     assert o1.contains("stdout")
-    assert o1.contains("[btk] output truncated")
+    assert !o1.contains(long)
 
     let codex_payload = "{\"session_id\":\"s1\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"Bash\",\"tool_response\":\"$long\"}"
     let (c2, o2, _) = adp_run_shell("printf '%s' '$codex_payload' | $env $bin hook PostToolUse --harness codex")
@@ -231,21 +231,21 @@ test "hook rewrites tool output for each harness within the budget" {
     assert adp_is_valid_json(o2)
     assert o2.contains("\"decision\":\"block\"")
     assert o2.contains("\"reason\"")
-    assert o2.contains("[btk] output truncated")
+    assert !o2.contains(long)
 
     let gemini_payload = "{\"session_id\":\"s1\",\"hook_event_name\":\"AfterTool\",\"tool_name\":\"adp_run_shell_command\",\"tool_response\":{\"stdout\":\"$long\"}}"
     let (c3, o3, _) = adp_run_shell("printf '%s' '$gemini_payload' | $env $bin hook AfterTool --harness gemini-cli")
     assert c3 == 0u8
     assert adp_is_valid_json(o3)
     assert o3.contains("\"decision\":\"deny\"")
-    assert o3.contains("[btk] output truncated")
+    assert !o3.contains(long)
 
     let opencode_payload = "{\"session_id\":\"s1\",\"tool_name\":\"bash\",\"result\":\"$long\"}"
     let (c4, o4, _) = adp_run_shell("printf '%s' '$opencode_payload' | $env $bin hook execute.after --harness opencode")
     assert c4 == 0u8
     assert adp_is_valid_json(o4)
     assert o4.contains("\"result\"")
-    assert o4.contains("[btk] output truncated")
+    assert !o4.contains(long)
 
     let (c5, o5, _) = adp_run_shell("printf '%s' '{\"session_id\":\"s1\"}' | $env $bin hook SessionStart --harness claude-code")
     assert c5 == 0u8
