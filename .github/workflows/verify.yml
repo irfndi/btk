@@ -1,0 +1,86 @@
+name: verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_VERSION: "0.0.30"
+  TLA_BLOOD_COMMIT: "7253f09c02ec4c1e96de8eaea4cc952eef4c5ce3246c34fd54e2f3470b0085b5"
+
+jobs:
+  lean:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache elan toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.elan
+          key: elan-${{ runner.os }}-${{ hashFiles('verify/lean/lean-toolchain') }}
+
+      - name: Install elan
+        run: |
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o /tmp/elan-init.sh
+            sh /tmp/elan-init.sh -y --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Cache lake build
+        uses: actions/cache@v4
+        with:
+          path: verify/lean/.lake
+          key: lake-${{ runner.os }}-${{ hashFiles('verify/lean/lean-toolchain', 'verify/lean/lakefile.lean', 'verify/lean/BTK.lean', 'verify/lean/BTK/*.lean') }}
+
+      - name: Build Lean proofs
+        working-directory: verify/lean
+        shell: bash
+        run: |
+          set -euo pipefail
+          lake build
+          lake env lean CheckAxioms.lean | tee /tmp/axioms.txt
+          if grep -q "sorryAx" /tmp/axioms.txt; then
+            echo "FAIL: a proof depends on sorryAx" >&2
+            exit 1
+          fi
+
+  tla:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Blood toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.blood
+          key: blood-${{ runner.os }}-${{ env.BLOOD_VERSION }}
+
+      - name: Install Blood
+        run: |
+          if [ ! -x "$HOME/.blood/bin/blood" ]; then
+            curl -fsSL https://blood-lang.org/install.sh -o /tmp/blood-install.sh
+            sh /tmp/blood-install.sh --version "$BLOOD_VERSION"
+          fi
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Build tla-blood at pinned commit
+        run: |
+          set -euo pipefail
+          git clone https://github.com/irfndi/tla-blood.git /tmp/tla-blood
+          cd /tmp/tla-blood
+          git checkout "$TLA_BLOOD_COMMIT"
+          blood build tla_blood.main -o ./tla-blood
+          ./tla-blood --version || true
+
+      - name: Model-check TLA+ specs
+        run: verify/tla/check.sh /tmp/tla-blood/tla-blood
