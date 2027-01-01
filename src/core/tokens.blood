@@ -1,0 +1,31 @@
+namespace btk.core.tokens
+
+/// Bytes of text that one estimated token stands for. The estimator is deliberately cheap and
+/// deterministic: every layer must count the same text the same way, forever.
+pub const BYTES_PER_TOKEN: u64 = 4u64
+
+/// Deterministic cheap token estimate for UTF-8 text: `ceil(bytes / 4)`, and `0` for empty text.
+///
+/// Properties (guarded by property tests):
+///   * deterministic: the same text always gives the same number;
+///   * monotonic: `a.len() <= b.len()` implies `estimate(a) <= estimate(b)`;
+///   * non-negative by construction (unsigned).
+pub fn estimate(text: str) -> u64 {
+    estimate_bytes(text.len())
+}
+
+/// The same estimate when only the byte length is known (a buffer about to be written, a file
+/// size, a streamed chunk).
+pub fn estimate_bytes(bytes: u64) -> u64 {
+    bytes / BYTES_PER_TOKEN + if bytes % BYTES_PER_TOKEN == 0u64 { 0u64 } else { 1u64 }
+}
+
+/// How many bytes a token budget can carry before the estimate would exceed it. Saturates at
+/// `u64` maximum instead of overflowing.
+pub fn bytes_for_tokens(tokens: u64) -> u64 {
+    if tokens > std.u64.MAX / BYTES_PER_TOKEN {
+        std.u64.MAX
+    } else {
+        tokens * BYTES_PER_TOKEN
+    }
+}

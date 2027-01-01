@@ -1,0 +1,41 @@
+namespace btk.core.budget
+
+/// A budget of tokens: `limit` total, `used` spent. Never negative and never over the limit,
+/// whichever arithmetic a layer feeds it.
+@derive(Copy, Eq, Show)
+pub struct Budget {
+    pub limit: u64,
+    pub used: u64,
+}
+
+/// A fresh budget with nothing spent.
+pub fn new(limit: u64) -> Budget {
+    Budget { limit: limit, used: 0u64 }
+}
+
+/// Tokens still available; `0` once the budget is exhausted.
+pub fn remaining(b: Budget) -> u64 {
+    if b.used >= b.limit { 0u64 } else { b.limit - b.used }
+}
+
+/// Whether `n` more tokens fit in what is left.
+pub fn fits(b: Budget, n: u64) -> bool {
+    n <= remaining(b)
+}
+
+/// Charge `n` tokens against the budget, clamping at the limit so `used` stays `<= limit`.
+pub fn charge(b: Budget, n: u64) -> Budget {
+    let rem = remaining(b)
+    let spent = if n <= rem { n } else { rem }
+    Budget { limit: b.limit, used: b.used + spent }
+}
+
+/// Clamp a shaped size so it never exceeds the size it came from: `after <= before`.
+pub fn clamp_after(before: u64, after: u64) -> u64 {
+    if after <= before { after } else { before }
+}
+
+/// Tokens saved between `before` and `after`: never negative and never more than `before`.
+pub fn saved(before: u64, after: u64) -> u64 {
+    if after >= before { 0u64 } else { before - after }
+}

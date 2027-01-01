@@ -1,0 +1,309 @@
+namespace btk.corpus
+
+/// A corpus problem that stops parsing or validation.
+@derive(Eq, Show)
+pub enum CorpusError {
+    Bad { msg: str },
+}
+
+/// One harness's support declaration for one capability.
+@derive(Eq)
+pub struct SupportEntry {
+    pub harness: str,
+    pub support: str,
+    pub mechanism: str,
+    pub confidence: str,
+    pub source: str,
+}
+
+/// One capability in the corpus: its promise, evidence and per-harness support.
+@derive(Eq)
+pub struct Capability {
+    pub id: str,
+    pub layer: str,
+    pub promise: str,
+    pub evidence: Vec<str>,
+    pub status: str,
+    pub harness_independent: bool,
+    pub support: Vec<SupportEntry>,
+}
+
+/// One harness declared in `meta.harnesses`.
+@derive(Eq)
+pub struct Harness {
+    pub id: str,
+    pub name: str,
+    pub tier: str,
+}
+
+/// The parsed capability corpus.
+pub struct Corpus {
+    pub schema_version: u64,
+    pub updated: str,
+    pub layer_order: Vec<str>,
+    pub status_values: Vec<str>,
+    pub evidence_values: Vec<str>,
+    pub support_values: Vec<str>,
+    pub confidence_values: Vec<str>,
+    pub harnesses: Vec<Harness>,
+    pub capabilities: Vec<Capability>,
+}
+
+fn text_of(d: yaml.Doc, id: yaml.NodeId, key: str) -> str {
+    match d.get(id, key) {
+        .Some(n) => match d.as_str(n) {
+            .Some(v) => v.clone(),
+            .None => "".clone(),
+        },
+        .None => "".clone(),
+    }
+}
+
+fn node_of(d: yaml.Doc, id: yaml.NodeId, key: str) -> Option<yaml.NodeId> {
+    d.get(id, key)
+}
+
+fn child_text(d: yaml.Doc, id: yaml.NodeId, i: u64) -> str {
+    match d.at(id, i) {
+        .Some(n) => match d.as_str(n) {
+            .Some(v) => v.clone(),
+            .None => "".clone(),
+        },
+        .None => "".clone(),
+    }
+}
+
+fn map_key(d: yaml.Doc, id: yaml.NodeId, i: u64) -> str {
+    child_text(d, id, i * 2u64)
+}
+
+fn map_child(d: yaml.Doc, id: yaml.NodeId, i: u64) -> Option<yaml.NodeId> {
+    d.at(id, i * 2u64 + 1u64)
+}
+
+fn string_list(d: yaml.Doc, id: Option<yaml.NodeId>) -> Vec<str> {
+    let out = Vec.new()
+    match id {
+        .Some(seq) => for i in 0..d.child_count(seq) {
+            out.push(child_text(d, seq, i))
+        },
+        .None => (),
+    }
+    out
+}
+
+fn has_str(list: Vec<str>, wanted: str) -> bool {
+    for x in list {
+        if x == wanted {
+            return true
+        }
+    }
+    false
+}
+
+fn parse_meta_harnesses(d: yaml.Doc, meta: yaml.NodeId) -> Vec<Harness> {
+    let out = Vec.new()
+    match node_of(d, meta, "harnesses") {
+        .Some(map) => for i in 0..d.pair_count(map) {
+            let id = map_key(d, map, i)
+            match map_child(d, map, i) {
+                .Some(entry) => out.push(Harness {
+                    id: id.clone(),
+                    name: text_of(d, entry, "name"),
+                    tier: text_of(d, entry, "tier"),
+                }),
+                .None => (),
+            }
+        },
+        .None => (),
+    }
+    out
+}
+
+fn parse_support(d: yaml.Doc, map: yaml.NodeId) -> Vec<SupportEntry> {
+    let out = Vec.new()
+    for i in 0..d.pair_count(map) {
+        let harness = map_key(d, map, i)
+        match map_child(d, map, i) {
+            .Some(entry) => out.push(SupportEntry {
+                harness: harness.clone(),
+                support: text_of(d, entry, "support"),
+                mechanism: text_of(d, entry, "mechanism"),
+                confidence: text_of(d, entry, "confidence"),
+                source: text_of(d, entry, "source"),
+            }),
+            .None => (),
+        }
+    }
+    out
+}
+
+fn parse_capability(d: yaml.Doc, entry: yaml.NodeId) -> Capability {
+    let support = match node_of(d, entry, "harness_support") {
+        .Some(map) => parse_support(d, map),
+        .None => Vec.new(),
+    }
+    let evidence = string_list(d, node_of(d, entry, "evidence"))
+    let independent = match node_of(d, entry, "harness_independent") {
+        .Some(n) => match d.as_bool(n) {
+            .Some(v) => v,
+            .None => false,
+        },
+        .None => false,
+    }
+    Capability {
+        id: text_of(d, entry, "id"),
+        layer: text_of(d, entry, "layer"),
+        promise: text_of(d, entry, "promise"),
+        evidence: evidence,
+        status: text_of(d, entry, "status"),
+        harness_independent: independent,
+        support: support,
+    }
+}
+
+/// Parse `corpus/capabilities.yaml`. Structural problems (not YAML syntax) surface in validate.
+pub fn parse(text: str) -> Result<Corpus, CorpusError> {
+    let parsed: Result<yaml.Doc, yaml.Error> = try { yaml.Doc.parse(text)? }
+    let d = match parsed {
+        .Ok(doc) => doc,
+        .Err(e) => return .Err(CorpusError.Bad { msg: "YAML parse error: $e" }),
+    }
+    let root = match d.root_id() {
+        .Some(r) => r,
+        .None => return .Err(CorpusError.Bad { msg: "empty corpus document" }),
+    }
+    let meta = match node_of(d, root, "meta") {
+        .Some(m) => m,
+        .None => return .Err(CorpusError.Bad { msg: "missing meta section" }),
+    }
+    let schema_version = match node_of(d, meta, "schema_version") {
+        .Some(n) => d.as_u64(n) ?? 0u64,
+        .None => 0u64,
+    }
+    let layer_order = Vec.new()
+    match node_of(d, meta, "layers") {
+        .Some(layers) => for i in 0..d.pair_count(layers) {
+            layer_order.push(map_key(d, layers, i))
+        },
+        .None => (),
+    }
+    let capabilities = Vec.new()
+    match node_of(d, root, "capabilities") {
+        .Some(seq) => for i in 0..d.child_count(seq) {
+            match d.at(seq, i) {
+                .Some(entry) => capabilities.push(parse_capability(d, entry)),
+                .None => (),
+            }
+        },
+        .None => (),
+    }
+    let corpus = Corpus {
+        schema_version: schema_version,
+        updated: text_of(d, meta, "updated"),
+        layer_order: layer_order,
+        status_values: string_list(d, node_of(d, meta, "status_values")),
+        evidence_values: string_list(d, node_of(d, meta, "evidence_values")),
+        support_values: string_list(d, node_of(d, meta, "support_values")),
+        confidence_values: string_list(d, node_of(d, meta, "confidence_values")),
+        harnesses: parse_meta_harnesses(d, meta),
+        capabilities: capabilities,
+    }
+    .Ok(corpus)
+}
+
+fn harness_known(c: Corpus, id: str) -> bool {
+    for h in c.harnesses {
+        if h.id == id {
+            return true
+        }
+    }
+    false
+}
+
+/// Schema and enum checks over a parsed corpus. Returns one human-readable line per problem.
+pub fn validate(c: Corpus) -> Vec<str> {
+    let errors = Vec.new()
+    if c.schema_version != 1u64 {
+        errors.push("meta.schema_version must be 1 (found ${c.schema_version})")
+    }
+    if c.capabilities.len() == 0u64 {
+        errors.push("corpus has no capabilities")
+    }
+    if c.harnesses.len() == 0u64 {
+        errors.push("meta.harnesses is empty")
+    }
+    let ids = Vec.new()
+    for cap in c.capabilities {
+        let label = if cap.id.is_empty() { "<missing id>" } else { cap.id.clone() }
+        if cap.id.is_empty() {
+            errors.push("capability #${ids.len()} has no id")
+        } else if has_str(ids, cap.id) {
+            errors.push("${label}: duplicate capability id")
+        } else {
+            ids.push(cap.id.clone())
+        }
+        if cap.layer.is_empty() {
+            errors.push("${label}: missing layer")
+        } else if !has_str(c.layer_order, cap.layer) {
+            errors.push("${label}: unknown layer '${cap.layer}'")
+        }
+        if cap.promise.is_empty() {
+            errors.push("${label}: missing promise")
+        }
+        if cap.status.is_empty() {
+            errors.push("${label}: missing status")
+        } else if !has_str(c.status_values, cap.status) {
+            errors.push("${label}: invalid status '${cap.status}'")
+        }
+        if cap.evidence.len() == 0u64 {
+            errors.push("${label}: no evidence declared")
+        }
+        for ev in cap.evidence {
+            if !has_str(c.evidence_values, ev) {
+                errors.push("${label}: invalid evidence '${ev}'")
+            }
+        }
+        for s in cap.support {
+            if !harness_known(c, s.harness) {
+                errors.push("${label}: unknown harness '${s.harness}'")
+            }
+            if !has_str(c.support_values, s.support) {
+                errors.push("${label} [${s.harness}]: invalid support '${s.support}'")
+            }
+            if !has_str(c.confidence_values, s.confidence) {
+                errors.push("${label} [${s.harness}]: invalid confidence '${s.confidence}'")
+            }
+            if s.support != "none" && s.mechanism.is_empty() {
+                errors.push("${label} [${s.harness}]: support '${s.support}' has no mechanism")
+            }
+            if s.source.is_empty() {
+                errors.push("${label} [${s.harness}]: missing source")
+            }
+        }
+    }
+    errors
+}
+
+/// Coverage rule: every capability must map its promise to evidence and, unless it is
+/// harness-independent, to at least one harness mechanism.
+pub fn coverage(c: Corpus) -> Vec<str> {
+    let errors = Vec.new()
+    for cap in c.capabilities {
+        let label = if cap.id.is_empty() { "<missing id>" } else { cap.id.clone() }
+        if cap.evidence.len() == 0u64 {
+            errors.push("${label}: has no evidence mapping")
+            continue
+        }
+        if !cap.harness_independent && cap.support.len() == 0u64 {
+            errors.push("${label}: no harness mechanism and not marked harness_independent")
+            continue
+        }
+        for s in cap.support {
+            if s.support != "none" && s.mechanism.is_empty() {
+                errors.push("${label} [${s.harness}]: support '${s.support}' has no mechanism")
+            }
+        }
+    }
+    errors
+}

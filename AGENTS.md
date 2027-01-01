@@ -20,11 +20,18 @@ first-party catalog before you hand-roll a helper.
 ## Repo map
 
 - `src/main.blood` — the single entry point (`btk.main`), argument dispatch.
-- `src/cli.blood` — command routing and usage text, pure so it is testable.
-- `src/ledger.blood` — the accounting helper the first property test guards.
-- `src/*_tests.blood` — tests, sibling to the file they cover.
+- `src/cli.blood` — command routing and usage text; one line per layer registers its `run`.
+- `src/core/` — paths, config, token estimator, budget arithmetic, redaction, fingerprint, clock,
+  `doctor` (`btk.core.*`).
+- `src/ledger/` — bsqlite append-only ledger and `btk gain` reporting (`btk.ledger`).
+- `src/corpus/` — `btk corpus validate|gen|coverage` over `corpus/capabilities.yaml`.
+- `docs/architecture.md` — the working spec: command surface, layer contract, ledger schema,
+  config, invariants, "How to add a layer".
+- `src/*_tests.blood` — property and integration tests (the integration tests drive `./btk`).
 - `research/` — toolchain notes and the capability report.
-- `.github/workflows/ci.yml` — installs Blood, then `blood check` / `blood test` / `blood build`.
+- `corpus/` — capability corpus (source of truth) and the generated compatibility matrix.
+- `.github/workflows/ci.yml` — installs Blood, then `blood check` / `blood build` / `blood test`,
+  corpus checks and a smoke run.
 - `scripts/install.sh` — the one-line installer skeleton.
 
 ## Conventions

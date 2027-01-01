@@ -1,0 +1,140 @@
+namespace btk.tests
+
+fn load_repo_corpus() -> btk.corpus.Corpus needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("corpus/capabilities.yaml") catch {
+        _ => return btk.corpus.parse("meta:\n  schema_version: 1\n").ok().unwrap_or(btk.corpus.Corpus {
+            schema_version: 0u64,
+            updated: "".clone(),
+            layer_order: Vec.new(),
+            status_values: Vec.new(),
+            evidence_values: Vec.new(),
+            support_values: Vec.new(),
+            confidence_values: Vec.new(),
+            harnesses: Vec.new(),
+            capabilities: Vec.new(),
+        })
+    }
+    btk.corpus.parse(text) catch {
+        _ => btk.corpus.Corpus {
+            schema_version: 0u64,
+            updated: "".clone(),
+            layer_order: Vec.new(),
+            status_values: Vec.new(),
+            evidence_values: Vec.new(),
+            support_values: Vec.new(),
+            confidence_values: Vec.new(),
+            harnesses: Vec.new(),
+            capabilities: Vec.new(),
+        }
+    }
+}
+
+test "repo corpus validates and covers every capability" {
+    provide { std.sys.Host } {
+    let corpus = load_repo_corpus()
+    assert corpus.schema_version == 1u64
+    assert corpus.capabilities.len() > 0u64
+    assert corpus.harnesses.len() > 0u64
+    let errors = btk.corpus.validate(corpus)
+    if errors.len() > 0u64 {
+        for e in errors {
+            assert false
+        }
+    }
+    assert btk.corpus.coverage(corpus).len() == 0u64
+    assert corpus.capabilities.len() == 77u64
+    }
+}
+
+test "matrix generation is deterministic and matches the checked-in file" {
+    provide { std.sys.Host } {
+        let corpus = load_repo_corpus()
+        let first = btk.corpus.matrix(corpus)
+        let second = btk.corpus.matrix(corpus)
+        assert first == second
+        let checked = std.sys.Fs.read_text("corpus/compatibility-matrix.md") catch { _ => "".clone() }
+        assert checked == first
+        assert first.contains("`exec.command_rewrite`")
+        assert first.contains("## 6. Coverage gaps (from the YAML)")
+    }
+}
+
+test "invalid corpus rows are reported" {
+    let bad = """
+meta:
+  schema_version: 1
+  updated: '2027-01-01'
+  layers:
+    exec: shaping
+  status_values: [planned]
+  evidence_values: [integration]
+  support_values: [full]
+  confidence_values: [verified]
+  harnesses:
+    h:
+      name: H
+      tier: tier1
+capabilities:
+- id: a
+  layer: bogus
+  promise: p
+  evidence: []
+  status: nope
+  harness_support:
+    z:
+      support: wat
+      mechanism: ''
+      confidence: bad
+      source: ''
+"""
+    let corpus = btk.corpus.parse(bad) catch {
+        _ => return
+    }
+    let errors = btk.corpus.validate(corpus)
+    assert errors.len() >= 6u64
+    let cov = btk.corpus.coverage(corpus)
+    assert cov.len() > 0u64
+}
+
+test "a corpus without evidence fails coverage" {
+    let thin = """
+meta:
+  schema_version: 1
+  updated: '2027-01-01'
+  layers:
+    exec: shaping
+  status_values: [planned]
+  evidence_values: [integration]
+  support_values: [full]
+  confidence_values: [verified]
+  harnesses:
+    h:
+      name: H
+      tier: tier1
+capabilities:
+- id: b
+  layer: exec
+  promise: p
+  evidence: []
+  status: planned
+  harness_independent: true
+"""
+    let corpus = btk.corpus.parse(thin) catch { _ => return }
+    assert btk.corpus.validate(corpus).len() > 0u64
+    let cov = btk.corpus.coverage(corpus)
+    assert cov.len() == 1u64
+    assert cov[0u64].contains("no evidence mapping")
+}
+
+test "corpus cli reports validate and coverage" {
+    provide { std.sys.Host } {
+        let validate = btk.corpus.run(["corpus", "validate"].to_vec())
+        assert validate.code == 0u8
+        assert validate.text.contains("corpus: ok")
+        let coverage = btk.corpus.run(["corpus", "coverage"].to_vec())
+        assert coverage.code == 0u8
+        assert coverage.text.contains("coverage ok")
+        let check = btk.corpus.run(["corpus", "gen", "--check"].to_vec())
+        assert check.code == 0u8
+    }
+}

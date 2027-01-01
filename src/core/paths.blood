@@ -1,0 +1,64 @@
+namespace btk.core.paths
+
+/// Where BTK keeps its files for one invocation.
+///
+/// Defaults follow the XDG base directory specification:
+///   config: $XDG_CONFIG_HOME/btk/config.toml  (fallback ~/.config)
+///   data:   $XDG_DATA_HOME/btk                (fallback ~/.local/share)
+///   ledger: <data>/ledger.db
+///   cache:  $XDG_CACHE_HOME/btk               (fallback ~/.cache)
+///
+/// `BTK_HOME` overrides all of them with one root:
+///   config: $BTK_HOME/config.toml
+///   ledger: $BTK_HOME/ledger.db
+///   cache:  $BTK_HOME/cache
+@derive(Eq)
+pub struct Paths {
+    pub config_file: str,
+    pub data_dir: str,
+    pub ledger_file: str,
+    pub cache_dir: str,
+}
+
+fn non_empty(value: Option<str>, fallback: str) -> str {
+    match value {
+        .Some(v) => if v.trim().is_empty() { fallback.clone() } else { v.trim().clone() },
+        .None => fallback.clone(),
+    }
+}
+
+fn paths_under(root: str) -> Paths {
+    Paths {
+        config_file: std.path.join(root, "config.toml"),
+        data_dir: root.clone(),
+        ledger_file: std.path.join(root, "ledger.db"),
+        cache_dir: std.path.join(root, "cache"),
+    }
+}
+
+fn xdg_paths() -> Paths needs { std.sys.Env } {
+    let home = non_empty(std.sys.Env.var("HOME"), "/")
+    let config_home = non_empty(std.sys.Env.var("XDG_CONFIG_HOME"), std.path.join(home, ".config"))
+    let data_home = non_empty(std.sys.Env.var("XDG_DATA_HOME"), std.path.join(home, ".local/share"))
+    let cache_home = non_empty(std.sys.Env.var("XDG_CACHE_HOME"), std.path.join(home, ".cache"))
+    let data_dir = std.path.join(data_home, "btk")
+    Paths {
+        config_file: std.path.join(std.path.join(config_home, "btk"), "config.toml"),
+        data_dir: data_dir.clone(),
+        ledger_file: std.path.join(data_dir, "ledger.db"),
+        cache_dir: std.path.join(cache_home, "btk"),
+    }
+}
+
+/// Resolve BTK's paths from the environment (`BTK_HOME`, XDG variables, `HOME`).
+pub fn resolve() -> Paths needs { std.sys.Env } {
+    match std.sys.Env.var("BTK_HOME") {
+        .Some(root) => if root.trim().is_empty() { xdg_paths() } else { paths_under(root.trim()) },
+        .None => xdg_paths(),
+    }
+}
+
+/// The user's home directory, empty when the environment does not say.
+pub fn home_dir() -> str needs { std.sys.Env } {
+    non_empty(std.sys.Env.var("HOME"), "")
+}

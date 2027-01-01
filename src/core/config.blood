@@ -1,0 +1,91 @@
+namespace btk.core.config
+
+/// Configuration failures, always reported with the file they came from.
+@derive(Eq, Show)
+pub enum ConfigError {
+    Malformed { path: str, msg: str },
+    Unreadable { path: str },
+}
+
+/// BTK's configuration. Missing fields (and a missing file) take these defaults.
+@derive(Eq, Show, Copy)
+pub struct Config {
+    pub redact_secrets: bool,
+    pub redact_emails: bool,
+    pub redact_home: bool,
+    pub ledger_enabled: bool,
+    pub max_output_bytes: u64,
+}
+
+/// The defaults used when no config file exists.
+pub fn defaults() -> Config {
+    Config {
+        redact_secrets: true,
+        redact_emails: true,
+        redact_home: true,
+        ledger_enabled: true,
+        max_output_bytes: 65536u64,
+    }
+}
+
+fn bool_field(root: toml.Value, section: str, key: str, fallback: bool) -> bool {
+    match root.get_table(section) {
+        .Some(t) => match t.get_bool(key) {
+            .Some(v) => v,
+            .None => fallback,
+        },
+        .None => fallback,
+    }
+}
+
+fn u64_field(root: toml.Value, section: str, key: str, fallback: u64) -> u64 {
+    match root.get_table(section) {
+        .Some(t) => match t.get_int(key) {
+            .Some(v) => if v < 0i64 { fallback } else { v.to_u64() },
+            .None => fallback,
+        },
+        .None => fallback,
+    }
+}
+
+/// Parse a config document. Unknown keys are ignored; a malformed document is a clear error
+/// naming the file, line and column.
+pub fn parse(text: str, path: str) -> Config fails { ConfigError } {
+    let root = try { toml.parse(text)? } catch {
+        toml.Error { line, col, msg } => fail ConfigError.Malformed { path: path.clone(), msg: "line $line, column $col: $msg" }
+    }
+    let d = defaults()
+    Config {
+        redact_secrets: bool_field(root, "redaction", "secrets", d.redact_secrets),
+        redact_emails: bool_field(root, "redaction", "emails", d.redact_emails),
+        redact_home: bool_field(root, "redaction", "home", d.redact_home),
+        ledger_enabled: bool_field(root, "ledger", "enabled", d.ledger_enabled),
+        max_output_bytes: u64_field(root, "exec", "max_output_bytes", d.max_output_bytes),
+    }
+}
+
+/// Load the config at `path`: a missing file yields defaults, anything else is a typed error.
+pub fn load_at(path: str) -> Config needs { std.sys.Fs } fails { ConfigError } {
+    let present = std.sys.Fs.exists(path) catch { _ => false }
+    if !present {
+        return defaults()
+    }
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        _ => fail ConfigError.Unreadable { path: path.clone() }
+    }
+    parse(text, path)?
+}
+
+/// Load the config from the resolved path (`~/.config/btk/config.toml` or `$BTK_HOME`).
+pub fn load() -> Config needs { std.sys.Env, std.sys.Fs } fails { ConfigError } {
+    let paths = btk.core.paths.resolve()
+    load_at(paths.config_file)?
+}
+
+/// One human-readable line for a config failure.
+pub fn message(e: ConfigError) -> str {
+    match e {
+        ConfigError.Malformed { path, msg } => "btk: invalid config at $path: $msg\n",
+        ConfigError.Unreadable { path } => "btk: cannot read config at $path\n",
+    }
+}

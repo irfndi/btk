@@ -30,13 +30,21 @@ jobs:
       - name: Check
         run: blood check
 
+      - name: Build
+        run: blood build -o ./btk
+
       - name: Test
         run: blood test
 
-      - name: Build
-        run: blood build -o ./btk
+      - name: Corpus
+        run: |
+          ./btk corpus validate
+          ./btk corpus coverage
+          ./btk corpus gen --check
 
       - name: Smoke
         run: |
           ./btk version
           test "$(./btk version)" = "btk 0.0.1"
+          BTK_HOME="$RUNNER_TEMP/btk-home" ./btk ledger add --before 100 --after 40 --route "echo hi" --session smoke
+          BTK_HOME="$RUNNER_TEMP/btk-home" ./btk gain --json | grep -q '"saved":60' 
