@@ -1606,7 +1606,7 @@ capabilities:
   - integration
   - e2e
   - lean
-  status: planned
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -1724,7 +1724,7 @@ capabilities:
   evidence:
   - integration
   - e2e
-  status: planned
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -1842,7 +1842,7 @@ capabilities:
   evidence:
   - e2e
   - tla
-  status: planned
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -1961,7 +1961,7 @@ capabilities:
   - lean
   - tla
   - e2e
-  status: planned
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -2082,7 +2082,7 @@ capabilities:
   - integration
   - e2e
   - lean
-  status: planned
+  status: in-progress
   harness_support:
     claude-code:
       support: full
@@ -2201,7 +2201,7 @@ capabilities:
   - integration
   - e2e
   - tla
-  status: planned
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -2320,7 +2320,7 @@ capabilities:
   - integration
   - e2e
   - lean
-  status: planned
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -2439,7 +2439,7 @@ capabilities:
   - integration
   - e2e
   - lean
-  status: planned
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -2558,7 +2558,7 @@ capabilities:
   evidence:
   - e2e
   - tla
-  status: planned
+  status: in-progress
   harness_support:
     claude-code:
       support: full

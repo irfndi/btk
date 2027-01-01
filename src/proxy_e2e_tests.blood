@@ -1,0 +1,213 @@
+namespace btk.tests
+
+const PROXY_E2E_STUB: str = """
+import sys, time, os, json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+PORT=int(sys.argv[1]); DIR=sys.argv[2]
+class H(BaseHTTPRequestHandler):
+    protocol_version='HTTP/1.1'
+    def do_POST(self):
+        n=int(self.headers.get('Content-Length','0') or 0)
+        body=self.rfile.read(n)
+        tid=self.headers.get('x-test-id','none')
+        open(os.path.join(DIR,'req_'+tid+'.bin'),'wb').write(body)
+        open(os.path.join(DIR,'hdr_'+tid+'.txt'),'w').write(str(self.headers))
+        mode=self.headers.get('x-stub-mode','json')
+        if mode=='sse-anthropic':
+            events=[
+              b'event: message_start\\ndata: {"type":"message_start","message":{"usage":{"input_tokens":100,"cache_creation_input_tokens":50,"cache_read_input_tokens":300}}}\\n\\n',
+              b'event: content_block_delta\\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}\\n\\n',
+              b'event: message_delta\\ndata: {"type":"message_delta","usage":{"output_tokens":20}}\\n\\n',
+              b'event: message_stop\\ndata: {"type":"message_stop"}\\n\\n',
+            ]
+            self.send_response(200); self.send_header('Content-Type','text/event-stream'); self.send_header('Transfer-Encoding','chunked'); self.end_headers()
+            for ev in events:
+                self.wfile.write(('%x\\r\\n'%len(ev)).encode()+ev+b'\\r\\n'); self.wfile.flush(); time.sleep(0.2)
+            self.wfile.write(b'0\\r\\n\\r\\n'); self.wfile.flush()
+        elif mode=='sse-openai':
+            events=[
+              b'data: {"id":"c1","choices":[{"delta":{"content":"hi"}}]}\\n\\n',
+              b'data: {"id":"c1","choices":[],"usage":{"prompt_tokens":80,"completion_tokens":10,"prompt_tokens_details":{"cached_tokens":60}}}\\n\\n',
+              b'data: [DONE]\\n\\n',
+            ]
+            self.send_response(200); self.send_header('Content-Type','text/event-stream'); self.send_header('Transfer-Encoding','chunked'); self.end_headers()
+            for ev in events:
+                self.wfile.write(('%x\\r\\n'%len(ev)).encode()+ev+b'\\r\\n'); self.wfile.flush(); time.sleep(0.2)
+            self.wfile.write(b'0\\r\\n\\r\\n'); self.wfile.flush()
+        else:
+            if self.path.startswith('/v1/messages'):
+                resp=b'{"id":"msg_fixed","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":100,"output_tokens":20,"cache_creation_input_tokens":50,"cache_read_input_tokens":300}}'
+            else:
+                resp=b'{"id":"chat_fixed","choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":80,"completion_tokens":10,"prompt_tokens_details":{"cached_tokens":60}}}'
+            self.send_response(200); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(resp))); self.end_headers(); self.wfile.write(resp)
+    def log_message(self,*a): pass
+ThreadingHTTPServer(('127.0.0.1',PORT),H).serve_forever()
+"""
+
+const PROXY_E2E_DRIVER: str = """
+import sys, os, json, time, http.client, socket, subprocess
+BIN, HOME, DIR = sys.argv[1], sys.argv[2], sys.argv[3]
+def free_port():
+    s=socket.socket(); s.bind(('127.0.0.1',0)); p=s.getsockname()[1]; s.close(); return p
+stub_port=free_port(); proxy_port=free_port()
+stub_proc=subprocess.Popen([sys.executable, os.path.join(DIR,'stub.py'), str(stub_port), DIR], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+env=dict(os.environ); env['BTK_HOME']=HOME
+log_path=os.path.join(DIR,'proxy.log')
+logf=open(log_path,'wb')
+proxy_proc=subprocess.Popen([BIN,'proxy','--port',str(proxy_port),'--upstream','anthropic=http://127.0.0.1:%d'%stub_port,'--upstream','openai=http://127.0.0.1:%d'%stub_port], env=env, stdout=logf, stderr=subprocess.STDOUT)
+def wait_port(port):
+    for _ in range(160):
+        try:
+            s=socket.create_connection(('127.0.0.1',port),0.1); s.close(); return
+        except OSError:
+            time.sleep(0.05)
+    raise SystemExit('listener not up')
+
+def request(method, path, body, headers=None, timeout=8):
+    c=http.client.HTTPConnection('127.0.0.1',proxy_port,timeout=timeout)
+    h={'Content-Type':'application/json'}
+    if headers: h.update(headers)
+    c.request(method, path, body=body, headers=h)
+    r=c.getresponse(); data=r.read(); st=r.status; c.close()
+    return st, data
+def sse_test(path, body, mode, first_marker):
+    c=http.client.HTTPConnection('127.0.0.1',proxy_port,timeout=8)
+    data=json.dumps(body,separators=(',',':')).encode()
+    t0=time.time()
+    c.request('POST',path,body=data,headers={'Content-Type':'application/json','x-stub-mode':mode,'x-test-id':mode})
+    r=c.getresponse(); assert r.status==200
+    lines=[]; first_t=None
+    while True:
+        line=r.readline()
+        if not line: break
+        if first_t is None and first_marker in line: first_t=time.time()-t0
+        lines.append(line)
+    total=time.time()-t0
+    c.close()
+    assert first_t is not None and first_t < 0.3, (first_t,total)
+    assert total >= 0.3, total
+    return b''.join(lines)
+try:
+    wait_port(stub_port)
+    wait_port(proxy_port)
+    base_req=json.dumps({"model":"m","messages":[{"role":"user","content":"hello"}],"metadata":{"user_id":"sess-base"}},separators=(',',':')).encode()
+    secret='sk-test-secret-123'
+    st,resp=request('POST','/v1/messages',base_req,{'x-test-id':'base','Authorization':'Bearer '+secret})
+    assert st==200, st
+    expected_resp=b'{"id":"msg_fixed","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":100,"output_tokens":20,"cache_creation_input_tokens":50,"cache_read_input_tokens":300}}'
+    assert resp==expected_resp, (resp, expected_resp)
+    assert open(os.path.join(DIR,'req_base.bin'),'rb').read()==base_req
+    assert secret in open(os.path.join(DIR,'hdr_base.txt')).read()
+    bad=b'not json at all {{"x":1}'
+    st,resp=request('POST','/v1/messages',bad,{'x-test-id':'badjson'})
+    assert st==200
+    assert open(os.path.join(DIR,'req_badjson.bin'),'rb').read()==bad
+    old='X'*5000; new='Y'*5000
+    edit_req=json.dumps({"model":"m","messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"old","content":old},{"type":"text","text":"cached","cache_control":{"type":"ephemeral"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"new","content":new}]}],"metadata":{"user_id":"sess-edit"}},separators=(',',':')).encode()
+    st,resp=request('POST','/v1/messages',edit_req,{'x-test-id':'edit'})
+    assert st==200
+    got=json.loads(open(os.path.join(DIR,'req_edit.bin'),'rb').read())
+    assert got['messages'][0]['content'][0]['content']==old
+    c1=got['messages'][1]['content'][0]['content']
+    assert '[btk trimmed tool result:' in c1 and len(c1)<len(new)
+    old2='A'*6000; new2='B'*6000
+    oai_req=json.dumps({"model":"m","messages":[{"role":"system","content":"sys"},{"role":"tool","tool_call_id":"t1","content":old2},{"role":"tool","tool_call_id":"t2","content":new2}],"user":"sess-oai-edit"},separators=(',',':')).encode()
+    st,resp=request('POST','/v1/chat/completions',oai_req,{'x-test-id':'oai-edit'})
+    assert st==200
+    got2=json.loads(open(os.path.join(DIR,'req_oai-edit.bin'),'rb').read())
+    assert got2['messages'][1]['content']==old2
+    assert '[btk trimmed tool result:' in got2['messages'][2]['content']
+    t1=sse_test('/v1/messages',{"model":"m","stream":True,"messages":[],"metadata":{"user_id":"sess-sse"}},'sse-anthropic',b'event: message_start')
+    assert b'message_stop' in t1 and b'output_tokens' in t1
+    t2=sse_test('/v1/chat/completions',{"model":"m","stream":True,"messages":[],"user":"sess-oai"},'sse-openai',b'data: {"id"')
+    assert b'cached_tokens' in t2 and b'[DONE]' in t2
+    status=subprocess.check_output([BIN,'proxy','--status'], env=env, timeout=5).decode()
+    rows={}
+    for line in status.splitlines():
+        parts=line.split()
+        if len(parts)==7 and parts[0] in ('sess-base','sess-edit','sess-oai-edit','sess-oai','sess-sse'):
+            rows[parts[0]]=[int(x) for x in parts[1:]]
+    assert rows['sess-base']==[1,450,300,20,0,0], rows
+    assert rows['sess-sse']==[1,450,300,20,0,0], rows
+    assert rows['sess-edit'][:4]==[1,450,300,20] and rows['sess-edit'][5]==1 and rows['sess-edit'][4]>0, rows
+    assert rows['sess-oai']==[1,80,60,10,0,0], rows
+    assert rows['sess-oai-edit'][:4]==[1,80,60,10] and rows['sess-oai-edit'][5]==1 and rows['sess-oai-edit'][4]>0, rows
+    gain=json.loads(subprocess.check_output([BIN,'gain','--json'], env=env, timeout=5).decode())
+    assert gain['events']>=8 and gain['saved']>=1020, gain
+    logf.flush()
+    assert secret not in open(log_path).read(), 'secret leaked to proxy log'
+    print('driver ok')
+finally:
+    for p in (proxy_proc, stub_proc):
+        try:
+            p.terminate(); p.wait(timeout=3)
+        except Exception:
+            try: p.kill()
+            except Exception: pass
+    logf.close()
+"""
+
+fn proxy_e2e_run_shell(script: str) -> (u8, str, str) needs { std.sys.Process, std.sys.Env } {
+    let output = std.sys.Process.run_status(std.sys.shell_command(script)) catch {
+        _ => return (255u8, "".clone(), "spawn failed".clone())
+    }
+    let code = match output.status {
+        std.sys.Exit.Code { code } => code,
+        _ => 254u8,
+    }
+    (code, output.stdout.clone(), output.stderr.clone())
+}
+
+fn proxy_e2e_bin(tmp_path: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match std.sys.Env.var("BTK_TEST_BIN") {
+        .Some(p) => return .Ok(p),
+        .None => (),
+    }
+    let local = "./btk"
+    let present = std.sys.Fs.exists(local) catch { _ => false }
+    if present {
+        return .Ok(local.clone())
+    }
+    let built = std.path.join(tmp_path, "btk-proxy-test-bin")
+    let output = std.sys.Process.run_status(std.sys.shell_command("blood build -o $built")) catch {
+        _ => return .Err("blood build could not run".clone())
+    }
+    let ok = match output.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        _ => false,
+    }
+    if ok {
+        .Ok(built)
+    } else {
+        .Err("blood build failed".clone())
+    }
+}
+
+test "proxy e2e streams SSE, passes traffic through and edits only the cache-safe suffix" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-proxy-e2e")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let home = tmp.join("home")?
+        std.sys.Fs.make_dir_all(home) catch { _ => () }
+        let stub_path = std.path.join(dir, "stub.py")
+        let driver_path = std.path.join(dir, "driver.py")
+        std.sys.write_text(stub_path, PROXY_E2E_STUB.clone()) catch { _ => () }
+        std.sys.write_text(driver_path, PROXY_E2E_DRIVER.clone()) catch { _ => () }
+        let bin = match proxy_e2e_bin(dir) {
+            .Ok(b) => b,
+            .Err(msg) => {
+                dbg(msg)
+                assert false
+                return
+            },
+        }
+        let script = "timeout 40 python3 $driver_path $bin $home $dir"
+        let (code, out, err) = proxy_e2e_run_shell(script)
+        if code != 0u8 {
+            dbg(out)
+            dbg(err)
+        }
+        assert code == 0u8
+    }
+}

@@ -1,0 +1,371 @@
+namespace btk.proxy.json
+
+/// Minimal span-preserving JSON reader. The proxy editor must keep every byte before the
+/// cache-safe boundary untouched, so it never decodes and re-encodes a whole request: it
+/// records byte spans for the values it may edit and splices replacements into the original
+/// text. Text values are decoded on demand through `std.json`.
+@derive(Eq, Show)
+pub enum ParseError {
+    Bad,
+}
+
+pub const NONE: u32 = 0xffff_ffffu32
+pub const K_OBJECT: u8 = 0u8
+pub const K_ARRAY: u8 = 1u8
+pub const K_STRING: u8 = 2u8
+pub const K_NUMBER: u8 = 3u8
+pub const K_BOOL: u8 = 4u8
+pub const K_NULL: u8 = 5u8
+
+@derive(Copy)
+pub struct Node {
+    pub kind: u8,
+    pub start: u64,
+    pub end: u64,
+    pub first: u32,
+    pub last: u32,
+    pub next: u32,
+    pub key_start: u64,
+    pub key_end: u64,
+}
+
+pub struct Doc {
+    pub nodes: Vec<Node>,
+    pub root: u32,
+}
+
+fn skip_ws(src: str, pos: u64) -> u64 {
+    let p = pos
+    let n = src.len()
+    while p < n {
+        let b = src.byte(p)
+        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 {
+            p += 1u64
+        } else {
+            break
+        }
+    }
+    p
+}
+
+fn is_hex(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+fn scan_string(src: str, start: u64) -> u64 fails { ParseError } {
+    let n = src.len()
+    if start >= n || src.byte(start) != 34u8 {
+        fail ParseError.Bad
+    }
+    let i = start + 1u64
+    while i < n {
+        let b = src.byte(i)
+        if b == 34u8 {
+            return i + 1u64
+        }
+        if b == 92u8 {
+            if i + 1u64 >= n {
+                fail ParseError.Bad
+            }
+            let e = src.byte(i + 1u64)
+            if e == 117u8 {
+                if i + 6u64 > n {
+                    fail ParseError.Bad
+                }
+                for k in 0..4u64 {
+                    if !is_hex(src.byte(i + 2u64 + k)) {
+                        fail ParseError.Bad
+                    }
+                }
+                i += 6u64
+            } else if e == 34u8 || e == 92u8 || e == 47u8 || e == 98u8 || e == 102u8 || e == 110u8 || e == 114u8 || e == 116u8 {
+                i += 2u64
+            } else {
+                fail ParseError.Bad
+            }
+        } else if b < 0x20u8 {
+            fail ParseError.Bad
+        } else {
+            i += 1u64
+        }
+    }
+    fail ParseError.Bad
+}
+
+fn at_delim(src: str, pos: u64) -> bool {
+    if pos >= src.len() {
+        return true
+    }
+    let b = src.byte(pos)
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 44u8 || b == 93u8 || b == 125u8 || b == 58u8
+}
+
+fn scan_primitive(src: str, start: u64) -> u64 fails { ParseError } {
+    let n = src.len()
+    let i = start
+    while i < n {
+        if at_delim(src, i) {
+            break
+        }
+        i += 1u64
+    }
+    if i == start {
+        fail ParseError.Bad
+    }
+    i
+}
+
+fn link_child(mut doc: Doc, parent: u32, child: u32) {
+    if doc.nodes[parent].first == NONE {
+        doc.nodes[parent].first = child
+    } else {
+        let last = doc.nodes[parent].last
+        doc.nodes[last].next = child
+    }
+    doc.nodes[parent].last = child
+}
+
+fn parse_object(src: str, start: u64, depth: u64, mut doc: Doc) -> (u32, u64) fails { ParseError } {
+    let idx = doc.nodes.len().to_u32()
+    doc.nodes.push(Node { kind: K_OBJECT, start, end: start, first: NONE, last: NONE, next: NONE, key_start: 0u64, key_end: 0u64 })
+    let cur = skip_ws(src, start + 1u64)
+    if cur >= src.len() {
+        fail ParseError.Bad
+    }
+    if src.byte(cur) == 125u8 {
+        doc.nodes[idx].end = cur + 1u64
+        return (idx, cur + 1u64)
+    }
+    let pos = cur
+    loop {
+        let kpos = skip_ws(src, pos)
+        if kpos >= src.len() || src.byte(kpos) != 34u8 {
+            fail ParseError.Bad
+        }
+        let kend = scan_string(src, kpos)?
+        let after_key = skip_ws(src, kend)
+        if after_key >= src.len() || src.byte(after_key) != 58u8 {
+            fail ParseError.Bad
+        }
+        let (child, vend) = parse_value(src, after_key + 1u64, depth + 1u64, mut doc)?
+        doc.nodes[child].key_start = kpos
+        doc.nodes[child].key_end = kend
+        link_child(mut doc, idx, child)
+        let after_val = skip_ws(src, vend)
+        if after_val >= src.len() {
+            fail ParseError.Bad
+        }
+        let c = src.byte(after_val)
+        if c == 44u8 {
+            pos = after_val + 1u64
+        } else if c == 125u8 {
+            doc.nodes[idx].end = after_val + 1u64
+            return (idx, after_val + 1u64)
+        } else {
+            fail ParseError.Bad
+        }
+    }
+}
+
+fn parse_array(src: str, start: u64, depth: u64, mut doc: Doc) -> (u32, u64) fails { ParseError } {
+    let idx = doc.nodes.len().to_u32()
+    doc.nodes.push(Node { kind: K_ARRAY, start, end: start, first: NONE, last: NONE, next: NONE, key_start: 0u64, key_end: 0u64 })
+    let cur = skip_ws(src, start + 1u64)
+    if cur >= src.len() {
+        fail ParseError.Bad
+    }
+    if src.byte(cur) == 93u8 {
+        doc.nodes[idx].end = cur + 1u64
+        return (idx, cur + 1u64)
+    }
+    let pos = cur
+    loop {
+        let (child, vend) = parse_value(src, pos, depth + 1u64, mut doc)?
+        link_child(mut doc, idx, child)
+        let after_val = skip_ws(src, vend)
+        if after_val >= src.len() {
+            fail ParseError.Bad
+        }
+        let c = src.byte(after_val)
+        if c == 44u8 {
+            pos = after_val + 1u64
+        } else if c == 93u8 {
+            doc.nodes[idx].end = after_val + 1u64
+            return (idx, after_val + 1u64)
+        } else {
+            fail ParseError.Bad
+        }
+    }
+}
+
+fn parse_value(src: str, pos: u64, depth: u64, mut doc: Doc) -> (u32, u64) fails { ParseError } {
+    if depth > 64u64 {
+        fail ParseError.Bad
+    }
+    let p = skip_ws(src, pos)
+    if p >= src.len() {
+        fail ParseError.Bad
+    }
+    let b = src.byte(p)
+    if b == 123u8 {
+        return parse_object(src, p, depth, mut doc)?
+    }
+    if b == 91u8 {
+        return parse_array(src, p, depth, mut doc)?
+    }
+    if b == 34u8 {
+        let end = scan_string(src, p)?
+        let idx = doc.nodes.len().to_u32()
+        doc.nodes.push(Node { kind: K_STRING, start: p, end, first: NONE, last: NONE, next: NONE, key_start: 0u64, key_end: 0u64 })
+        return (idx, end)
+    }
+    let end = scan_primitive(src, p)?
+    let lit = src[p..end]
+    let kind: u8 = if lit == "true" || lit == "false" {
+        K_BOOL
+    } else if lit == "null" {
+        K_NULL
+    } else {
+        K_NUMBER
+    }
+    let idx = doc.nodes.len().to_u32()
+    doc.nodes.push(Node { kind, start: p, end, first: NONE, last: NONE, next: NONE, key_start: 0u64, key_end: 0u64 })
+    (idx, end)
+}
+
+fn parse_impl(src: str) -> Doc fails { ParseError } {
+    let doc = Doc { nodes: Vec.new(), root: NONE }
+    let start = skip_ws(src, 0u64)
+    let (root, end) = parse_value(src, start, 0u64, mut doc)?
+    let tail = skip_ws(src, end)
+    if tail != src.len() {
+        fail ParseError.Bad
+    }
+    doc.root = root
+    doc
+}
+
+/// Parse a complete JSON document into a span tree, or `None` for any malformed input.
+pub fn parse(src: str) -> Option<Doc> {
+    let result: Result<Doc, ParseError> = try parse_impl(src)
+    match result {
+        .Ok(doc) => .Some(doc),
+        .Err(_) => .None,
+    }
+}
+
+pub fn node(doc: Doc, idx: u32) -> Node {
+    doc.nodes[idx]
+}
+
+pub fn kind_of(doc: Doc, idx: u32) -> u8 {
+    doc.nodes[idx].kind
+}
+
+pub fn span_start(doc: Doc, idx: u32) -> u64 {
+    doc.nodes[idx].start
+}
+
+pub fn span_end(doc: Doc, idx: u32) -> u64 {
+    doc.nodes[idx].end
+}
+
+pub fn string_value(src: str, doc: Doc, idx: u32) -> Option<str> {
+    let nd = doc.nodes[idx]
+    if nd.kind != K_STRING {
+        return .None
+    }
+    let lit = src[nd.start..nd.end]
+    let value = std.json.decode<str>(lit) catch {
+        _ => return .None,
+    }
+    .Some(value)
+}
+
+fn key_of(src: str, doc: Doc, idx: u32) -> Option<str> {
+    let nd = doc.nodes[idx]
+    if nd.key_end <= nd.key_start {
+        return .None
+    }
+    let lit = src[nd.key_start..nd.key_end]
+    let value = std.json.decode<str>(lit) catch {
+        _ => return .None,
+    }
+    .Some(value)
+}
+
+pub fn field(src: str, doc: Doc, parent: u32, name: str) -> Option<u32> {
+    if doc.nodes[parent].kind != K_OBJECT {
+        return .None
+    }
+    let cur = doc.nodes[parent].first
+    while cur != NONE {
+        let nd = doc.nodes[cur]
+        if nd.key_end > nd.key_start {
+            if key_of(src, doc, cur) is .Some(k) {
+                if k == name {
+                    return .Some(cur)
+                }
+            }
+        }
+        cur = nd.next
+    }
+    .None
+}
+
+pub fn first_item(doc: Doc, arr: u32) -> u32 {
+    if doc.nodes[arr].kind != K_ARRAY {
+        return NONE
+    }
+    doc.nodes[arr].first
+}
+
+pub fn next_sibling(doc: Doc, idx: u32) -> u32 {
+    doc.nodes[idx].next
+}
+
+/// Iterate every object node in document order and call `visit(parent, marker_child)`. Only the
+/// caller's pure traversal is performed; no mutation or capability access is needed.
+pub fn find_marked_end(src: str, doc: Doc, idx: u32, marker: str, best: u64) -> u64 {
+    let nd = doc.nodes[idx]
+    let out = best
+    if nd.kind == K_OBJECT {
+        if field(src, doc, idx, marker) is .Some(_) {
+            if nd.end > out {
+                out = nd.end
+            }
+        }
+    }
+    let cur = nd.first
+    while cur != NONE {
+        out = find_marked_end(src, doc, cur, marker, out)
+        cur = doc.nodes[cur].next
+    }
+    out
+}
+
+pub fn u64_value(src: str, doc: Doc, idx: u32) -> Option<u64> {
+    let nd = doc.nodes[idx]
+    if nd.kind != K_NUMBER {
+        return .None
+    }
+    let raw = src[nd.start..nd.end]
+    let v = std.num.parse_u64(raw) catch {
+        _ => return .None,
+    }
+    .Some(v)
+}
+
+pub fn field_u64(src: str, doc: Doc, parent: u32, name: str) -> Option<u64> {
+    match field(src, doc, parent, name) {
+        .Some(child) => u64_value(src, doc, child),
+        .None => .None,
+    }
+}
+
+pub fn field_str(src: str, doc: Doc, parent: u32, name: str) -> Option<str> {
+    match field(src, doc, parent, name) {
+        .Some(child) => string_value(src, doc, child),
+        .None => .None,
+    }
+}

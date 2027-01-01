@@ -1,0 +1,379 @@
+namespace btk.proxy.editor
+
+/// The cache-safe editor. See verify/lean/BTK/Cache.lean (`cache_prefix_intact`) and
+/// verify/tla/ProxyCacheStateMachine.tla (`CachePrefixIntact`): every edit is confined to bytes
+/// strictly after the provider's last stable cache boundary. If an edit would start before the
+/// boundary it is skipped, never partially applied.
+@derive(Eq, Show, Copy)
+pub struct EditConfig {
+    pub enabled: bool = true,
+    pub prune: bool = true,
+    pub dedupe: bool = true,
+    pub cap: bool = true,
+    pub window_messages: u64 = 8u64,
+    pub max_tool_result_bytes: u64 = 4096u64,
+    pub trim_head_bytes: u64 = 1024u64,
+    pub trim_tail_bytes: u64 = 512u64,
+    pub openai_implicit_safe: bool = true,
+}
+
+pub fn default_config() -> EditConfig {
+    EditConfig {}
+}
+
+pub struct EditResult {
+    pub output: str,
+    pub boundary: u64,
+    pub edited: bool,
+    pub edits: u64,
+    pub session: str,
+    pub tokens_before: u64,
+    pub tokens_after: u64,
+    pub parsed: bool,
+}
+
+struct Unit {
+    pub msg_index: u64,
+    pub content_idx: u32,
+    pub content_start: u64,
+    pub content_end: u64,
+    pub has_text: bool,
+    pub text: str,
+}
+
+struct Repl {
+    pub start: u64,
+    pub end: u64,
+    pub text: str,
+}
+
+fn tool_text(src: str, doc: btk.proxy.json.Doc, content_idx: u32) -> Option<str> {
+    let k = btk.proxy.json.kind_of(doc, content_idx)
+    if k == btk.proxy.json.K_STRING {
+        return btk.proxy.json.string_value(src, doc, content_idx)
+    }
+    if k == btk.proxy.json.K_ARRAY {
+        let parts = Vec.new()
+        let cur = btk.proxy.json.first_item(doc, content_idx)
+        while cur != btk.proxy.json.NONE {
+            if btk.proxy.json.kind_of(doc, cur) == btk.proxy.json.K_STRING {
+                if btk.proxy.json.string_value(src, doc, cur) is .Some(s) {
+                    parts.push(s)
+                }
+            } else if btk.proxy.json.kind_of(doc, cur) == btk.proxy.json.K_OBJECT {
+                if btk.proxy.json.field(src, doc, cur, "text") is .Some(t) {
+                    if btk.proxy.json.string_value(src, doc, t) is .Some(s) {
+                        parts.push(s)
+                    }
+                }
+            }
+            cur = btk.proxy.json.next_sibling(doc, cur)
+        }
+        return .Some(std.text.join(parts, ""))
+    }
+    .None
+}
+
+fn add_unit(mut units: Vec<Unit>, src: str, doc: btk.proxy.json.Doc, msg_index: u64, content_idx: u32) {
+    if tool_text(src, doc, content_idx) is .Some(text) {
+        if text.len() > 0u64 {
+            units.push(Unit {
+                msg_index,
+                content_idx,
+                content_start: btk.proxy.json.span_start(doc, content_idx),
+                content_end: btk.proxy.json.span_end(doc, content_idx),
+                has_text: true,
+                text,
+            })
+        }
+    }
+}
+
+fn collect_anthropic(src: str, doc: btk.proxy.json.Doc, root: u32, mut units: Vec<Unit>) {
+    let Some(messages) = btk.proxy.json.field(src, doc, root, "messages") else { return }
+    if btk.proxy.json.kind_of(doc, messages) != btk.proxy.json.K_ARRAY {
+        return
+    }
+    let mi = 0u64
+    let m = btk.proxy.json.first_item(doc, messages)
+    while m != btk.proxy.json.NONE {
+        if btk.proxy.json.kind_of(doc, m) == btk.proxy.json.K_OBJECT {
+            if btk.proxy.json.field(src, doc, m, "content") is .Some(content) {
+                if btk.proxy.json.kind_of(doc, content) == btk.proxy.json.K_ARRAY {
+                    let b = btk.proxy.json.first_item(doc, content)
+                    while b != btk.proxy.json.NONE {
+                        if btk.proxy.json.kind_of(doc, b) == btk.proxy.json.K_OBJECT {
+                            if btk.proxy.json.field_str(src, doc, b, "type") is .Some(kind) {
+                                if kind == "tool_result" {
+                                    if btk.proxy.json.field(src, doc, b, "content") is .Some(tc) {
+                                        add_unit(mut units, src, doc, mi, tc)
+                                    }
+                                }
+                            }
+                        }
+                        b = btk.proxy.json.next_sibling(doc, b)
+                    }
+                }
+            }
+        }
+        mi += 1u64
+        m = btk.proxy.json.next_sibling(doc, m)
+    }
+}
+
+fn collect_openai(src: str, doc: btk.proxy.json.Doc, root: u32, mut units: Vec<Unit>) {
+    let Some(messages) = btk.proxy.json.field(src, doc, root, "messages") else { return }
+    if btk.proxy.json.kind_of(doc, messages) != btk.proxy.json.K_ARRAY {
+        return
+    }
+    let mi = 0u64
+    let m = btk.proxy.json.first_item(doc, messages)
+    while m != btk.proxy.json.NONE {
+        if btk.proxy.json.kind_of(doc, m) == btk.proxy.json.K_OBJECT {
+            if btk.proxy.json.field_str(src, doc, m, "role") is .Some(role) {
+                if role == "tool" {
+                    if btk.proxy.json.field(src, doc, m, "content") is .Some(content) {
+                        add_unit(mut units, src, doc, mi, content)
+                    }
+                }
+            }
+        }
+        mi += 1u64
+        m = btk.proxy.json.next_sibling(doc, m)
+    }
+}
+
+fn message_count(src: str, doc: btk.proxy.json.Doc, root: u32) -> u64 {
+    let Some(messages) = btk.proxy.json.field(src, doc, root, "messages") else { return 0u64 }
+    if btk.proxy.json.kind_of(doc, messages) != btk.proxy.json.K_ARRAY {
+        return 0u64
+    }
+    let n = 0u64
+    let cur = btk.proxy.json.first_item(doc, messages)
+    while cur != btk.proxy.json.NONE {
+        n += 1u64
+        cur = btk.proxy.json.next_sibling(doc, cur)
+    }
+    n
+}
+
+fn last_message_start(src: str, doc: btk.proxy.json.Doc, root: u32) -> Option<u64> {
+    let Some(messages) = btk.proxy.json.field(src, doc, root, "messages") else { return .None }
+    if btk.proxy.json.kind_of(doc, messages) != btk.proxy.json.K_ARRAY {
+        return .None
+    }
+    let last = btk.proxy.json.NONE
+    let cur = btk.proxy.json.first_item(doc, messages)
+    while cur != btk.proxy.json.NONE {
+        last = cur
+        cur = btk.proxy.json.next_sibling(doc, cur)
+    }
+    if last == btk.proxy.json.NONE {
+        return .None
+    }
+    .Some(btk.proxy.json.span_start(doc, last))
+}
+
+fn boundary_of(src: str, doc: btk.proxy.json.Doc, root: u32, api: str, cfg: EditConfig) -> u64 {
+    if api == "anthropic" {
+        return btk.proxy.json.find_marked_end(src, doc, root, "cache_control", 0u64)
+    }
+    let explicit = btk.proxy.json.find_marked_end(src, doc, root, "prompt_cache_breakpoint", 0u64)
+    if explicit > 0u64 {
+        return explicit
+    }
+    if cfg.openai_implicit_safe {
+        if last_message_start(src, doc, root) is .Some(pos) {
+            return pos
+        }
+    }
+    0u64
+}
+
+fn utf8_head(s: str, want: u64) -> u64 {
+    if want >= s.len() {
+        return s.len()
+    }
+    let p = want
+    while p > 0u64 && !s.is_char_boundary(p) {
+        p -= 1u64
+    }
+    p
+}
+
+fn utf8_tail_start(s: str, want_tail: u64) -> u64 {
+    let n = s.len()
+    if want_tail >= n {
+        return 0u64
+    }
+    let p = n - want_tail
+    while p < n && !s.is_char_boundary(p) {
+        p += 1u64
+    }
+    p
+}
+
+fn capped_text(text: str, cfg: EditConfig) -> Option<str> {
+    let original_len = text.len()
+    let head_n = utf8_head(text, cfg.trim_head_bytes)
+    let tail_start = utf8_tail_start(text, cfg.trim_tail_bytes)
+    if head_n >= tail_start {
+        return .None
+    }
+    let head = text[0u64..head_n]
+    let tail = text[tail_start..original_len]
+    let omitted = original_len - head.len() - tail.len()
+    let marker = "\n[btk trimmed tool result: $omitted bytes omitted]\n"
+    if head.len() + marker.len() + tail.len() >= original_len {
+        return .None
+    }
+    let out = std.bytes.Bytes.with_capacity(original_len)
+    out.push_str(head)
+    out.push_str(marker)
+    out.push_str(tail)
+    let text = out.to_str() catch { _ => return .None }
+    .Some(text)
+}
+
+fn dedupe_marker(len: u64) -> str {
+    "[btk duplicate tool result: $len bytes]"
+}
+
+fn prune_marker(len: u64) -> str {
+    "[btk pruned tool result: $len bytes]"
+}
+
+fn session_of(src: str, doc: btk.proxy.json.Doc, root: u32) -> str {
+    if btk.proxy.json.kind_of(doc, root) == btk.proxy.json.K_OBJECT {
+        if btk.proxy.json.field(src, doc, root, "metadata") is .Some(meta) {
+            if btk.proxy.json.kind_of(doc, meta) == btk.proxy.json.K_OBJECT {
+                if btk.proxy.json.field_str(src, doc, meta, "user_id") is .Some(s) {
+                    if s.len() > 0u64 {
+                        return s
+                    }
+                }
+            }
+        }
+        if btk.proxy.json.field_str(src, doc, root, "user") is .Some(s) {
+            if s.len() > 0u64 {
+                return s
+            }
+        }
+        if btk.proxy.json.field_str(src, doc, root, "session_id") is .Some(s) {
+            if s.len() > 0u64 {
+                return s
+            }
+        }
+    }
+    "proxy"
+}
+
+fn fallback_result(body: str, api: str, maybe_session: str) -> EditResult {
+    let tokens = btk.core.tokens.estimate(body)
+    EditResult {
+        output: body.clone(),
+        boundary: 0u64,
+        edited: false,
+        edits: 0u64,
+        session: maybe_session.clone(),
+        tokens_before: tokens,
+        tokens_after: tokens,
+        parsed: false,
+    }
+}
+
+fn edit_doc(body: str, api: str, cfg: EditConfig, doc: btk.proxy.json.Doc) -> EditResult {
+    let result = fallback_result(body, api, "proxy")
+    let root = doc.root
+    if root == btk.proxy.json.NONE {
+        return result
+    }
+    result.parsed = true
+    result.session = session_of(body, doc, root)
+    let boundary = boundary_of(body, doc, root, api, cfg)
+    result.boundary = boundary
+    if !cfg.enabled {
+        return result
+    }
+    let units: Vec<Unit> = Vec.new()
+    if api == "anthropic" {
+        collect_anthropic(body, doc, root, mut units)
+    } else {
+        collect_openai(body, doc, root, mut units)
+    }
+    let total = message_count(body, doc, root)
+    let window_start = if total > cfg.window_messages { total - cfg.window_messages } else { 0u64 }
+    let seen: Vec<str> = Vec.new()
+    let repls: Vec<Repl> = Vec.new()
+    let last_end = 0u64
+    for unit in units {
+        let fp = btk.core.fingerprint.content(unit.text)
+        let duplicate = seen.contains(fp)
+        seen.push(fp)
+        if unit.content_start < boundary {
+            continue
+        }
+        if unit.content_start < last_end {
+            continue
+        }
+        let original_len = unit.text.len()
+        let replacement: Option<str> = .None
+        if cfg.dedupe && duplicate {
+            let marker = dedupe_marker(original_len)
+            if marker.len() < original_len {
+                replacement = .Some(marker)
+            }
+        }
+        if replacement is .None {
+            if cfg.prune && unit.msg_index < window_start {
+                let marker = prune_marker(original_len)
+                if marker.len() < original_len {
+                    replacement = .Some(marker)
+                }
+            } else if cfg.cap && original_len > cfg.max_tool_result_bytes {
+                replacement = capped_text(unit.text, cfg)
+            }
+        }
+        if replacement is .Some(new_text) {
+            let encoded = std.json.encode(new_text)
+            repls.push(Repl { start: unit.content_start, end: unit.content_end, text: encoded })
+            last_end = unit.content_end
+            result.edits += 1u64
+        }
+    }
+    if repls.len() == 0u64 {
+        return result
+    }
+    let parts: Vec<str> = Vec.new()
+    let cursor = 0u64
+    for r in repls {
+        if r.start < boundary || r.start < cursor {
+            continue
+        }
+        let seg = body[cursor..r.start]
+        parts.push(seg.clone())
+        parts.push(r.text.clone())
+        cursor = r.end
+    }
+    let tail = body[cursor..body.len()]
+    parts.push(tail.clone())
+    let output = std.text.join(parts, "")
+    if btk.proxy.json.parse(output) is .None {
+        return result
+    }
+    result.output = output
+    result.edited = true
+    result.tokens_after = btk.core.tokens.estimate(result.output)
+    result.edits = repls.len()
+    result
+}
+
+/// Edit one Anthropic Messages or OpenAI Chat Completions request. Any parse or serialization
+/// problem returns the original bytes untouched (fail-open).
+pub fn edit_request(body: str, api: str, cfg: EditConfig) -> EditResult {
+    let initial = fallback_result(body, api, "proxy")
+    match btk.proxy.json.parse(body) {
+        .Some(doc) => edit_doc(body, api, cfg, doc),
+        .None => initial,
+    }
+}
