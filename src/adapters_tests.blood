@@ -303,3 +303,60 @@ test "unknown or garbage hook payloads fail open" {
     assert o6.trim() == "{}"
     }
 }
+
+/// e2e: lifecycle hooks read the memory store; missing store stays neutral and fail-open.
+test "lifecycle hooks inject memory context and fail open without a store" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-mem")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let bh = tmp.join("btkhome")?
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let (sc, _, _) = adp_run_shell("mkdir -p $bh")
+    assert sc == 0u8
+    let env = "BTK_HOME=$bh"
+
+    // without a store, every lifecycle hook is neutral
+    let ss_payload = "{\"session_id\":\"s1\",\"hook_event_name\":\"SessionStart\"}"
+    let (c0, o0, _) = adp_run_shell("printf '%s' '$ss_payload' | $env $bin hook SessionStart --harness claude-code")
+    assert c0 == 0u8
+    assert o0.trim() == "{}"
+
+    let (ac, _, _) = adp_run_shell("$env $bin memory add 'Always run the adapter tests before merging' --harness claude-code --session s1")
+    assert ac == 0u8
+
+    let (c1, o1, _) = adp_run_shell("printf '%s' '$ss_payload' | $env $bin hook SessionStart --harness claude-code")
+    assert c1 == 0u8
+    assert adp_is_valid_json(o1)
+    assert o1.contains("additionalContext")
+    assert o1.contains("adapter tests before merging")
+
+    let ups_payload = "{\"session_id\":\"s1\",\"hook_event_name\":\"UserPromptSubmit\"}"
+    let (c2, o2, _) = adp_run_shell("printf '%s' '$ups_payload' | $env $bin hook UserPromptSubmit --harness claude-code")
+    assert c2 == 0u8
+    assert o2.contains("additionalContext")
+    assert o2.contains("adapter tests before merging")
+
+    let pc_payload = "{\"session_id\":\"s1\",\"hook_event_name\":\"PreCompact\"}"
+    let (c3, o3, _) = adp_run_shell("printf '%s' '$pc_payload' | $env $bin hook PreCompact --harness claude-code")
+    assert c3 == 0u8
+    assert o3.contains("# BTK checkpoint")
+    assert o3.contains("adapter tests before merging")
+
+    let ctx_payload = "{\"session_id\":\"s1\"}"
+    let (c4, o4, _) = adp_run_shell("printf '%s' '$ctx_payload' | $env $bin hook context --harness opencode")
+    assert c4 == 0u8
+    assert adp_is_valid_json(o4)
+    assert o4.contains("\"context\"")
+    assert o4.contains("adapter tests before merging")
+
+    let (c5, o5, _) = adp_run_shell("printf '%s' '{\"session_id\":\"s1\"}' | $env $bin hook BeforeModel --harness gemini-cli")
+    assert c5 == 0u8
+    assert o5.trim() == "{}"
+    }
+}

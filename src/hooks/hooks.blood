@@ -178,6 +178,91 @@ fn opencode_execute_after(payload: std.json.Value, harness: str, session: str) -
     btk.cli.Reply { text: "${std.json.Value.encode(root1)}\n", code: 0u8 }
 }
 
+fn harness_option(harness: str) -> Option<str> {
+    if harness.is_empty() {
+        .None
+    } else {
+        .Some(harness.clone())
+    }
+}
+
+fn session_option(session: str) -> Option<str> {
+    if session.is_empty() || session == "hook" {
+        .None
+    } else {
+        .Some(session.clone())
+    }
+}
+
+/// Assemble a budgeted context block from the local memory store. A missing or empty store
+/// returns an empty string so callers stay neutral and fail-open.
+fn memory_context(harness: str, session: str, budget_tokens: u64) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let now = btk.core.clock.now_secs()
+    let records = btk.memory.load()
+    let ranked = btk.memory.rank_for_context(records, .None, session_option(session), now)
+    if ranked.len() == 0u64 {
+        return "".clone()
+    }
+    btk.memory.render_block(ranked, budget_tokens)
+}
+
+fn with_additional_context(event_name: str, harness: str, block: str) -> btk.cli.Reply {
+    if block.is_empty() {
+        return neutral()
+    }
+    let hso = btk.adapters.empty_object()
+    let hso1 = if harness == "gemini-cli" {
+        btk.adapters.put(hso, "additionalContext".clone(), btk.adapters.str_value(block))
+    } else {
+        let with_event = btk.adapters.put(hso, "hookEventName".clone(), btk.adapters.str_value(event_name))
+        btk.adapters.put(with_event, "additionalContext".clone(), btk.adapters.str_value(block))
+    }
+    let root = btk.adapters.empty_object()
+    let root1 = btk.adapters.put(root, "hookSpecificOutput".clone(), hso1)
+    btk.cli.Reply { text: "${std.json.Value.encode(root1)}\n", code: 0u8 }
+}
+
+fn session_start(harness: str, session: str) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let block = memory_context(harness, session, btk.memory.DEFAULT_BUDGET)
+    with_additional_context("SessionStart".clone(), harness, block)
+}
+
+fn user_prompt_submit(harness: str, session: str) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let block = memory_context(harness, session, btk.memory.DEFAULT_BUDGET)
+    with_additional_context("UserPromptSubmit".clone(), harness, block)
+}
+
+fn precompact(harness: str, session: str) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let now = btk.core.clock.now_secs()
+    let records = btk.memory.load()
+    let ranked = btk.memory.rank_for_context(records, .None, session_option(session), now)
+    if ranked.len() == 0u64 {
+        return neutral()
+    }
+    let session_label = if session.is_empty() || session == "hook" { "default".clone() } else { session.clone() }
+    let doc = btk.memory.checkpoint_doc(session_label.clone(), ranked, now)
+    let harness_label = if harness.is_empty() { "memory".clone() } else { harness.clone() }
+    let rec = btk.memory.sealed(now, "handoff".clone(), doc.clone(), "checkpoint".clone(), harness_label, session_label, 0i64)
+    let single = Vec.new()
+    single.push(rec)
+    let _saved: Result<u64, str> = btk.memory.save_at(btk.memory.default_path(), single)
+    if harness == "claude-code" || harness == "codex" || harness.is_empty() {
+        // Claude/Codex treat PreCompact stdout as instructions for the compaction summary.
+        return btk.cli.Reply { text: "$doc\n", code: 0u8 }
+    }
+    with_additional_context("PreCompact".clone(), harness, doc)
+}
+
+fn opencode_context(harness: str, session: str) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let block = memory_context(harness, session, btk.memory.DEFAULT_BUDGET)
+    if block.is_empty() {
+        return neutral()
+    }
+    let root = btk.adapters.empty_object()
+    let root1 = btk.adapters.put(root, "context".clone(), btk.adapters.str_value(block))
+    btk.cli.Reply { text: "${std.json.Value.encode(root1)}\n", code: 0u8 }
+}
+
 fn handle(event: str, harness: str, payload: std.json.Value) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let session = field_str(payload.clone(), "session_id") ?? "hook".clone()
     if event == "PostToolUse" || event == "postToolUse" || event == "PostToolUseFailure" {
@@ -192,8 +277,20 @@ fn handle(event: str, harness: str, payload: std.json.Value) -> btk.cli.Reply ne
     if event == "execute.after" {
         return opencode_execute_after(payload, harness, session)
     }
-    // Wired lifecycle/context events (UserPromptSubmit, SessionStart, PreCompact, PostCompact,
-    // BeforeModel, AfterModel, context): neutral response until the memory layer fills them in.
+    if event == "SessionStart" {
+        return session_start(harness, session)
+    }
+    if event == "UserPromptSubmit" {
+        return user_prompt_submit(harness, session)
+    }
+    if event == "PreCompact" {
+        return precompact(harness, session)
+    }
+    if event == "context" {
+        return opencode_context(harness, session)
+    }
+    // BeforeModel/AfterModel have no documented context-injection field we can safely write
+    // (they expose llm_request/llm_response), so they stay neutral and fail-open.
     neutral()
 }
 

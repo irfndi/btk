@@ -366,7 +366,12 @@ export default Plugin.define({
       }
     })
     await ctx.session.hook("context", async (event: any) => {
-      callBtk("context", { session_id: event.sessionID })
+      const response = callBtk("context", { session_id: event.sessionID })
+      if (response && typeof response.context === "string") {
+        event.system = event.system
+          ? event.system + "\n\n" + response.context
+          : response.context
+      }
     })
   },
 })
