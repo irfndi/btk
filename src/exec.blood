@@ -101,7 +101,7 @@ fn err(text: str) -> btk.cli.Reply {
 /// Output goes to the process's own streams here rather than through `Reply.text`: the child's
 /// stdout and stderr are the answer, and they must not be reordered or re-escaped by the CLI.
 pub fn run(args: [str]) -> btk.cli.Reply
-    needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.sys.Env }
+    needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock }
     fails { std.sys.IoError } {
     let o = parse(args)
     if o.help { return out(USAGE) }
@@ -120,6 +120,7 @@ pub fn run(args: [str]) -> btk.cli.Reply
         return err("")
     }
 
+    let timer = std.time.Timer.start()
     let ran: Result<std.sys.Output, std.sys.IoError> = try exec_child(o.cmd, o.timeout_ms)
     match ran {
         .Ok(result) => {
@@ -134,8 +135,13 @@ pub fn run(args: [str]) -> btk.cli.Reply
             btk.cli.Reply { text: "", code: exit_code(result.status) }
         },
         .Err(_) => {
-            write_stderr("btk: could not run '${o.cmd[0u64]}'\n")?
-            btk.cli.Reply { text: "", code: 127u8 }
+            if o.timeout_ms > 0u64 && timer.elapsed_ms() >= o.timeout_ms {
+                write_stderr("btk: '${o.cmd[0u64]}' outlived its ${o.timeout_ms} ms budget and was killed\n")?
+                btk.cli.Reply { text: "", code: 124u8 }
+            } else {
+                write_stderr("btk: could not run '${o.cmd[0u64]}'\n")?
+                btk.cli.Reply { text: "", code: 127u8 }
+            }
         },
     }
 }

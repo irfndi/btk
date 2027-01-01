@@ -202,3 +202,26 @@ test "e2e: a command that cannot be found exits 127 and says so" {
         assert out.stderr.contains("could not run")
     }
 }
+
+test "e2e: a child that outlives --timeout is killed and reported as 124" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-e2e")?
+        defer std.r#test.TempDir.close(move tmp) ?? ()
+        let bin = tmp.join("btk")?
+        let built = spawn([ "blood", "build", "-o", bin.clone() ])?
+        assert exit_of(built) == 0u64
+
+        let slow = Vec.new<str>()
+        slow.push(bin.clone())
+        slow.push("exec")
+        slow.push("--timeout")
+        slow.push("100")
+        slow.push("--")
+        slow.push("sh")
+        slow.push("-c")
+        slow.push("sleep 30")
+        let out = spawn(slow)?
+        assert exit_of(out) == 124u64
+        assert out.stderr.contains("budget")
+    }
+}
