@@ -1,0 +1,19 @@
+namespace btk.tests
+
+test "version prints the version and succeeds" {
+    let reply = btk.cli.route(.Some("version"))
+    assert reply.code == 0u8
+    assert reply.text == "btk ${btk.cli.VERSION}\n"
+}
+
+test "an unknown command exits 2 and says so" {
+    let reply = btk.cli.route(.Some("bogus"))
+    assert reply.code == 2u8
+    assert reply.text.contains("unknown command 'bogus'")
+}
+
+test "no arguments prints the usage" {
+    let reply = btk.cli.route(.None)
+    assert reply.code == 0u8
+    assert reply.text.contains("usage: btk")
+}

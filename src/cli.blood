@@ -1,0 +1,36 @@
+namespace btk.cli
+
+pub const VERSION: str = "0.0.1"
+
+pub const USAGE: str = """
+usage: btk <command> [flags]
+
+btk — Blood Token Killer: one binary, any harness.
+
+commands:
+  version    print the version
+  help       print this message
+
+The skeleton ships only these two commands. The exec, proxy, memory and
+adapter layers land behind them.
+
+"""
+
+/// What the CLI prints and the code it exits with.
+@derive(Eq, Show)
+pub struct Reply {
+    pub text: str,
+    pub code: u8,
+}
+
+/// One command line, resolved without touching the process: `argv[1]` is the command.
+pub fn route(command: Option<str>) -> Reply {
+    match command {
+        .None => Reply { text: USAGE, code: 0u8 },
+        .Some(name) => match name {
+            "version" | "--version" | "-V" => Reply { text: "btk $VERSION\n", code: 0u8 },
+            "help" | "--help" | "-h" => Reply { text: USAGE, code: 0u8 },
+            other => Reply { text: "btk: unknown command '$other' (try `btk help`)\n", code: 2u8 },
+        },
+    }
+}
