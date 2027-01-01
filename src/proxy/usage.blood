@@ -1,0 +1,102 @@
+namespace btk.proxy.usage
+
+/// Provider-reported usage for one proxied turn. Anthropic's explicit cache fields and
+/// OpenAI's implicit `cached_tokens` are folded into `cache_read`.
+@derive(Eq, Show, Copy)
+pub struct Usage {
+    pub found: bool = false,
+    pub input: u64 = 0u64,
+    pub output: u64 = 0u64,
+    pub cache_creation: u64 = 0u64,
+    pub cache_read: u64 = 0u64,
+}
+
+fn bigger(a: u64, b: u64) -> u64 {
+    if a > b { a } else { b }
+}
+
+fn read_details(src: str, doc: btk.proxy.json.Doc, parent: u32, key: str, mut acc: Usage) {
+    if btk.proxy.json.field(src, doc, parent, key) is .Some(details) {
+        if btk.proxy.json.field_u64(src, doc, details, "cached_tokens") is .Some(v) {
+            acc.cache_read = bigger(acc.cache_read, v)
+            acc.found = true
+        }
+    }
+}
+
+fn read_usage_object(src: str, doc: btk.proxy.json.Doc, obj: u32, mut acc: Usage) {
+    if btk.proxy.json.field_u64(src, doc, obj, "input_tokens") is .Some(v) {
+        acc.input = bigger(acc.input, v)
+        acc.found = true
+    }
+    if btk.proxy.json.field_u64(src, doc, obj, "prompt_tokens") is .Some(v) {
+        acc.input = bigger(acc.input, v)
+        acc.found = true
+    }
+    if btk.proxy.json.field_u64(src, doc, obj, "output_tokens") is .Some(v) {
+        acc.output = bigger(acc.output, v)
+        acc.found = true
+    }
+    if btk.proxy.json.field_u64(src, doc, obj, "completion_tokens") is .Some(v) {
+        acc.output = bigger(acc.output, v)
+        acc.found = true
+    }
+    if btk.proxy.json.field_u64(src, doc, obj, "cache_creation_input_tokens") is .Some(v) {
+        acc.cache_creation = bigger(acc.cache_creation, v)
+        acc.found = true
+    }
+    if btk.proxy.json.field_u64(src, doc, obj, "cache_read_input_tokens") is .Some(v) {
+        acc.cache_read = bigger(acc.cache_read, v)
+        acc.found = true
+    }
+    read_details(src, doc, obj, "prompt_tokens_details", mut acc)
+    read_details(src, doc, obj, "input_tokens_details", mut acc)
+}
+
+fn scan_usage_objects(src: str, doc: btk.proxy.json.Doc, idx: u32, mut acc: Usage) {
+    let nd = btk.proxy.json.node(doc, idx)
+    if nd.kind == btk.proxy.json.K_OBJECT {
+        if btk.proxy.json.field(src, doc, idx, "usage") is .Some(u) {
+            if btk.proxy.json.kind_of(doc, u) == btk.proxy.json.K_OBJECT {
+                read_usage_object(src, doc, u, mut acc)
+            }
+        }
+    }
+    let cur = nd.first
+    while cur != btk.proxy.json.NONE {
+        scan_usage_objects(src, doc, cur, mut acc)
+        cur = btk.proxy.json.next_sibling(doc, cur)
+    }
+}
+
+fn scan_payload(payload: str, mut acc: Usage) {
+    let trimmed = payload.trim()
+    if trimmed.len() == 0 || trimmed == "[DONE]" {
+        return
+    }
+    if btk.proxy.json.parse(trimmed) is .Some(doc) {
+        if doc.root != btk.proxy.json.NONE {
+            scan_usage_objects(trimmed, doc, doc.root, mut acc)
+        }
+    }
+}
+
+/// Extract usage from a complete JSON response or an SSE transcript. For SSE each `data:`
+/// payload is read independently and the per-field maximum is kept (Anthropic reports input
+/// usage in `message_start` and output usage in `message_delta`; OpenAI reports it on the final
+/// chunk).
+pub fn from_response(text: str) -> Usage {
+    let acc = Usage {}
+    if text.contains("data:") {
+        for line in text.lines() {
+            let t = line.trim()
+            if t.starts_with("data:") {
+                let payload = t[5u64..].trim()
+                scan_payload(payload, mut acc)
+            }
+        }
+        return acc
+    }
+    scan_payload(text, mut acc)
+    acc
+}

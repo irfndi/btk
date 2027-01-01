@@ -1,0 +1,173 @@
+namespace btk.tests
+
+fn proxy_repeat(ch: u8, n: u64) -> str {
+    let b = std.bytes.Bytes.with_capacity(n)
+    for _i in 0..n {
+        b.push_byte(ch)
+    }
+    b.to_str() catch { _ => "".clone() }
+}
+
+fn proxy_json_valid(s: str) -> bool {
+    let r: Result<std.json.Value, std.json.Bad> = try std.json.decode<std.json.Value>(s)
+    r.is_ok()
+}
+
+fn proxy_anthropic_body(old_text: str, new_text: str) -> str {
+    let e0 = std.json.encode(old_text)
+    let e1 = std.json.encode(new_text)
+    "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"a\",\"content\":$e0},{\"type\":\"text\",\"text\":\"cached\",\"cache_control\":{\"type\":\"ephemeral\"}}]},{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"b\",\"content\":$e1}]}]}"
+}
+
+fn proxy_openai_body(texts: Vec<str>) -> str {
+    let parts: Vec<str> = Vec.new()
+    parts.push("{\"model\":\"m\",\"messages\":[{\"role\":\"system\",\"content\":\"sys\"}".clone())
+    for t in texts {
+        let e = std.json.encode(t)
+        parts.push(",{\"role\":\"tool\",\"tool_call_id\":\"x\",\"content\":$e}")
+    }
+    parts.push("]}".clone())
+    std.text.join(parts, "")
+}
+
+fn proxy_mk_text(mut random: std.Tape) -> str {
+    let n = random.uint_span(0u64, 300u64)
+    let out = std.bytes.Bytes.with_capacity(n)
+    for _i in 0..n {
+        match random.pick(6u64) {
+            0u64 => out.push_byte(65u8),
+            1u64 => out.push_byte(66u8),
+            2u64 => out.push_byte(34u8),
+            3u64 => out.push_byte(92u8),
+            4u64 => out.push_byte(10u8),
+            _ => out.push_byte(32u8),
+        }
+    }
+    out.to_str() catch { _ => "".clone() }
+}
+
+test "cache-safe editor never touches prefix and always emits valid json" (seed: u64, mut random: std.Tape) {
+    let api = if random.bool() { "anthropic" } else { "openai" }
+    let body = if api == "anthropic" {
+        proxy_anthropic_body(proxy_mk_text(mut random), proxy_mk_text(mut random))
+    } else {
+        let texts: Vec<str> = Vec.new()
+        let count = random.uint_span(1u64, 4u64)
+        for _i in 0..count {
+            texts.push(proxy_mk_text(mut random))
+        }
+        proxy_openai_body(texts)
+    }
+    let cfg = btk.proxy.editor.EditConfig {
+        enabled: true,
+        prune: random.bool(),
+        dedupe: random.bool(),
+        cap: true,
+        window_messages: random.uint_span(0u64, 3u64),
+        max_tool_result_bytes: random.uint_span(1u64, 200u64),
+        trim_head_bytes: random.uint_span(0u64, 40u64),
+        trim_tail_bytes: random.uint_span(0u64, 40u64),
+        openai_implicit_safe: true,
+    }
+    let result = btk.proxy.editor.edit_request(body, api, cfg)
+    assert proxy_json_valid(result.output)
+    assert result.boundary <= body.len()
+    assert result.output.len() >= result.boundary
+    let in_prefix = body[0u64..result.boundary]
+    let out_prefix = result.output[0u64..result.boundary]
+    assert in_prefix == out_prefix
+    if !result.edited {
+        assert result.output == body
+    }
+    if result.edited {
+        assert result.output != body
+    }
+}
+
+test "cache-safe editor leaves pre-boundary tool results untouched and edits the suffix" {
+    let old_text = proxy_repeat(88u8, 5000u64)
+    let new_text = proxy_repeat(89u8, 5000u64)
+    let body = proxy_anthropic_body(old_text, new_text)
+    let cfg = btk.proxy.editor.EditConfig {
+        enabled: true,
+        prune: true,
+        dedupe: true,
+        cap: true,
+        window_messages: 8u64,
+        max_tool_result_bytes: 512u64,
+        trim_head_bytes: 128u64,
+        trim_tail_bytes: 64u64,
+        openai_implicit_safe: true,
+    }
+    let result = btk.proxy.editor.edit_request(body, "anthropic", cfg)
+    assert result.edited
+    assert result.boundary > 0u64
+    assert body[0u64..result.boundary] == result.output[0u64..result.boundary]
+    assert result.output.contains(proxy_repeat(88u8, 5000u64))
+    assert result.output.contains("[btk trimmed tool result:")
+    assert !result.output.contains(proxy_repeat(89u8, 5000u64))
+    assert proxy_json_valid(result.output)
+}
+
+test "dedupe and prune markers are one line and only edit after the boundary" {
+    let dup = proxy_repeat(67u8, 200u64)
+    let body = "{\"model\":\"m\",\"messages\":[{\"role\":\"tool\",\"content\":\"x\"},{\"role\":\"tool\",\"content\":\"$dup\"},{\"role\":\"tool\",\"content\":\"$dup\"}]}"
+    let cfg = btk.proxy.editor.EditConfig {
+        enabled: true,
+        prune: true,
+        dedupe: true,
+        cap: true,
+        window_messages: 1u64,
+        max_tool_result_bytes: 4096u64,
+        trim_head_bytes: 512u64,
+        trim_tail_bytes: 128u64,
+        openai_implicit_safe: false,
+    }
+    let result = btk.proxy.editor.edit_request(body, "openai", cfg)
+    assert result.edited
+    assert result.output.contains("[btk pruned tool result:")
+    assert result.output.contains("[btk duplicate tool result:")
+    assert proxy_json_valid(result.output)
+}
+
+test "arbitrary bytes never trap and valid json stays valid" (seed: u64, mut random: std.Tape) {
+    let body = random.utf8(120u64)
+    let cfg = btk.proxy.editor.default_config()
+    let result = btk.proxy.editor.edit_request(body, "anthropic", cfg)
+    if proxy_json_valid(body) {
+        assert proxy_json_valid(result.output)
+    } else {
+        assert result.output == body
+    }
+}
+
+test "proxy config profiles turn edit rules off without code" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-proxy-cfg")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg_path = std.path.join(tmp.path(), "config.toml")
+        let text = """
+[proxy]
+prune = false
+dedupe = false
+cap = false
+max_tool_result_bytes = 123
+[proxy.profiles.strict]
+enabled = false
+[proxy.profiles.cheap]
+max_tool_result_bytes = 64
+"""
+        std.sys.write_text(cfg_path, text) catch { _ => () }
+        let base = btk.proxy.config.load(cfg_path, "")
+        assert !base.edit.prune
+        assert !base.edit.dedupe
+        assert !base.edit.cap
+        assert base.edit.max_tool_result_bytes == 123u64
+        assert base.edit.enabled
+        let strict = btk.proxy.config.load(cfg_path, "strict")
+        assert !strict.edit.enabled
+        let cheap = btk.proxy.config.load(cfg_path, "cheap")
+        assert cheap.edit.max_tool_result_bytes == 64u64
+        assert !cheap.edit.prune
+    }
+}

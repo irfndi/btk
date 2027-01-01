@@ -1,34 +1,42 @@
 namespace btk.tests
 
-fn route_of(argv: Vec<str>) -> btk.cli.Reply {
+fn route_of(argv: Vec<str>) -> btk.cli.Reply needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
         btk.cli.route(argv)
     }
 }
 
 test "version prints the version and succeeds" {
+    provide { std.sys.Host } {
     let reply = route_of(["version"])
     assert reply.code == 0u8
     assert reply.text == "btk ${btk.cli.VERSION}\n"
+    }
 }
 
 test "an unknown command exits 2 and says so" {
+    provide { std.sys.Host } {
     let reply = route_of(["bogus"])
     assert reply.code == 2u8
     assert reply.text.contains("unknown command 'bogus'")
+    }
 }
 
 test "no arguments prints the usage" {
+    provide { std.sys.Host } {
     let reply = route_of(Vec.new())
     assert reply.code == 0u8
     assert reply.text.contains("usage: btk")
+    }
 }
 
 test "help lists the command surface" {
+    provide { std.sys.Host } {
     let reply = route_of(["help"])
     assert reply.code == 0u8
     assert reply.text.contains("doctor")
     assert reply.text.contains("gain")
     assert reply.text.contains("corpus")
     assert reply.text.contains("exec")
+    }
 }

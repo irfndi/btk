@@ -1,0 +1,85 @@
+namespace btk.proxy.config
+
+@derive(Eq, Show)
+pub struct ProxyConfig {
+    pub port: u16 = 8787u16,
+    pub anthropic_upstream: str = "https://api.anthropic.com",
+    pub openai_upstream: str = "https://api.openai.com",
+    pub budget: u64 = 0u64,
+    pub edit: btk.proxy.editor.EditConfig = btk.proxy.editor.EditConfig {},
+}
+
+pub fn defaults() -> ProxyConfig {
+    ProxyConfig {}
+}
+
+fn get_bool(t: toml.Value, key: str, fallback: bool) -> bool {
+    match t.get_bool(key) {
+        .Some(v) => v,
+        .None => fallback,
+    }
+}
+
+fn get_u64(t: toml.Value, key: str, fallback: u64) -> u64 {
+    match t.get_int(key) {
+        .Some(v) => if v < 0i64 { fallback } else { v.to_u64() },
+        .None => fallback,
+    }
+}
+
+fn get_str(t: toml.Value, key: str, fallback: str) -> str {
+    match t.get_str(key) {
+        .Some(v) => if v.trim().len() == 0u64 { fallback.clone() } else { v.trim().clone() },
+        .None => fallback.clone(),
+    }
+}
+
+fn apply_table(move c: ProxyConfig, t: toml.Value) -> ProxyConfig {
+    c.port = get_u64(t, "port", c.port.to_u64()).to_u16()
+    c.anthropic_upstream = get_str(t, "anthropic_upstream", c.anthropic_upstream)
+    c.openai_upstream = get_str(t, "openai_upstream", c.openai_upstream)
+    c.budget = get_u64(t, "budget", c.budget)
+    c.edit.enabled = get_bool(t, "enabled", c.edit.enabled)
+    c.edit.prune = get_bool(t, "prune", c.edit.prune)
+    c.edit.dedupe = get_bool(t, "dedupe", c.edit.dedupe)
+    c.edit.cap = get_bool(t, "cap", c.edit.cap)
+    c.edit.window_messages = get_u64(t, "window_messages", c.edit.window_messages)
+    c.edit.max_tool_result_bytes = get_u64(t, "max_tool_result_bytes", c.edit.max_tool_result_bytes)
+    c.edit.trim_head_bytes = get_u64(t, "trim_head_bytes", c.edit.trim_head_bytes)
+    c.edit.trim_tail_bytes = get_u64(t, "trim_tail_bytes", c.edit.trim_tail_bytes)
+    c.edit.openai_implicit_safe = get_bool(t, "openai_implicit_safe", c.edit.openai_implicit_safe)
+    c
+}
+
+/// Load `[proxy]` and `[proxy.profiles.<name>]` from the shared BTK config file. Missing files,
+/// malformed TOML and unknown keys all fall back to defaults so the gateway always starts.
+pub fn load(path: str, profile: str) -> ProxyConfig needs { std.sys.Fs } {
+    let c = defaults()
+    let present = std.sys.Fs.exists(path) catch { _ => false }
+    if !present {
+        return c
+    }
+    let text = std.sys.Fs.read_text(path) catch { _ => return c }
+    let root = toml.parse(text) catch { _ => return c }
+    let base = match root.get_table("proxy") {
+        .Some(t) => apply_table(move c, t),
+        .None => c,
+    }
+    if profile.len() == 0u64 {
+        return base
+    }
+    match base_has_profiles(root) {
+        .Some(profiles) => match profiles.get_table(profile) {
+            .Some(t) => apply_table(move base, t),
+            .None => base,
+        },
+        .None => base,
+    }
+}
+
+fn base_has_profiles(root: toml.Value) -> Option<toml.Value> {
+    match root.get_table("proxy") {
+        .Some(p) => p.get_table("profiles"),
+        .None => .None,
+    }
+}

@@ -1,0 +1,546 @@
+namespace btk.proxy
+
+/// Local, loopback-only gateway for Anthropic Messages and OpenAI Chat Completions traffic.
+/// Response streaming is relayed through the `http.Exchange`/`PipeLane` path so SSE bytes are
+/// passed through as they arrive; the cache-safe request editor only splices bytes after the last
+/// provider cache boundary, and every internal failure degrades to untouched passthrough.
+/// The preservation rule is modelled in verify/lean/BTK/Cache.lean (`cache_prefix_intact`) and
+/// verify/tla/ProxyCacheStateMachine.tla (`CachePrefixIntact`).
+const MAX_CAPTURE_BYTES: u64 = 1_048_576u64
+
+struct Flight {
+    pub session: str,
+    pub harness: str,
+    pub route: str,
+    pub api: str,
+    pub content_type: str,
+    pub status: u16,
+    pub buf: Vec<u8>,
+    pub overflow: bool,
+}
+
+struct GatewayState {
+    pub flights: Map<u64, Flight>,
+    pub sessions: Map<str, u64>,
+}
+
+fn state_new() -> GatewayState {
+    GatewayState { flights: Map.new<u64, Flight>(), sessions: Map.new<str, u64>() }
+}
+
+fn header_pairs(raw: [u8]) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = Vec.new()
+    let text = std.text.from_utf8_slice(raw) catch { _ => return out }
+    for line in text.lines() {
+        let t = line.trim()
+        if t.len() == 0u64 {
+            continue
+        }
+        let idx = t.find(":") catch { _ => continue }
+        let name = t[0u64..idx].trim()
+        let value = t[idx + 1u64..].trim()
+        if name.len() > 0u64 {
+            out.push((name.clone(), value.clone()))
+        }
+    }
+    out
+}
+
+fn request_header_pairs(req: http.Request) -> Vec<(str, str)> {
+    let rx: [u8] = req.rx.view_of()
+    let off: u64 = req.head.headers.off.to_u64()
+    let len: u64 = req.head.headers.len.to_u64()
+    if off > rx.len() || off + len > rx.len() {
+        return Vec.new()
+    }
+    header_pairs(rx[off..off + len])
+}
+
+fn target_of(req: http.Request) -> str {
+    let rx: [u8] = req.rx.view_of()
+    let off: u64 = req.head.target.off.to_u64()
+    let len: u64 = req.head.target.len.to_u64()
+    if off > rx.len() || off + len > rx.len() {
+        return "/"
+    }
+    std.text.from_utf8_slice(rx[off..off + len]) catch { _ => "/" }
+}
+
+fn api_of(target: str) -> str {
+    if target.starts_with("/v1/messages") {
+        return "anthropic"
+    }
+    "openai"
+}
+
+fn header_value(pairs: Vec<(str, str)>, name: str) -> Option<str> {
+    for (k, v) in pairs {
+        if k.eq_ignore_ascii_case(name) {
+            return .Some(v.clone())
+        }
+    }
+    .None
+}
+
+fn harness_of(pairs: Vec<(str, str)>) -> str {
+    if header_value(pairs, "x-btk-harness") is .Some(v) {
+        if v.len() > 0u64 {
+            return v
+        }
+    }
+    if header_value(pairs, "user-agent") is .Some(ua) {
+        let lower = std.text.ascii_lower_str(ua)
+        if lower.contains("claude") {
+            return "claude-code"
+        }
+        if lower.contains("codex") {
+            return "codex"
+        }
+        if lower.contains("opencode") {
+            return "opencode"
+        }
+    }
+    "proxy"
+}
+
+fn session_header(pairs: Vec<(str, str)>) -> Option<str> {
+    if header_value(pairs, "x-btk-session") is .Some(v) {
+        if v.len() > 0u64 {
+            return .Some(v)
+        }
+    }
+    .None
+}
+
+fn is_hop_header(name: str) -> bool {
+    name.eq_ignore_ascii_case("host")
+        || name.eq_ignore_ascii_case("content-length")
+        || name.eq_ignore_ascii_case("transfer-encoding")
+        || name.eq_ignore_ascii_case("connection")
+        || name.eq_ignore_ascii_case("keep-alive")
+        || name.eq_ignore_ascii_case("proxy-connection")
+        || name.eq_ignore_ascii_case("proxy-authorization")
+        || name.eq_ignore_ascii_case("te")
+        || name.eq_ignore_ascii_case("trailer")
+        || name.eq_ignore_ascii_case("upgrade")
+        || name.eq_ignore_ascii_case("accept-encoding")
+        || name.eq_ignore_ascii_case("expect")
+}
+
+fn trim_base(base: str) -> str {
+    let b = base.trim()
+    let end = b.len()
+    while end > 0u64 && b.byte(end - 1u64) == 47u8 {
+        end -= 1u64
+    }
+    b[0u64..end].clone()
+}
+
+fn upstream_url(cfg: btk.proxy.config.ProxyConfig, api: str, target: str) -> str {
+    if target.starts_with("http://") || target.starts_with("https://") {
+        return target.clone()
+    }
+    let base = if api == "anthropic" { trim_base(cfg.anthropic_upstream) } else { trim_base(cfg.openai_upstream) }
+    if target.starts_with("/") {
+        return "$base$target"
+    }
+    "$base/$target"
+}
+
+fn header_valid(name: str, value: str) -> bool {
+    http.validate_header_name(name) catch { _ => return false }
+    let vb = std.bytes.of_str(value)
+    http.validate_header_value(name, vb) catch { _ => return false }
+    true
+}
+
+fn build_upstream_request(req: http.Request, pairs: Vec<(str, str)>, url: str, move bytes: Vec<u8>) -> http.ClientRequest {
+    let cr = http.ClientRequest.new(req.method(), url)
+    for (name, value) in pairs {
+        if is_hop_header(name) {
+            continue
+        }
+        if header_valid(name, value) {
+            cr.headers.append(name, value) catch { _ => () }
+        }
+    }
+    cr.headers.append("accept-encoding", "identity") catch { _ => () }
+    if bytes.len() > 0u64 {
+        let with_body = cr.with_bytes_body(move bytes)
+        return with_body
+    }
+    cr
+}
+
+fn session_used(state: std.sync.Mutex<GatewayState>, session: str) -> u64 {
+    std.sync.Mutex.with<GatewayState, u64>(state, |mut st: GatewayState| -> u64 {
+        st.sessions.lookup(session) ?? 0u64
+    })
+}
+
+fn add_session_tokens(state: std.sync.Mutex<GatewayState>, session: str, delta: u64) {
+    std.sync.Mutex.with<GatewayState, ()>(state, |mut st: GatewayState| {
+        let prev = st.sessions.lookup(session) ?? 0u64
+        st.sessions.remove(session)
+        st.sessions.insert(session.clone(), prev + delta)
+    })
+}
+
+fn record_edit(session: str, harness: str, route: str, before: u64, after: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let _ = btk.ledger.record(harness, session, route, "proxy.edit", before, after)
+}
+
+fn record_usage(flight: Flight) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let content = std.text.from_utf8_slice(flight.buf.view_of()) catch { _ => return }
+    let u = btk.proxy.usage.from_response(content)
+    if !u.found {
+        return
+    }
+    let total_in = if flight.api == "anthropic" { u.input + u.cache_creation + u.cache_read } else { u.input }
+    let cached_part = if u.cache_read > u.input { u.input } else { u.cache_read }
+    let uncached_in = if flight.api == "anthropic" { u.input + u.cache_creation } else { u.input - cached_part }
+    if total_in > 0u64 {
+        let _ = btk.ledger.record(
+            flight.harness.clone(),
+            flight.session.clone(),
+            flight.route.clone(),
+            "proxy.usage.input",
+            total_in,
+            uncached_in,
+        )
+    }
+    if u.output > 0u64 {
+        let _ = btk.ledger.record(
+            flight.harness.clone(),
+            flight.session.clone(),
+            flight.route.clone(),
+            "proxy.output",
+            u.output,
+            u.output,
+        )
+    }
+    let spent = total_in + u.output
+    if spent > 0u64 {
+        // Accounted in the gateway's session budget map by the caller.
+    }
+}
+
+fn budget_response(api: str) -> http.Response {
+    if api == "anthropic" {
+        http.Response.text(429u16, "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"btk proxy session budget exceeded\"}}")
+    } else {
+        http.Response.text(429u16, "{\"error\":{\"message\":\"btk proxy session budget exceeded\",\"type\":\"insufficient_quota\"}}")
+    }
+}
+
+/// The per-request gateway layer. Its state is the flight table used by `pipe_chunk` to collect
+/// usage snippets while the upstream response streams through untouched.
+pub layer Gateway(cfg: btk.proxy.config.ProxyConfig): http.Exchange needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let state: std.sync.Mutex<GatewayState> = std.sync.Mutex.new(state_new())
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/*rest", 1u32)?
+        b.add(http.Method.Post, "/*rest", 2u32)?
+        b.add(http.Method.Put, "/*rest", 3u32)?
+        b.add(http.Method.Patch, "/*rest", 4u32)?
+        b.add(http.Method.Delete, "/*rest", 5u32)?
+        b.add(http.Method.Options, "/*rest", 6u32)?
+        b.add(http.Method.Head, "/*rest", 7u32)?
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(res) {
+            return http.Outcome.Reply(move res)
+        }
+        let route = target_of(req)
+        let api = api_of(route)
+        let pairs = request_header_pairs(req)
+        let body_slice: [u8] = req.body_bytes()
+        let original_bytes: Vec<u8> = Vec.with_capacity(body_slice.len())
+        original_bytes.push_bytes(body_slice)
+        let body_text = std.text.from_utf8_slice(body_slice) catch { _ => "" }
+        let edit_result = btk.proxy.editor.edit_request(body_text, api, cfg.edit)
+        let session = if edit_result.session != "proxy" {
+            edit_result.session.clone()
+        } else if session_header(pairs) is .Some(s) {
+            s
+        } else {
+            "proxy".clone()
+        }
+        let harness = harness_of(pairs)
+        let out_bytes: Vec<u8> = if edit_result.edited {
+            std.bytes.of_str(edit_result.output)
+        } else {
+            let copy: Vec<u8> = Vec.with_capacity(original_bytes.len())
+            copy.push_bytes(original_bytes.view_of())
+            copy
+        }
+        if cfg.budget > 0u64 {
+            let used = session_used(state, session)
+            if used >= cfg.budget {
+                return http.Outcome.Reply(budget_response(api))
+            }
+        }
+        let url = upstream_url(cfg, api, route)
+        let upstream = build_upstream_request(req, pairs, url, move out_bytes)
+        let entry = Flight {
+            session: session.clone(),
+            harness: harness.clone(),
+            route: route.clone(),
+            api: api.clone(),
+            content_type: "",
+            status: 0u16,
+            buf: Vec.new(),
+            overflow: false,
+        }
+        std.sync.Mutex.with<GatewayState, ()>(state, |mut st: GatewayState| {
+            st.flights.insert(meta.request_id, move entry)
+        })
+        if edit_result.edited {
+            record_edit(session, harness, route, edit_result.tokens_before, edit_result.tokens_after)
+        }
+        http.Outcome.Pipe { upstream: move upstream, flight: http.FlightId.new(meta.request_id) }
+    }
+
+    fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
+        let ct = head.headers.get("content-type") ?? ""
+        let status = head.status
+        std.sync.Mutex.with<GatewayState, ()>(state, |mut st: GatewayState| {
+            if st.flights.lookup(meta.request_id) is .Some(_) {
+                let f = st.flights.remove(meta.request_id) ?? return
+                f.content_type = ct.clone()
+                f.status = status
+                st.flights.insert(meta.request_id, move f)
+            }
+        })
+    }
+
+    fn pipe_chunk(_meta: http.RequestMeta, flight: http.FlightId, chunk: [u8], done: bool, mut out: std.bytes.Bytes) -> http.PullStep {
+        if chunk.len() > 0u64 {
+            out.push_bytes(chunk)
+        }
+        let id = flight.raw()
+        let finished = std.sync.Mutex.with<GatewayState, Option<Flight>>(state, |mut st: GatewayState| -> Option<Flight> {
+            if st.flights.lookup(id) is .Some(_) {
+                let f = st.flights.remove(id) ?? return .None
+                if !f.overflow {
+                    if f.buf.len() + chunk.len() <= MAX_CAPTURE_BYTES {
+                        f.buf.push_bytes(chunk)
+                    } else {
+                        f.overflow = true
+                    }
+                }
+                if done {
+                    return .Some(move f)
+                }
+                st.flights.insert(id, move f)
+            }
+            .None
+        })
+        if finished is .Some(f) {
+            let content = std.text.from_utf8_slice(f.buf.view_of()) catch { _ => "" }
+            let u = btk.proxy.usage.from_response(content)
+            let sess = f.session.clone()
+            let f_api = f.api.clone()
+            record_usage(f)
+            if u.found {
+                let total_in = if f_api == "anthropic" { u.input + u.cache_creation + u.cache_read } else { u.input }
+                let spent = total_in + u.output
+                add_session_tokens(state, sess, spent)
+            }
+        }
+        if done { http.PullStep.Done } else { http.PullStep.More }
+    }
+
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        std.sync.Mutex.with<GatewayState, ()>(state, |mut st: GatewayState| {
+            let _ = st.flights.remove(meta.request_id)
+        })
+    }
+}
+
+
+fn usage_text(events: Vec<btk.ledger.Event>) -> str {
+    let sessions: Vec<Stat> = Vec.new()
+    for e in events {
+        if !e.kind.starts_with("proxy.") {
+            continue
+        }
+        let idx = 0u64
+        let found = false
+        while idx < sessions.len() {
+            if sessions[idx].session == e.session_id {
+                found = true
+                break
+            }
+            idx += 1u64
+        }
+        if !found {
+            sessions.push(Stat {
+                session: e.session_id.clone(),
+                requests: 0u64,
+                prompt_tokens: 0u64,
+                cache_hits: 0u64,
+                output_tokens: 0u64,
+                edit_saved: 0u64,
+                edits: 0u64,
+            })
+            idx = sessions.len() - 1u64
+        }
+        if e.kind == "proxy.usage.input" {
+            sessions[idx].requests += 1u64
+            sessions[idx].prompt_tokens += e.tokens_before
+            sessions[idx].cache_hits += e.saved
+        } else if e.kind == "proxy.output" {
+            sessions[idx].output_tokens += e.tokens_before
+        } else if e.kind == "proxy.edit" {
+            sessions[idx].edits += 1u64
+            sessions[idx].edit_saved += e.saved
+        }
+    }
+    if sessions.len() == 0u64 {
+        return "proxy status\nno proxy events recorded\n"
+    }
+    let lines: Vec<str> = Vec.new()
+    lines.push("proxy status (from ledger)".clone())
+    lines.push("session  requests  prompt_tokens  cache_hits  output_tokens  edit_saved  edits".clone())
+    for s in sessions {
+        lines.push("${s.session}  ${s.requests}  ${s.prompt_tokens}  ${s.cache_hits}  ${s.output_tokens}  ${s.edit_saved}  ${s.edits}")
+    }
+    let joined = std.text.join(lines, "\n")
+    "$joined\n"
+}
+
+struct Stat {
+    pub session: str,
+    pub requests: u64,
+    pub prompt_tokens: u64,
+    pub cache_hits: u64,
+    pub output_tokens: u64,
+    pub edit_saved: u64,
+    pub edits: u64,
+}
+
+
+fn status_reply() -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let events = btk.ledger.query(0i64, 4_000_000_000i64, Option.None)
+    btk.cli.Reply { text: usage_text(events), code: 0u8 }
+}
+
+fn usage_lines() -> str {
+    """
+usage: btk proxy [--port <p>] [--upstream anthropic=<url>] [--upstream openai=<url>]
+                 [--budget <n>] [--profile <name>] [--status]
+
+Starts a loopback-only gateway for Anthropic Messages and OpenAI Chat Completions.
+Config lives in [proxy] of the shared config.toml; [proxy.profiles.<name>] overrides it.
+Edit rules: enabled, prune, dedupe, cap, window_messages, max_tool_result_bytes,
+trim_head_bytes, trim_tail_bytes, openai_implicit_safe.
+"""
+}
+
+fn parse_u64_arg(value: str) -> Option<u64> {
+    let parsed = std.num.parse_u64(value.trim()) catch { _ => return .None }
+    .Some(parsed)
+}
+
+/// CLI entry point registered in src/cli.blood as one arm.
+pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } {
+    let paths = btk.core.paths.resolve()
+    let profile = "".clone()
+    let port_override: Option<u64> = .None
+    let budget_override: Option<u64> = .None
+    let anthropic_override: Option<str> = .None
+    let openai_override: Option<str> = .None
+    let status_only = false
+    let i = 1u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--help" || a == "-h" {
+            return btk.cli.Reply { text: usage_lines(), code: 0u8 }
+        }
+        if a == "--status" {
+            status_only = true
+            i += 1u64
+            continue
+        }
+        if a == "--port" {
+            if i + 1u64 >= args.len() {
+                return btk.cli.Reply { text: "btk proxy: --port needs a value\n", code: 2u8 }
+            }
+            match parse_u64_arg(args[i + 1u64]) {
+                .Some(v) => if v <= 65535u64 { port_override = .Some(v) } else { return btk.cli.Reply { text: "btk proxy: invalid port\n", code: 2u8 } },
+                .None => return btk.cli.Reply { text: "btk proxy: invalid port\n", code: 2u8 },
+            }
+            i += 2u64
+            continue
+        }
+        if a == "--budget" {
+            if i + 1u64 >= args.len() {
+                return btk.cli.Reply { text: "btk proxy: --budget needs a value\n", code: 2u8 }
+            }
+            match parse_u64_arg(args[i + 1u64]) {
+                .Some(v) => budget_override = .Some(v),
+                .None => return btk.cli.Reply { text: "btk proxy: invalid budget\n", code: 2u8 },
+            }
+            i += 2u64
+            continue
+        }
+        if a == "--profile" {
+            if i + 1u64 >= args.len() {
+                return btk.cli.Reply { text: "btk proxy: --profile needs a value\n", code: 2u8 }
+            }
+            profile = args[i + 1u64].clone()
+            i += 2u64
+            continue
+        }
+        if a == "--upstream" {
+            if i + 1u64 >= args.len() {
+                return btk.cli.Reply { text: "btk proxy: --upstream needs a value\n", code: 2u8 }
+            }
+            let v = args[i + 1u64]
+            if v.starts_with("anthropic=") {
+                anthropic_override = .Some(v[10u64..].clone())
+            } else if v.starts_with("openai=") {
+                openai_override = .Some(v[7u64..].clone())
+            } else {
+                return btk.cli.Reply { text: "btk proxy: --upstream expects anthropic=<url> or openai=<url>\n", code: 2u8 }
+            }
+            i += 2u64
+            continue
+        }
+        return btk.cli.Reply { text: "btk proxy: unknown flag '$a'\n", code: 2u8 }
+    }
+    if status_only {
+        return status_reply()
+    }
+    let cfg = btk.proxy.config.load(paths.config_file, profile)
+    if port_override is .Some(p) {
+        cfg.port = p.to_u16()
+    }
+    if budget_override is .Some(b) {
+        cfg.budget = b
+    }
+    if anthropic_override is .Some(u) {
+        cfg.anthropic_upstream = u
+    }
+    if openai_override is .Some(u) {
+        cfg.openai_upstream = u
+    }
+    let pcfg = http.PipeConfig {
+        client: http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true),
+    }
+    provide {
+        http.Ticker.None,
+        http.SseHub.None,
+        http.WorkerLane.None,
+        http.PipeLane.Live(pcfg),
+        http.DnsLookup,
+        std.sys.Dns.Live,
+        tls.Disabled,
+        Gateway(cfg),
+    } {
+        http.serve_exchange(cfg.port, http.ServeOptions {}) catch { _ => return btk.cli.Reply { text: "btk proxy: listen failed\n", code: 1u8 } }
+    }
+    btk.cli.Reply { text: "", code: 0u8 }
+}
