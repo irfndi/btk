@@ -1,7 +1,0 @@
-namespace btk.ledger
-
-/// Tokens saved by one shaping step: never negative and never more than the input,
-/// however the counts arrive (the accounting conservation rule the charter starts from).
-pub fn saved(before: u64, after: u64) -> u64 {
-    if after >= before { 0u64 } else { before - after }
-}

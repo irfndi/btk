@@ -1,0 +1,124 @@
+namespace btk.tests
+
+fn repeat_byte(b: u8, n: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    for _i in 0..n {
+        out.push_byte(b)
+    }
+    try { out.to_str()? } catch { _ => "" }
+}
+
+/// Property: the token estimator is deterministic, monotonic in byte length, and zero only for
+/// empty text.
+test "token estimate is deterministic and monotonic" (seed: u64, mut random: std.Tape) {
+    let a = random.pick(4096u64)
+    let b = random.pick(4096u64)
+    let sa = repeat_byte(120u8, a)
+    let sb = repeat_byte(120u8, b)
+    let ea = btk.core.tokens.estimate(sa)
+    let eb = btk.core.tokens.estimate(sb)
+    assert ea == btk.core.tokens.estimate(sa)
+    assert eb == btk.core.tokens.estimate(sb)
+    if a <= b {
+        assert ea <= eb
+    } else {
+        assert eb <= ea
+    }
+    assert ea == btk.core.tokens.estimate_bytes(a)
+    assert btk.core.tokens.estimate("") == 0u64
+    if a > 0u64 {
+        assert ea >= 1u64
+    }
+    assert btk.core.tokens.bytes_for_tokens(ea) >= a
+}
+
+/// Property: budget arithmetic never goes negative and never exceeds its limit.
+test "budget never over-spends" (seed: u64, mut random: std.Tape) {
+    let limit = random.pick(100_000u64)
+    let budget = btk.core.budget.new(limit)
+    assert btk.core.budget.remaining(budget) == limit
+    let n1 = random.pick(100_000u64)
+    let n2 = random.pick(100_000u64)
+    let once = btk.core.budget.charge(budget, n1)
+    let twice = btk.core.budget.charge(once, n2)
+    assert once.used <= limit
+    assert twice.used <= limit
+    assert twice.used >= once.used
+    assert btk.core.budget.remaining(twice) <= btk.core.budget.remaining(once)
+    assert btk.core.budget.remaining(twice) <= limit
+    assert btk.core.budget.remaining(twice) == limit - twice.used
+}
+
+/// Property: accounting conservation — saved is never negative and never exceeds the input.
+test "saved obeys conservation" (seed: u64, mut random: std.Tape) {
+    let before = random.pick(100_000u64)
+    let after = random.pick(100_000u64)
+    let saved = btk.core.budget.saved(before, after)
+    assert saved <= before
+    if before >= after {
+        assert saved == before - after
+    } else {
+        assert saved == 0u64
+    }
+    assert btk.core.budget.clamp_after(before, after) <= before
+    assert before - btk.core.budget.clamp_after(before, after) == saved
+}
+
+/// Property: fingerprint normalization is idempotent and ignores trailing whitespace and blank
+/// line runs.
+test "fingerprint normalization is stable" (seed: u64, mut random: std.Tape) {
+    let a = random.pick(1000u64)
+    let b = random.pick(1000u64)
+    let line1 = repeat_byte(97u8, a)
+    let line2 = repeat_byte(98u8, b)
+    let raw = "$line1   \r\n\r\n\n$line2\t\n\n"
+    let normalized = btk.core.fingerprint.normalize(raw)
+    assert normalized == btk.core.fingerprint.normalize(normalized)
+    let clean = "$line1\n\n$line2\n"
+    assert normalized == clean
+    assert btk.core.fingerprint.content(raw) == btk.core.fingerprint.content(clean)
+    assert btk.core.fingerprint.content(clean).len() == 64u64
+    if a != b {
+        assert btk.core.fingerprint.content(line1) != btk.core.fingerprint.content(line2)
+    }
+}
+
+test "redaction masks home, emails and secrets" {
+    assert btk.core.redact.home("run /home/ada/work/btk now", "/home/ada") == "run ~/work/btk now"
+    let no_mail = btk.core.redact.emails("contact ada@example.com or bob@example.org.")
+    assert !no_mail.contains("@")
+    assert no_mail.contains("[email]")
+    let no_key = btk.core.redact.secrets("key sk-abcdef1234567890 and ghp_ABCDEFGHIJKLMNOP next")
+    assert !no_key.contains("sk-abcdef")
+    assert !no_key.contains("ghp_ABCDEF")
+    assert no_key.contains("[REDACTED]")
+    let no_bearer = btk.core.redact.secrets("Authorization: Bearer hunter2secret")
+    assert !no_bearer.contains("hunter2secret")
+    let no_pair = btk.core.redact.secrets("api_key=supersecretvalue")
+    assert !no_pair.contains("supersecretvalue")
+    let hex = btk.core.redact.secrets("0123456789abcdef0123456789abcdef")
+    assert !hex.contains("0123456789abcdef0123456789abcdef")
+}
+
+test "config defaults, overrides and malformed errors" {
+    provide { std.sys.Host } {
+        let missing = btk.core.config.load_at("/nonexistent/btk/config.toml") catch { _ => btk.core.config.defaults() }
+        assert missing.redact_secrets
+        assert missing.ledger_enabled
+        assert missing.max_output_bytes == 65536u64
+        let good = btk.core.config.parse("[redaction]\nsecrets = false\n[exec]\nmax_output_bytes = 128\n", "cfg.toml") catch {
+            _ => btk.core.config.defaults()
+        }
+        assert !good.redact_secrets
+        assert good.redact_emails
+        assert good.max_output_bytes == 128u64
+        let outcome: Result<btk.core.config.Config, btk.core.config.ConfigError> = try {
+            btk.core.config.parse("not = [valid toml\n", "cfg.toml")?
+        }
+        assert outcome.is_err()
+        match outcome {
+            .Err(btk.core.config.ConfigError.Malformed { path, .. }) => assert path == "cfg.toml",
+            _ => assert false,
+        }
+    }
+}

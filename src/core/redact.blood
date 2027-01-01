@@ -1,0 +1,206 @@
+namespace btk.core.redact
+
+/// Replace the user's home directory prefix with `~` so paths stay readable but not personal.
+pub fn home(s: str, home_dir: str) -> str {
+    if home_dir.len() < 2u64 {
+        return s.clone()
+    }
+    s.replace(home_dir, "~")
+}
+
+fn is_email_local(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8)
+        || b == 46u8 || b == 95u8 || b == 37u8 || b == 43u8 || b == 45u8
+}
+
+fn is_email_domain(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8)
+        || b == 46u8 || b == 45u8
+}
+
+/// Replace every e-mail address with `[email]`. Deterministic byte scan, no regex needed.
+pub fn emails(s: str) -> str {
+    let bytes: [u8] = s
+    let out = std.bytes.Bytes.new()
+    let i = 0u64
+    let n = bytes.len
+    for _k in 0..n {
+        if i >= n {
+            break
+        }
+        let b = bytes[i]
+        if b != 64u8 {
+            out.push_byte(b)
+            i += 1u64
+            continue
+        }
+        let at = i
+        let start = at
+        for _l in 0..at {
+            if start == 0u64 {
+                break
+            }
+            if is_email_local(bytes[start - 1u64]) {
+                start -= 1u64
+            } else {
+                break
+            }
+        }
+        let end = at + 1u64
+        let has_dot = false
+        for _m in 0..(n - end) {
+            if end >= n {
+                break
+            }
+            let d = bytes[end]
+            if is_email_domain(d) {
+                if d == 46u8 {
+                    has_dot = true
+                }
+                end += 1u64
+            } else {
+                break
+            }
+        }
+        let local_len = at - start
+        let domain_len = end - (at + 1u64)
+        if local_len >= 1u64 && has_dot && domain_len >= 3u64 {
+            out.push_str("[email]")
+            i = end
+        } else {
+            out.push_byte(b)
+            i += 1u64
+        }
+    }
+    try { out.to_str()? } catch { _ => s.clone() }
+}
+
+fn is_delim(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 34u8 || b == 39u8 || b == 44u8
+        || b == 59u8 || b == 40u8 || b == 41u8 || b == 91u8 || b == 93u8 || b == 123u8
+        || b == 125u8 || b == 60u8 || b == 62u8
+}
+
+fn is_hex_digit(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8) || (b >= 65u8 && b <= 70u8)
+}
+
+fn secret_prefix(tok: str) -> bool {
+    tok.starts_with("sk-") || tok.starts_with("sk_") || tok.starts_with("pk_")
+        || tok.starts_with("rk_") || tok.starts_with("ghp_") || tok.starts_with("gho_")
+        || tok.starts_with("ghu_") || tok.starts_with("ghs_") || tok.starts_with("github_pat_")
+        || tok.starts_with("glpat-") || tok.starts_with("AKIA") || tok.starts_with("ASIA")
+        || tok.starts_with("xoxb-") || tok.starts_with("xoxp-") || tok.starts_with("xoxa-")
+        || tok.starts_with("AIza") || tok.starts_with("eyJ") || tok.starts_with("npm_")
+        || tok.starts_with("pypi-")
+}
+
+fn long_hex(tok: str) -> bool {
+    if tok.len() < 32u64 {
+        return false
+    }
+    let bytes: [u8] = tok
+    for b in bytes {
+        if !is_hex_digit(b) {
+            return false
+        }
+    }
+    true
+}
+
+fn looks_secret(tok: str) -> bool {
+    secret_prefix(tok) || long_hex(tok)
+}
+
+fn sensitive_key(key: str) -> bool {
+    let k = std.text.ascii_lower_str(key)
+    k == "token" || k == "secret" || k == "password" || k == "passwd" || k == "api_key"
+        || k == "apikey" || k == "access_token" || k == "auth" || k == "authorization"
+        || k == "client_secret" || k == "private_key" || k == "key" || k == "bearer"
+}
+
+fn find_eq(tok: str) -> Option<u64> {
+    let bytes: [u8] = tok
+    for i in 0..bytes.len {
+        if bytes[i] == 61u8 {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Replace secret-shaped tokens with `[REDACTED]`: known key prefixes, long hex blobs, values
+/// after `Bearer`, and `key=value` pairs whose key names a credential.
+pub fn secrets(s: str) -> str {
+    let bytes: [u8] = s
+    let out = std.bytes.Bytes.new()
+    let i = 0u64
+    let n = bytes.len
+    let bearer_next = false
+    for _k in 0..n {
+        if i >= n {
+            break
+        }
+        let b = bytes[i]
+        if is_delim(b) {
+            out.push_byte(b)
+            if !(b == 32u8 || b == 9u8) {
+                bearer_next = false
+            }
+            i += 1u64
+            continue
+        }
+        let start = i
+        for _l in 0..(n - i) {
+            if i >= n {
+                break
+            }
+            if is_delim(bytes[i]) {
+                break
+            }
+            i += 1u64
+        }
+        let tok = s[start..i].clone()
+        let lower = std.text.ascii_lower_str(tok).clone()
+        if bearer_next && !tok.is_empty() {
+            out.push_str("[REDACTED]")
+            bearer_next = false
+            continue
+        }
+        if looks_secret(tok) {
+            out.push_str("[REDACTED]")
+            bearer_next = false
+            continue
+        }
+        if lower == "bearer" {
+            out.push_str(tok)
+            bearer_next = true
+            continue
+        }
+        match find_eq(tok) {
+            .Some(eq) => {
+                let key = tok[0u64..eq]
+                if sensitive_key(key) && eq + 1u64 < tok.len() {
+                    out.push_str(key)
+                    out.push_str("=[REDACTED]")
+                } else {
+                    out.push_str(tok)
+                }
+            },
+            .None => out.push_str(tok),
+        }
+    }
+    try { out.to_str()? } catch { _ => s.clone() }
+}
+
+/// All redactions in one pass, with an explicit home directory (pure, testable).
+pub fn text_with(s: str, home_dir: str) -> str {
+    let hidden = home(s, home_dir)
+    let no_mail = emails(hidden)
+    secrets(no_mail)
+}
+
+/// All redactions in one pass using `$HOME`.
+pub fn text(s: str) -> str needs { std.sys.Env } {
+    text_with(s, btk.core.paths.home_dir())
+}

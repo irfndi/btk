@@ -1,0 +1,253 @@
+namespace btk.corpus
+
+fn mark(support: str) -> str {
+    match support {
+        "full" => "●".clone(),
+        "partial" => "◐".clone(),
+        "rules-only" => "○".clone(),
+        "unknown" => "?".clone(),
+        _ => "—".clone(),
+    }
+}
+
+fn short_name(h: Harness) -> str {
+    let parts = h.name.split(" (")
+    if parts.len() > 0u64 {
+        parts[0u64].clone()
+    } else {
+        h.name.clone()
+    }
+}
+
+fn supports(cap: Capability, harness: str) -> str {
+    for s in cap.support {
+        if s.harness == harness {
+            return s.support.clone()
+        }
+    }
+    "none".clone()
+}
+
+fn tier_list(c: Corpus, tier: str) -> Vec<Harness> {
+    let out = Vec.new()
+    for h in c.harnesses {
+        if h.tier == tier {
+            out.push(h.clone())
+        }
+    }
+    out
+}
+
+fn header_names(list: Vec<Harness>) -> str {
+    let names = Vec.new()
+    for h in list {
+        names.push(short_name(h))
+    }
+    std.text.join(names, " | ")
+}
+
+fn row_table(c: Corpus, caps: Vec<u64>, harnesses: Vec<Harness>) -> str {
+    let lines = Vec.new()
+    lines.push("| Capability | Layer | ${header_names(harnesses)} |")
+    let seps = Vec.new()
+    for _h in harnesses {
+        seps.push(":-:")
+    }
+    let sep_line = std.text.join(seps, "|")
+    lines.push("|---|---|$sep_line|")
+    for idx in caps {
+        let cap = c.capabilities[idx]
+        let cells = Vec.new()
+        for h in harnesses {
+            cells.push(mark(supports(cap, h.id)))
+        }
+        let cell_line = std.text.join(cells, " | ")
+        lines.push("| `${cap.id}` | ${cap.layer} | $cell_line |")
+    }
+    std.text.join(lines, "\n")
+}
+
+fn caps_in_layer(c: Corpus, layer: str, only_layers: Option<Vec<str>>) -> Vec<u64> {
+    let out = Vec.new()
+    for i in 0..c.capabilities.len() {
+        let cap = c.capabilities[i]
+        if cap.layer == layer {
+            match only_layers {
+                .Some(allowed) => if has_str(allowed, cap.layer) { out.push(i) },
+                .None => out.push(i),
+            }
+        }
+    }
+    out
+}
+
+fn selected_caps(c: Corpus, layers: Vec<str>) -> Vec<u64> {
+    let out = Vec.new()
+    for i in 0..c.capabilities.len() {
+        if has_str(layers, c.capabilities[i].layer) {
+            out.push(i)
+        }
+    }
+    out
+}
+
+fn find_cap(c: Corpus, id: str) -> Option<u64> {
+    for i in 0..c.capabilities.len() {
+        if c.capabilities[i].id == id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+fn mechanism_table(c: Corpus, harnesses: Vec<Harness>) -> str {
+    let lines = Vec.new()
+    lines.push("| Harness | Facet | Exact mechanism (from YAML) | Confidence |")
+    lines.push("|---|---|---|---|")
+    let facets = ["rewrite", "output", "proxy", "inject", "precompact", "mcp", "transcript"].to_vec()
+    let cap_ids = [
+        "exec.command_rewrite",
+        "exec.output_transform",
+        "proxy.gateway.anthropic",
+        "memory.inject.session_start",
+        "memory.checkpoint_precompact",
+        "adapters.mcp_register",
+        "memory.ingest.transcripts",
+    ].to_vec()
+    for h in harnesses {
+        for f in 0..facets.len() {
+            match find_cap(c, cap_ids[f]) {
+                .Some(idx) => {
+                    let cap = c.capabilities[idx]
+                    for s in cap.support {
+                        if s.harness == h.id && s.support != "none" {
+                            let conf = if s.confidence.is_empty() { "verified".clone() } else { s.confidence.clone() }
+                            lines.push("| ${h.id} | ${facets[f]} | ${s.mechanism} | $conf |")
+                        }
+                    }
+                },
+                .None => (),
+            }
+        }
+    }
+    std.text.join(lines, "\n")
+}
+
+fn distinct_sorted(values: Vec<str>) -> Vec<str> {
+    let out = Vec.new()
+    for v in values {
+        if !out.contains(v) {
+            out.push(v.clone())
+        }
+    }
+    out.sort()
+    out
+}
+
+fn backticked(values: Vec<str>) -> Vec<str> {
+    let out = Vec.new()
+    for v in values {
+        out.push("`$v`")
+    }
+    out
+}
+
+/// Render `corpus/compatibility-matrix.md` from the parsed corpus. Pure and deterministic.
+pub fn matrix(c: Corpus) -> str {
+    let md = Vec.new()
+    let tier1 = tier_list(c, "tier1")
+    let tier2 = tier_list(c, "tier2")
+    let tier3 = tier_list(c, "tier3")
+    md.push("# BTK compatibility matrix (generated from corpus/capabilities.yaml)\n")
+    md.push("> Generated ${c.updated} from `corpus/capabilities.yaml` by `btk corpus gen`. Do not edit by hand.\n")
+    md.push("Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · — none/unlisted. Every cell traces to a mechanism string in `capabilities.yaml` and a source in `research/harnesses.md`.\n")
+    md.push("## 1. Tier-1 harnesses × capabilities\n")
+    let layers = ["exec", "proxy", "memory", "adapters", "corpus", "telemetry", "reporting", "install", "verify"].to_vec()
+    for layer in layers {
+        let caps = caps_in_layer(c, layer, Option<Vec<str>>.None)
+        if caps.len() > 0u64 {
+            md.push("### $layer\n")
+            md.push(row_table(c, caps, tier1))
+            md.push("")
+        }
+    }
+    let key_layers = ["exec", "proxy", "memory", "adapters", "install"].to_vec()
+    let selected = selected_caps(c, key_layers)
+    md.push("## 2. Tier-2 harnesses × capabilities (selected layers)\n")
+    md.push(row_table(c, selected, tier2))
+    md.push("")
+    md.push("## 3. Tier-3 / plugin / ACP harnesses\n")
+    md.push(row_table(c, selected, tier3))
+    md.push("")
+    md.push("## 4. Exact hook mechanism by harness (from YAML)\n")
+    let tier12: Vec<Harness> = Vec.new()
+    for h in tier1 {
+        tier12.push(h.clone())
+    }
+    for h in tier2 {
+        tier12.push(h.clone())
+    }
+    md.push(mechanism_table(c, tier12))
+    md.push("")
+    md.push("## 5. Capability inventory\n")
+    md.push("| id | layer | promise | evidence | status | harnesses with support |")
+    md.push("|---|---|---|---|---|---|")
+    for cap in c.capabilities {
+        let n = cap.support.len()
+        let h = if cap.harness_independent {
+            "all".clone()
+        } else if n > 0u64 {
+            "$n"
+        } else {
+            "n/a".clone()
+        }
+        let evidence = std.text.join(cap.evidence, ", ")
+        md.push("| `${cap.id}` | ${cap.layer} | ${cap.promise} | $evidence | ${cap.status} | $h |")
+    }
+    md.push("")
+    md.push("## 6. Coverage gaps (from the YAML)\n")
+    let missing = Vec.new()
+    let unverified = Vec.new()
+    let unknown = Vec.new()
+    for cap in c.capabilities {
+        if cap.support.len() == 0u64 && !cap.harness_independent {
+            missing.push(cap.id.clone())
+        }
+        for s in cap.support {
+            if s.confidence == "unverified" {
+                unverified.push(s.harness.clone())
+            }
+            if s.support == "unknown" {
+                unknown.push(s.harness.clone())
+            }
+        }
+    }
+    let missing_text = if missing.len() > 0u64 {
+        std.text.join(backticked(missing), ", ")
+    } else {
+        "none".clone()
+    }
+    md.push("Capabilities with no harness mechanism declared: $missing_text.\n")
+    let unv_text = std.text.join(backticked(distinct_sorted(unverified)), ", ")
+    md.push("Harnesses with at least one **unverified** mechanism entry: $unv_text.\n")
+    let unk_text = std.text.join(backticked(distinct_sorted(unknown)), ", ")
+    md.push("Harnesses with at least one capability marked `support: unknown`: $unk_text.\n")
+    let stat_parts = Vec.new()
+    let layer_stats = ["exec", "proxy", "memory", "adapters"].to_vec()
+    for layer in layer_stats {
+        let harnesses = Vec.new()
+        for cap in c.capabilities {
+            if cap.layer == layer {
+                for s in cap.support {
+                    if s.support == "full" || s.support == "partial" || s.support == "rules-only" {
+                        harnesses.push(s.harness.clone())
+                    }
+                }
+            }
+        }
+        stat_parts.push("$layer=${distinct_sorted(harnesses).len()}")
+    }
+    let stats_text = std.text.join(stat_parts, ", ")
+    md.push("Harness coverage per layer (distinct harnesses with any declared mechanism): $stats_text.\n")
+    std.text.join(md, "\n")
+}

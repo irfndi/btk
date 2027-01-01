@@ -10,9 +10,17 @@ btk — Blood Token Killer: one binary, any harness.
 commands:
   version    print the version
   help       print this message
-
-The skeleton ships only these two commands. The exec, proxy, memory and
-adapter layers land behind them.
+  doctor     check config, paths and ledger health
+  init       wire a harness (planned: adapters layer)
+  gain       summarise tokens saved per command and per session
+  exec       run a command through transparent output shaping (planned: exec layer)
+  proxy      local prompt-cache-safe LLM gateway (planned: proxy layer)
+  memory     local harness-agnostic memory store (planned: memory layer)
+  context    assemble a budgeted context for a session (planned: memory layer)
+  report     opt-in, redacted defect report (planned: reporting layer)
+  corpus     validate, generate and check the capability corpus
+  hook       harness hook entry point (planned: adapters layer)
+  ledger     internal ledger utility (add, path)
 
 """
 
@@ -23,14 +31,24 @@ pub struct Reply {
     pub code: u8,
 }
 
-/// One command line, resolved without touching the process: `argv[1]` is the command.
-pub fn route(command: Option<str>) -> Reply {
-    match command {
-        .None => Reply { text: USAGE, code: 0u8 },
-        .Some(name) => match name {
-            "version" | "--version" | "-V" => Reply { text: "btk $VERSION\n", code: 0u8 },
-            "help" | "--help" | "-h" => Reply { text: USAGE, code: 0u8 },
-            other => Reply { text: "btk: unknown command '$other' (try `btk help`)\n", code: 2u8 },
-        },
+/// Resolve one command line (`argv`, without the program name) and run the layer that owns it.
+///
+/// The routing contract: a layer owns one or more command names and exposes
+/// `pub fn run(args: [str]) -> Reply` in its own module, where `args` is the whole argument
+/// vector (`args[0]` is the command name). Registering a layer is one line in the match below and
+/// nothing else here changes.
+pub fn route(args: [str]) -> Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if args.len() == 0u64 {
+        return Reply { text: USAGE, code: 0u8 }
+    }
+    let name = args[0u64]
+    match name {
+        "version" | "--version" | "-V" => Reply { text: "btk $VERSION\n", code: 0u8 },
+        "help" | "--help" | "-h" => Reply { text: USAGE, code: 0u8 },
+        // --- layer registrations: one line per layer ---
+        "doctor" => btk.core.doctor.run(args),
+        "gain" | "ledger" => btk.ledger.run(args),
+        "corpus" => btk.corpus.run(args),
+        other => Reply { text: "btk: unknown command '$other' (try `btk help`)\n", code: 2u8 },
     }
 }

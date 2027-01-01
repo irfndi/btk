@@ -4,4 +4,5 @@ Package {
     entry: "btk.main"
     src: "src"
     toolchain: "0.0.30"
+    deps: [Dep { name: "toml", source: .Blood }, Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }, Dep { name: "yaml", source: .Blood }]
 }

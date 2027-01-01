@@ -1,6 +1,6 @@
 # BTK compatibility matrix (generated from corpus/capabilities.yaml)
 
-> Generated 2027-01-01 from `corpus/capabilities.yaml` by `corpus/tools/generate_matrix.py`. Do not edit by hand.
+> Generated 2027-01-01 from `corpus/capabilities.yaml` by `btk corpus gen`. Do not edit by hand.
 
 Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · — none/unlisted. Every cell traces to a mechanism string in `capabilities.yaml` and a source in `research/harnesses.md`.
 

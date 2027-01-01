@@ -1,19 +1,34 @@
 namespace btk.tests
 
+fn route_of(argv: Vec<str>) -> btk.cli.Reply {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Test } {
+        btk.cli.route(argv)
+    }
+}
+
 test "version prints the version and succeeds" {
-    let reply = btk.cli.route(.Some("version"))
+    let reply = route_of(["version"])
     assert reply.code == 0u8
     assert reply.text == "btk ${btk.cli.VERSION}\n"
 }
 
 test "an unknown command exits 2 and says so" {
-    let reply = btk.cli.route(.Some("bogus"))
+    let reply = route_of(["bogus"])
     assert reply.code == 2u8
     assert reply.text.contains("unknown command 'bogus'")
 }
 
 test "no arguments prints the usage" {
-    let reply = btk.cli.route(.None)
+    let reply = route_of(Vec.new())
     assert reply.code == 0u8
     assert reply.text.contains("usage: btk")
+}
+
+test "help lists the command surface" {
+    let reply = route_of(["help"])
+    assert reply.code == 0u8
+    assert reply.text.contains("doctor")
+    assert reply.text.contains("gain")
+    assert reply.text.contains("corpus")
+    assert reply.text.contains("exec")
 }

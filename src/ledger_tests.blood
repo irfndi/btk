@@ -12,3 +12,131 @@ test "saving tokens never over-claims" (seed: u64, mut random: std.Tape) {
         assert saved == 0u64
     }
 }
+
+test "parse_since understands spans" {
+    let now = 1_000_000i64
+    assert btk.ledger.parse_since("60", now) == .Some(60i64)
+    assert btk.ledger.parse_since("45s", now) == .Some(now - 45i64)
+    assert btk.ledger.parse_since("30m", now) == .Some(now - 1800i64)
+    assert btk.ledger.parse_since("24h", now) == .Some(now - 86400i64)
+    assert btk.ledger.parse_since("7d", now) == .Some(now - 604800i64)
+    assert btk.ledger.parse_since("2w", now) == .Some(now - 1_209_600i64)
+    assert btk.ledger.parse_since("", now) is .None
+    assert btk.ledger.parse_since("soon", now) is .None
+}
+
+fn run_shell(script: str) -> (u8, str, str) needs { std.sys.Process, std.sys.Env } {
+    let output = std.sys.Process.run_status(std.sys.shell_command(script)) catch {
+        _ => return (255u8, "".clone(), "spawn failed".clone())
+    }
+    let code = match output.status {
+        std.sys.Exit.Code { code } => code,
+        _ => 254u8,
+    }
+    (code, output.stdout.clone(), output.stderr.clone())
+}
+
+fn test_binary(tmp_path: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match std.sys.Env.var("BTK_TEST_BIN") {
+        .Some(p) => return .Ok(p),
+        .None => (),
+    }
+    let local = "./btk"
+    let present = std.sys.Fs.exists(local) catch { _ => false }
+    if present {
+        return .Ok(local.clone())
+    }
+    let built = std.path.join(tmp_path, "btk-test-bin")
+    let output = std.sys.Process.run_status(std.sys.shell_command("blood build -o $built")) catch {
+        _ => return .Err("blood build could not run".clone())
+    }
+    let ok = match output.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        _ => false,
+    }
+    if ok {
+        .Ok(built)
+    } else {
+        .Err("blood build failed".clone())
+    }
+}
+
+/// Integration: drive the built binary against a temporary BTK_HOME and check the ledger rows
+/// show up in `btk gain`.
+test "binary writes ledger rows that gain reports" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-it")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let bin = match test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(msg) => {
+            assert false
+            return
+        },
+    }
+    let add1 = "BTK_HOME=$home $bin ledger add --before 1000 --after 250 --route 'git status' --session s1 --harness claude-code --ts 1700000000"
+    let (c1, _, e1) = run_shell(add1)
+    assert c1 == 0u8
+    let add2 = "BTK_HOME=$home $bin ledger add --before 600 --after 150 --route 'cargo test' --session s1 --harness claude-code --ts 1700000100"
+    let (c2, _, _) = run_shell(add2)
+    assert c2 == 0u8
+    let add3 = "BTK_HOME=$home $bin ledger add --before 800 --after 300 --route 'git status' --session s2 --harness codex --ts 1700000200"
+    let (c3, _, _) = run_shell(add3)
+    assert c3 == 0u8
+
+    let (gc, gout, _) = run_shell("BTK_HOME=$home $bin gain --json")
+    assert gc == 0u8
+    assert gout.contains("\"events\":3")
+    assert gout.contains("\"saved\":1700")
+    assert gout.contains("git status")
+    assert gout.contains("cargo test")
+
+    let (hc, hout, _) = run_shell("BTK_HOME=$home $bin gain --harness claude-code --json")
+    assert hc == 0u8
+    assert hout.contains("\"events\":2")
+    assert hout.contains("\"saved\":1200")
+
+    let (tc, tout, _) = run_shell("BTK_HOME=$home $bin gain")
+    assert tc == 0u8
+    assert tout.contains("by command:")
+    assert tout.contains("by session:")
+
+    let (sc, sout, _) = run_shell("BTK_HOME=$home $bin gain --since 1700000150 --json")
+    assert sc == 0u8
+    assert sout.contains("\"events\":1")
+    assert sout.contains("\"saved\":500")
+
+    let (dc, dout, _) = run_shell("BTK_HOME=$home $bin doctor")
+    assert dc == 0u8
+    assert dout.contains("ledger.db")
+    }
+}
+
+/// Integration: a corrupt ledger file never blocks `btk gain` and is replaced on the next write.
+test "binary tolerates a corrupt ledger" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-corrupt")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let bin = match test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(msg) => {
+            assert false
+            return
+        },
+    }
+    let (mk, _, _) = run_shell("mkdir -p $home && printf 'this is not a sqlite database' > $home/ledger.db")
+    assert mk == 0u8
+    let (gc, gout, _) = run_shell("BTK_HOME=$home $bin gain --json")
+    assert gc == 0u8
+    assert gout.contains("\"events\":0")
+    let add = "BTK_HOME=$home $bin ledger add --before 100 --after 40 --route 'ls' --session s1"
+    let (ac, _, _) = run_shell(add)
+    assert ac == 0u8
+    let (qc, qout, _) = run_shell("BTK_HOME=$home $bin gain --json")
+    assert qc == 0u8
+    assert qout.contains("\"events\":1")
+    assert qout.contains("\"saved\":60")
+    }
+}

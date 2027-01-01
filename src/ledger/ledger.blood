@@ -1,0 +1,290 @@
+namespace btk.ledger
+
+/// One recorded shaping/compression event. The ledger schema is final: everything reports from
+/// these rows. `saved` always equals `tokens_before - tokens_after` and is never negative.
+@derive(Eq, Show, std.Json)
+pub struct Event {
+    pub ts: i64,
+    pub harness: str,
+    pub session_id: str,
+    pub route: str,
+    pub kind: str,
+    pub tokens_before: u64,
+    pub tokens_after: u64,
+    pub saved: u64,
+}
+
+/// A ledger operation that could not be completed. Callers on hot paths stay fail-open and treat
+/// this as "no row recorded".
+@derive(Eq, Show)
+pub enum LedgerError {
+    Open { path: str },
+    Query { msg: str },
+}
+
+/// Tokens saved by one shaping step: never negative and never more than the input,
+/// however the counts arrive (the accounting conservation rule the charter starts from).
+pub fn saved(before: u64, after: u64) -> u64 {
+    btk.core.budget.saved(before, after)
+}
+
+/// Build a normalized event: `tokens_after` is clamped to `tokens_before`, and `saved` is derived
+/// so no caller can record an inconsistent row.
+pub fn event(ts: i64, harness: str, session_id: str, route: str, kind: str, before: u64, after: u64) -> Event {
+    let bounded = btk.core.budget.clamp_after(before, after)
+    Event {
+        ts: ts,
+        harness: harness.clone(),
+        session_id: session_id.clone(),
+        route: route.clone(),
+        kind: kind.clone(),
+        tokens_before: before,
+        tokens_after: bounded,
+        saved: before - bounded,
+    }
+}
+
+const SCHEMA_VERSION: u64 = 1u64
+
+const SCHEMA: str = """
+PRAGMA user_version = 1;
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts INTEGER NOT NULL,
+    harness TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    route TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    tokens_before INTEGER NOT NULL CHECK (tokens_before >= 0),
+    tokens_after INTEGER NOT NULL CHECK (tokens_after >= 0),
+    saved INTEGER NOT NULL CHECK (saved >= 0),
+    CHECK (saved = CASE WHEN tokens_before >= tokens_after THEN tokens_before - tokens_after ELSE 0 END)
+);
+CREATE INDEX IF NOT EXISTS events_ts ON events(ts);
+CREATE INDEX IF NOT EXISTS events_harness ON events(harness);
+"""
+
+const INSERT_SQL: str = """
+INSERT INTO events (ts, harness, session_id, route, kind, tokens_before, tokens_after, saved)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+"""
+
+const SELECT_SQL: str = """
+SELECT ts, harness, session_id, route, kind, tokens_before, tokens_after, saved
+FROM events
+WHERE ts >= ? AND ts <= ?
+ORDER BY ts ASC, id ASC
+"""
+
+const SELECT_HARNESS_SQL: str = """
+SELECT ts, harness, session_id, route, kind, tokens_before, tokens_after, saved
+FROM events
+WHERE ts >= ? AND ts <= ? AND harness = ?
+ORDER BY ts ASC, id ASC
+"""
+
+fn db_message(e: bsqlite.Error) -> str {
+    bsqlite.error_text(e).clone()
+}
+
+fn ensure_parent(path: str) needs { std.sys.Fs } {
+    let parent: Option<str> = try std.path.parent(path)
+    match parent {
+        .Some(dir) => std.sys.Fs.make_dir_all(dir) catch { _ => () },
+        .None => (),
+    }
+}
+
+fn quarantine(path: str) needs { std.sys.Fs, std.sys.Clock } {
+    let present = std.sys.Fs.exists(path) catch { _ => false }
+    if !present {
+        return
+    }
+    let stamp = btk.core.clock.now_secs()
+    let aside = "$path.corrupt-$stamp"
+    std.sys.Fs.rename(path, aside) catch { _ => () }
+}
+
+fn open_writer(path: str) -> bsqlite.Database needs { std.sys.Fs, std.sys.Clock } fails { LedgerError } {
+    ensure_parent(path)
+    let opened: Result<bsqlite.Database, bsqlite.Error> = try { bsqlite.Database.open_rw(path)? }
+    match opened {
+        .Ok(db) => db,
+        .Err(_) => {
+            quarantine(path)
+            let retry: Result<bsqlite.Database, bsqlite.Error> = try { bsqlite.Database.open_rw(path)? }
+            match retry {
+                .Ok(db) => db,
+                .Err(_) => fail LedgerError.Open { path: path.clone() },
+            }
+        },
+    }
+}
+
+fn params_for(e: Event) -> Vec<bsqlite.OwnedVal> {
+    let params: Vec<bsqlite.OwnedVal> = [
+        bsqlite.OwnedVal.Int(e.ts),
+        bsqlite.OwnedVal.Text(std.bytes.of_str(e.harness.clone())),
+        bsqlite.OwnedVal.Text(std.bytes.of_str(e.session_id.clone())),
+        bsqlite.OwnedVal.Text(std.bytes.of_str(e.route.clone())),
+        bsqlite.OwnedVal.Text(std.bytes.of_str(e.kind.clone())),
+        bsqlite.OwnedVal.Int(e.tokens_before.to_i64()),
+        bsqlite.OwnedVal.Int(e.tokens_after.to_i64()),
+        bsqlite.OwnedVal.Int(e.saved.to_i64()),
+    ]
+    params
+}
+
+fn write_once(path: str, e: Event) needs { std.sys.Fs, std.sys.Clock } fails { LedgerError } {
+    let db = open_writer(path)?
+    defer bsqlite.Database.close(move db)
+    db.exec(SCHEMA) catch { err => fail LedgerError.Query { msg: db_message(err) } }
+    db.exec("BEGIN IMMEDIATE") catch { err => fail LedgerError.Query { msg: db_message(err) } }
+    let params = params_for(e)
+    let inserted: Result<i64, bsqlite.Error> = try { db.exec_params(INSERT_SQL, params.view_of())? }
+    match inserted {
+        .Ok(_) => {
+            let committed: Result<bsqlite.Outcome, bsqlite.Error> = try { db.exec("COMMIT")? }
+            match committed {
+                .Ok(_) => (),
+                .Err(err) => {
+                    let _rb: Result<bsqlite.Outcome, bsqlite.Error> = try { db.exec("ROLLBACK")? }
+                    fail LedgerError.Query { msg: db_message(err) }
+                },
+            }
+        },
+        .Err(err) => {
+            let _rb: Result<bsqlite.Outcome, bsqlite.Error> = try { db.exec("ROLLBACK")? }
+            fail LedgerError.Query { msg: db_message(err) }
+        },
+    }
+}
+
+/// Append one event to the ledger at `path`. A corrupt or unreadable database is moved aside and
+/// recreated once; if the write still fails the caller gets `None` (fail-open, never blocks the
+/// harness). One row is written in one transaction so a crash cannot half-write it.
+pub fn append_at(path: str, move e: Event) -> Option<Event> needs { std.sys.Fs, std.sys.Clock } {
+    let first: Result<(), LedgerError> = try { write_once(path, e)? }
+    match first {
+        .Ok(_) => .Some(e),
+        .Err(_) => {
+            quarantine(path)
+            let second: Result<(), LedgerError> = try { write_once(path, e)? }
+            match second {
+                .Ok(_) => .Some(e),
+                .Err(_) => .None,
+            }
+        },
+    }
+}
+
+/// Append one event to the configured ledger (`$BTK_HOME/ledger.db` or XDG data dir).
+pub fn append(move e: Event) -> Option<Event> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let paths = btk.core.paths.resolve()
+    append_at(paths.ledger_file, move e)
+}
+
+/// Append an event stamped with the injected clock.
+pub fn record(
+    harness: str,
+    session_id: str,
+    route: str,
+    kind: str,
+    before: u64,
+    after: u64,
+) -> Option<Event> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let ts = btk.core.clock.now_secs()
+    let e = event(ts, harness, session_id, route, kind, before, after)
+    append(move e)
+}
+
+fn text_cell(v: bsqlite.OwnedVal, fallback: str) -> str {
+    match v.as_str() {
+        .Some(s) => s.clone(),
+        .None => fallback.clone(),
+    }
+}
+
+fn int_cell(v: bsqlite.OwnedVal) -> i64 {
+    v.as_i64() ?? 0i64
+}
+
+fn event_from_row(row: view bsqlite.OutRow) -> Event {
+    let before = int_cell(row.vals[5u64])
+    let after = int_cell(row.vals[6u64])
+    let bounded_before = if before < 0i64 { 0u64 } else { before.to_u64() }
+    let bounded_after = if after < 0i64 { 0u64 } else { after.to_u64() }
+    event(
+        int_cell(row.vals[0u64]),
+        text_cell(row.vals[1u64], ""),
+        text_cell(row.vals[2u64], ""),
+        text_cell(row.vals[3u64], ""),
+        text_cell(row.vals[4u64], ""),
+        bounded_before,
+        bounded_after,
+    )
+}
+
+/// Query events in `[since, until]`, optionally filtered to one harness. A missing or corrupt
+/// database reads as no rows.
+pub fn query_at(path: str, since: i64, until: i64, harness: Option<str>) -> Vec<Event> needs { std.sys.Fs } {
+    let result = Vec.new()
+    let present = std.sys.Fs.exists(path) catch { _ => false }
+    if !present {
+        return result
+    }
+    let opened: Result<bsqlite.Database, bsqlite.Error> = try { bsqlite.Database.open(path)? }
+    let db = match opened {
+        .Ok(db) => db,
+        .Err(_) => return result,
+    }
+    defer bsqlite.Database.close(move db)
+    let params: Vec<bsqlite.OwnedVal> = match harness {
+        .Some(h) => [
+            bsqlite.OwnedVal.Int(since),
+            bsqlite.OwnedVal.Int(until),
+            bsqlite.OwnedVal.Text(std.bytes.of_str(h.clone())),
+        ],
+        .None => [bsqlite.OwnedVal.Int(since), bsqlite.OwnedVal.Int(until)],
+    }
+    let sql = match harness {
+        .Some(_) => SELECT_HARNESS_SQL,
+        .None => SELECT_SQL,
+    }
+    let queried: Result<bsqlite.RowSet, bsqlite.Error> = try { db.query_params(sql, params.view_of())? }
+    let rows = match queried {
+        .Ok(rows) => rows,
+        .Err(_) => return result,
+    }
+    for i in 0..rows.len() {
+        match rows.get(i) {
+            .Some(row) => result.push(event_from_row(row)),
+            .None => (),
+        }
+    }
+    result
+}
+
+/// Query the configured ledger.
+pub fn query(since: i64, until: i64, harness: Option<str>) -> Vec<Event> needs { std.sys.Env, std.sys.Fs } {
+    let paths = btk.core.paths.resolve()
+    query_at(paths.ledger_file, since, until, harness)
+}
+
+/// Seed values the ledger schema is expected to carry (checked by tests).
+pub fn schema_version() -> u64 {
+    SCHEMA_VERSION
+}
+
+/// The ledger layer entry point. `cli.blood` routes `btk gain` and `btk ledger` here; `args[0]`
+/// is the command name and the rest are its flags.
+pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if args.len() == 0u64 {
+        return btk.cli.Reply { text: "usage: btk <gain|ledger> [flags]\n", code: 2u8 }
+    }
+    match args[0u64] {
+        "gain" => run_gain(args[1u64..]),
+        "ledger" => run_ledger(args[1u64..]),
+        other => btk.cli.Reply { text: "btk: unknown ledger command '$other'\n", code: 2u8 },
+    }
+}

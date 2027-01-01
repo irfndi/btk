@@ -1,0 +1,53 @@
+namespace btk.core.doctor
+
+fn flag(args: [str], wanted: str) -> bool {
+    for a in args {
+        if a == wanted {
+            return true
+        }
+    }
+    false
+}
+
+/// `btk doctor`: report where BTK keeps its files and whether its config and ledger are usable.
+/// Exit 0 when healthy (a missing config or ledger is normal), 1 when the config is malformed.
+pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let paths = btk.core.paths.resolve()
+    let json = flag(args, "--json")
+    let out = std.bytes.Bytes.new()
+    let config_state = config_report(paths.config_file)
+    let ledger_present = std.sys.Fs.exists(paths.ledger_file) catch { _ => false }
+    let home_set = match std.sys.Env.var("BTK_HOME") {
+        .Some(v) => !v.trim().is_empty(),
+        .None => false,
+    }
+    let bad = config_state.starts_with("invalid:")
+    if json {
+        out.push_str("{\"version\":\"${btk.cli.VERSION}\",\"config\":\"${escape(paths.config_file)}\",\"config_state\":\"${escape(config_state)}\",\"ledger\":\"${escape(paths.ledger_file)}\",\"ledger_present\":$ledger_present,\"btk_home\":$home_set}\n")
+    } else {
+        out.push_str("btk doctor\n")
+        out.push_str("version: ${btk.cli.VERSION}\n")
+        out.push_str("config: ${paths.config_file} ($config_state)\n")
+        out.push_str("ledger: ${paths.ledger_file} (${if ledger_present { "present" } else { "not created yet" }})\n")
+        out.push_str("BTK_HOME: ${if home_set { "set" } else { "unset (using XDG paths)" }}\n")
+    }
+    let text = try { out.to_str()? } catch { _ => "" }
+    btk.cli.Reply { text: text, code: if bad { 1u8 } else { 0u8 } }
+}
+
+fn config_report(path: str) -> str needs { std.sys.Fs } {
+    let outcome: Result<btk.core.config.Config, btk.core.config.ConfigError> = try {
+        btk.core.config.load_at(path)?
+    }
+    match outcome {
+        .Ok(_) => "ok".clone(),
+        .Err(e) => match e {
+            btk.core.config.ConfigError.Malformed { msg, .. } => "invalid: $msg".clone(),
+            btk.core.config.ConfigError.Unreadable { .. } => "invalid: unreadable".clone(),
+        },
+    }
+}
+
+fn escape(s: str) -> str {
+    s.replace("\\", "\\\\").replace("\"", "\\\"")
+}

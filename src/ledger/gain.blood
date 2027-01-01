@@ -1,0 +1,338 @@
+namespace btk.ledger
+
+@derive(std.Json)
+pub struct CommandSummary {
+    pub route: str,
+    pub events: u64,
+    pub tokens_before: u64,
+    pub tokens_after: u64,
+    pub saved: u64,
+}
+
+@derive(std.Json)
+pub struct SessionSummary {
+    pub session_id: str,
+    pub harness: str,
+    pub events: u64,
+    pub tokens_before: u64,
+    pub tokens_after: u64,
+    pub saved: u64,
+}
+
+@derive(std.Json)
+pub struct GainReport {
+    pub since: i64,
+    pub until: i64,
+    pub events: u64,
+    pub sessions: u64,
+    pub tokens_before: u64,
+    pub tokens_after: u64,
+    pub saved: u64,
+    pub commands: Vec<CommandSummary>,
+    pub session_list: Vec<SessionSummary>,
+}
+
+/// Parse a `--since` span: `N` (epoch seconds), `30s`, `15m`, `24h`, `7d`, `2w`. Returns the
+/// cutoff timestamp `now - span`, or `None` when the span is malformed.
+pub fn parse_since(spec: str, now: i64) -> Option<i64> {
+    let s = spec.trim()
+    if s.is_empty() {
+        return .None
+    }
+    let last = s.byte(s.len() - 1u64)
+    let has_unit = last == 115u8 || last == 109u8 || last == 104u8 || last == 100u8 || last == 119u8
+    if !has_unit {
+        let stamp = std.num.parse_u64(s) catch { _ => return .None }
+        if stamp > 9_000_000_000_000_000_000u64 {
+            return .None
+        }
+        return .Some(stamp.to_i64())
+    }
+    let digits = s[0u64..s.len() - 1u64].clone()
+    let unit: i64 = match last {
+        115u8 => 1i64,
+        109u8 => 60i64,
+        104u8 => 3600i64,
+        100u8 => 86400i64,
+        _ => 604800i64,
+    }
+    let amount = std.num.parse_u64(digits) catch { _ => return .None }
+    if amount > 1_000_000_000u64 {
+        return .None
+    }
+    .Some(now - amount.to_i64() * unit)
+}
+
+fn parse_u64_arg(spec: str) -> Option<u64> {
+    let v = spec.trim()
+    if v.is_empty() {
+        return .None
+    }
+    let parsed = std.num.parse_u64(v) catch { _ => return .None }
+    .Some(parsed)
+}
+
+fn find_route(list: Vec<CommandSummary>, route: str) -> Option<u64> {
+    for i in 0..list.len() {
+        if list[i].route == route {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+fn find_session(list: Vec<SessionSummary>, session_id: str) -> Option<u64> {
+    for i in 0..list.len() {
+        if list[i].session_id == session_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Fold a list of events into the report `btk gain` prints.
+pub fn summarize(events: Vec<Event>, since: i64, until: i64) -> GainReport {
+    let commands: Vec<CommandSummary> = []
+    let session_list: Vec<SessionSummary> = []
+    let total_before = 0u64
+    let total_after = 0u64
+    let total_saved = 0u64
+    for e in events {
+        total_before += e.tokens_before
+        total_after += e.tokens_after
+        total_saved += e.saved
+        match find_route(commands, e.route) {
+            .Some(i) => {
+                commands[i].events += 1u64
+                commands[i].tokens_before += e.tokens_before
+                commands[i].tokens_after += e.tokens_after
+                commands[i].saved += e.saved
+            },
+            .None => commands.push(CommandSummary {
+                route: e.route.clone(),
+                events: 1u64,
+                tokens_before: e.tokens_before,
+                tokens_after: e.tokens_after,
+                saved: e.saved,
+            }),
+        }
+        match find_session(session_list, e.session_id) {
+            .Some(i) => {
+                session_list[i].events += 1u64
+                session_list[i].tokens_before += e.tokens_before
+                session_list[i].tokens_after += e.tokens_after
+                session_list[i].saved += e.saved
+            },
+            .None => session_list.push(SessionSummary {
+                session_id: e.session_id.clone(),
+                harness: e.harness.clone(),
+                events: 1u64,
+                tokens_before: e.tokens_before,
+                tokens_after: e.tokens_after,
+                saved: e.saved,
+            }),
+        }
+    }
+    GainReport {
+        since: since,
+        until: until,
+        events: 0u64,
+        sessions: session_list.len(),
+        tokens_before: total_before,
+        tokens_after: total_after,
+        saved: total_saved,
+        commands: commands,
+        session_list: session_list,
+    }
+}
+
+fn percent(saved_tokens: u64, before: u64) -> u64 {
+    if before == 0u64 {
+        return 0u64
+    }
+    (saved_tokens * 100u64) / before
+}
+
+fn render_text(r: GainReport) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("btk gain\n")
+    out.push_str("events: ${r.events}\n")
+    out.push_str("sessions: ${r.sessions}\n")
+    out.push_str("tokens: ${r.tokens_before} -> ${r.tokens_after} (saved ${r.saved}, ${percent(r.saved, r.tokens_before)}%)\n")
+    if r.commands.len() > 0u64 {
+        out.push_str("by command:\n")
+        for c in r.commands {
+            out.push_str("  ${c.route}: ${c.events} events, ${c.tokens_before} -> ${c.tokens_after}, saved ${c.saved}\n")
+        }
+    }
+    if r.session_list.len() > 0u64 {
+        out.push_str("by session:\n")
+        for s in r.session_list {
+            out.push_str("  ${s.session_id} [${s.harness}]: ${s.events} events, saved ${s.saved}\n")
+        }
+    }
+    try { out.to_str()? } catch { _ => "" }
+}
+
+fn usage() -> btk.cli.Reply {
+    btk.cli.Reply {
+        text: "usage: btk gain [--since <N|30s|15m|24h|7d|2w>] [--harness <name>] [--json]\n",
+        code: 2u8,
+    }
+}
+
+/// `btk gain`: summarise the ledger per command and per session.
+pub fn run_gain(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let now = btk.core.clock.now_secs()
+    let since_ts = 0i64
+    let until_ts = now
+    let harness: Option<str> = .None
+    let as_json = false
+    let i = 0u64
+    for _k in 0..args.len() {
+        if i >= args.len() {
+            break
+        }
+        let a = args[i]
+        if a == "--json" {
+            as_json = true
+            i += 1u64
+        } else if a == "--help" || a == "-h" {
+            let out = std.bytes.Bytes.new()
+            out.push_str("usage: btk gain [--since <N|30s|15m|24h|7d|2w>] [--harness <name>] [--json]\n")
+            let text = try { out.to_str()? } catch { _ => "" }
+            return btk.cli.Reply { text: text, code: 0u8 }
+        } else if a == "--since" {
+            if i + 1u64 >= args.len() {
+                return usage()
+            }
+            match parse_since(args[i + 1u64], now) {
+                .Some(ts) => since_ts = ts,
+                .None => return btk.cli.Reply {
+                    text: "btk gain: invalid --since value '${args[i + 1u64]}'\n",
+                    code: 2u8,
+                },
+            }
+            i += 2u64
+        } else if a == "--harness" {
+            if i + 1u64 >= args.len() {
+                return usage()
+            }
+            harness = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if a.starts_with("--since=") {
+            match parse_since(a[8u64..a.len()], now) {
+                .Some(ts) => since_ts = ts,
+                .None => return usage(),
+            }
+            i += 1u64
+        } else if a.starts_with("--harness=") {
+            harness = .Some(a[10u64..a.len()].clone())
+            i += 1u64
+        } else {
+            return btk.cli.Reply { text: "btk gain: unknown argument '$a'\n", code: 2u8 }
+        }
+    }
+    let raw = btk.ledger.query(since_ts, until_ts, harness)
+    let event_count = raw.len()
+    let report = summarize(raw, since_ts, until_ts)
+    let filled = report
+    filled.events = event_count
+    let text = if as_json {
+        let encoded = std.json.encode(filled)
+        "$encoded\n"
+    } else {
+        render_text(filled)
+    }
+    btk.cli.Reply { text: text, code: 0u8 }
+}
+
+fn flag_value(args: [str], name: str) -> Option<str> {
+    for i in 0..args.len() {
+        if args[i] == name && i + 1u64 < args.len() {
+            return .Some(args[i + 1u64].clone())
+        }
+    }
+    .None
+}
+
+fn has_flag(args: [str], wanted: str) -> bool {
+    for a in args {
+        if a == wanted {
+            return true
+        }
+    }
+    false
+}
+
+/// `btk ledger ...`: the write/query utility the integration tests and layers use.
+pub fn run_ledger(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if args.len() == 0u64 {
+        return btk.cli.Reply {
+            text: "usage: btk ledger <add|path> [flags]\n",
+            code: 2u8,
+        }
+    }
+    match args[0u64] {
+        "path" => {
+            let paths = btk.core.paths.resolve()
+            btk.cli.Reply { text: "${paths.ledger_file}\n", code: 0u8 }
+        },
+        "add" => {
+            let rest = args[1u64..]
+            let before: Option<u64> = match flag_value(rest, "--before") {
+                .Some(v) => parse_u64_arg(v),
+                .None => .None,
+            }
+            let after: Option<u64> = match flag_value(rest, "--after") {
+                .Some(v) => parse_u64_arg(v),
+                .None => .None,
+            }
+            let route = flag_value(rest, "--route")
+            let before_n = match before {
+                .Some(v) => v,
+                .None => return btk.cli.Reply {
+                    text: "btk ledger add: --before <tokens> is required\n",
+                    code: 2u8,
+                },
+            }
+            let after_n = match after {
+                .Some(v) => v,
+                .None => return btk.cli.Reply {
+                    text: "btk ledger add: --after <tokens> is required\n",
+                    code: 2u8,
+                },
+            }
+            let route_s = match route {
+                .Some(v) => v,
+                .None => return btk.cli.Reply {
+                    text: "btk ledger add: --route <command> is required\n",
+                    code: 2u8,
+                },
+            }
+            let kind = flag_value(rest, "--kind") ?? "shaping".clone()
+            let session = flag_value(rest, "--session") ?? "default".clone()
+            let harness = flag_value(rest, "--harness") ?? "cli".clone()
+            let ts = match flag_value(rest, "--ts") {
+                .Some(v) => std.num.parse_i64(v.trim()) catch { _ => btk.core.clock.now_secs() },
+                .None => btk.core.clock.now_secs(),
+            }
+            let ev = btk.ledger.event(ts, harness, session, route_s, kind, before_n, after_n)
+            let stored = btk.ledger.append(move ev)
+            match stored {
+                .Some(ev) => {
+                    if has_flag(rest, "--json") {
+                        btk.cli.Reply { text: "${std.json.encode(ev)}\n", code: 0u8 }
+                    } else {
+                        btk.cli.Reply { text: "recorded: ${ev.route} ${ev.tokens_before} -> ${ev.tokens_after} saved ${ev.saved}\n", code: 0u8 }
+                    }
+                },
+                .None => btk.cli.Reply {
+                    text: "btk ledger add: could not write the ledger (fail-open)\n",
+                    code: 1u8,
+                },
+            }
+        },
+        other => btk.cli.Reply { text: "btk ledger: unknown subcommand '$other'\n", code: 2u8 },
+    }
+}

@@ -1,0 +1,52 @@
+namespace btk.core.fingerprint
+
+/// Normalize text before fingerprinting: `\r\n` becomes `\n`, trailing whitespace on every line
+/// is dropped, runs of blank lines collapse to one, and non-empty content ends with one newline.
+pub fn normalize(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let pending_blank = false
+    let seen_content = false
+    for line in s.lines() {
+        let trimmed = trim_end(line)
+        if trimmed.is_empty() {
+            if seen_content { pending_blank = true }
+        } else {
+            if pending_blank {
+                out.push_byte(10u8)
+                pending_blank = false
+            }
+            out.push_str(trimmed)
+            out.push_byte(10u8)
+            seen_content = true
+        }
+    }
+    try { out.to_str()? } catch { _ => s.clone() }
+}
+
+fn trim_end(line: str) -> str {
+    let bytes: [u8] = line
+    let end = bytes.len
+    for _i in 0..bytes.len {
+        if end == 0u64 {
+            break
+        }
+        let b = bytes[end - 1u64]
+        if b == 32u8 || b == 9u8 || b == 13u8 {
+            end -= 1u64
+        } else {
+            break
+        }
+    }
+    line[0u64..end]
+}
+
+/// Stable content fingerprint: SHA-256 hex of the normalized text. Used for dedupe and
+/// corruption detection over local data only; `std.crypto` is unaudited and never a security
+/// boundary.
+pub fn content(s: str) -> str {
+    let normalized = normalize(s)
+    let h = std.crypto.Sha256.new()
+    h.update(std.bytes.of_str(normalized))
+    let digest = h.finish()
+    std.enc.hex_32(digest)
+}
