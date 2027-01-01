@@ -69,7 +69,7 @@ test "init dry-run, install, idempotent rerun and uninstall for claude-code" {
     let setup = "mkdir -p $home/.claude $fake_bin && printf '#!/bin/sh' > $fake_bin/claude && chmod +x $fake_bin/claude && printf '%s' '$original' > $settings"
     let (sc, _, _) = adp_run_shell(setup)
     assert sc == 0u8
-    let env = "HOME=$home PATH=$fake_bin:$$PATH BTK_HOME=$home/.btk"
+    let env = "HOME=$home XDG_CONFIG_HOME=$home/.config XDG_DATA_HOME=$home/.local/share CLAUDE_CONFIG_DIR=$home/.claude CODEX_HOME=$home/.codex GEMINI_CLI_HOME=$home PATH=$fake_bin:$$PATH BTK_HOME=$home/.btk"
 
     // dry-run: reports the plan and writes nothing
     let (dc, dout, _) = adp_run_shell("$env $bin init --agent claude-code --dry-run --json")
@@ -140,7 +140,7 @@ test "init wires codex, gemini-cli and opencode with their exact shapes" {
     let setup = "mkdir -p $fake_bin $home && for b in codex gemini opencode; do printf '#!/bin/sh' > $fake_bin/$$b; chmod +x $fake_bin/$$b; done"
     let (sc, _, _) = adp_run_shell(setup)
     assert sc == 0u8
-    let env = "HOME=$home PATH=$fake_bin:$$PATH BTK_HOME=$home/.btk"
+    let env = "HOME=$home XDG_CONFIG_HOME=$home/.config XDG_DATA_HOME=$home/.local/share CLAUDE_CONFIG_DIR=$home/.claude CODEX_HOME=$home/.codex GEMINI_CLI_HOME=$home PATH=$fake_bin:$$PATH BTK_HOME=$home/.btk"
 
     let (ic, iout, _) = adp_run_shell("$env $bin init --all --json")
     assert ic == 0u8
