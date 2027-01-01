@@ -47,11 +47,6 @@ pub fn is_marker(line: str) -> bool {
     t.starts_with("[btk]") || t.starts_with("… [btk]")
 }
 
-/// Bytes of the input, the "before" side of the ledger.
-pub fn tokens(text: str) -> u64 {
-    text.len() / 4u64
-}
-
 // ---------------------------------------------------------------- normalization
 
 fn clean_lines(input: str) -> Vec<str> {

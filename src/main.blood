@@ -1,12 +1,12 @@
 namespace btk
 
 /// The one entry point: every BTK layer runs behind this binary.
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let args = std.os.args()
     let reply = btk.cli.route(args)
     if reply.code == 0u8 {
         std.sys.Stdio.write_out(reply.text) catch { _ => () }
-    } else {
+    } else if !reply.text.is_empty() {
         std.sys.Stdio.eprintln(reply.text)
     }
     reply.code

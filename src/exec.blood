@@ -103,7 +103,9 @@ fn err(text: str) -> btk.cli.Reply {
 pub fn run(args: [str]) -> btk.cli.Reply
     needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock }
     fails { std.sys.IoError } {
-    let o = parse(args)
+    let rest = Vec.new<str>()
+    for i in 1..args.len() { rest.push(args[i].clone()) }
+    let o = parse(rest)
     if o.help { return out(USAGE) }
 
     if o.recall is .Some(id) {
@@ -196,7 +198,7 @@ fn shape_stdout(
     forced: Option<btk.exec.classify.Kind>,
     tee: Option<str>,
 ) -> str
-    needs { std.sys.Fs, std.sys.Env }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock }
     fails { std.sys.IoError } {
     let kind = match forced {
         .Some(k) => k,
@@ -212,11 +214,13 @@ fn shape_stdout(
     let body = btk.exec.shape.fail_open(kind, full, budget - reserve)
     if body == full { return body }
 
-    // TODO(core): the ledger's append lands with `src/ledger.blood` on main. Until then the
-    // conservation rule `before >= after` is computed here and not persisted anywhere, so
-    // `btk gain` has nothing to report yet; wire `btk.ledger.record(...)` in at the rebase.
-    let saved = btk.ledger.saved(btk.exec.shape.tokens(full), btk.exec.shape.tokens(body))
-    let _ = saved
+    // Accounting conservation lives in the ledger: it clamps `after` to `before` and derives
+    // `saved`, so no caller can record an inconsistent row. A failed write stays fail-open.
+    let before = btk.core.tokens.estimate(full)
+    let after = btk.core.tokens.estimate(body)
+    let harness = std.sys.Env.var("BTK_HARNESS") ?? "cli"
+    let session = std.sys.Env.var("BTK_SESSION") ?? ""
+    let _ = btk.ledger.record(harness, session, "exec", btk.exec.classify.name(kind), before, after)
 
     // Only a cut answer needs a pointer: without one the command can simply be re-run.
     if !body.contains(btk.exec.shape.CAP_MARKER) { return body }
