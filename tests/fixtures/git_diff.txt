@@ -1,0 +1,68 @@
+diff --git a/src/a.rs b/src/a.rs
+index c7a7ca9..d40a7bf 100644
+--- a/src/a.rs
++++ b/src/a.rs
+@@ -58,3 +58,63 @@ line 57 of a file that is quite long to make the diff have some context lines
+ line 58 of a file that is quite long to make the diff have some context lines
+ line 59 of a file that is quite long to make the diff have some context lines
+ line 60 of a file that is quite long to make the diff have some context lines
++mutated 1
++mutated 2
++mutated 3
++mutated 4
++mutated 5
++mutated 6
++mutated 7
++mutated 8
++mutated 9
++mutated 10
++mutated 11
++mutated 12
++mutated 13
++mutated 14
++mutated 15
++mutated 16
++mutated 17
++mutated 18
++mutated 19
++mutated 20
++mutated 21
++mutated 22
++mutated 23
++mutated 24
++mutated 25
++mutated 26
++mutated 27
++mutated 28
++mutated 29
++mutated 30
++mutated 31
++mutated 32
++mutated 33
++mutated 34
++mutated 35
++mutated 36
++mutated 37
++mutated 38
++mutated 39
++mutated 40
++mutated 41
++mutated 42
++mutated 43
++mutated 44
++mutated 45
++mutated 46
++mutated 47
++mutated 48
++mutated 49
++mutated 50
++mutated 51
++mutated 52
++mutated 53
++mutated 54
++mutated 55
++mutated 56
++mutated 57
++mutated 58
++mutated 59
++mutated 60

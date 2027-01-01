@@ -1,0 +1,242 @@
+namespace btk.exec
+
+pub const DEFAULT_BUDGET: u64 = 16000u64
+pub const DEFAULT_TIMEOUT_MS: u64 = 300_000u64
+
+pub const USAGE: str = """
+usage: btk exec [flags] -- <command...>
+
+Runs the command, prints its output shaped for an agent: the same signal, fewer tokens.
+The child's exit code, its stderr and its signal always survive untouched.
+
+flags:
+  --raw               run the command and print its stdout untouched
+  --tee <file>        also write the full untransformed stdout to <file>
+  --budget <bytes>    cap for the shaped stdout (default 16000)
+  --kind <name>       force a filter: git-status git-diff git-log git test build lint
+                      search listing docker net generic
+  --recall <id>       print the full original output btk stored under <id>
+  --timeout <ms>      kill the child after this many milliseconds (default 300000)
+  -h, --help          print this message
+
+When output is cut, the last line names the recall id that prints it again in full.
+"""
+
+struct Opts {
+    cmd: Vec<str>,
+    raw: bool,
+    tee: Option<str>,
+    recall: Option<str>,
+    budget: u64,
+    kind: Option<btk.exec.classify.Kind>,
+    timeout_ms: u64,
+    help: bool,
+}
+
+fn nth(args: [str], i: u64) -> Option<str> {
+    if i < args.len() { .Some(args[i].clone()) } else { .None }
+}
+
+/// Everything after the first bare word belongs to the child: only btk's own flags come first.
+fn parse(args: [str]) -> Opts {
+    let o = Opts {
+        cmd: Vec.new(),
+        raw: false,
+        tee: .None,
+        recall: .None,
+        budget: DEFAULT_BUDGET,
+        kind: .None,
+        timeout_ms: DEFAULT_TIMEOUT_MS,
+        help: false,
+    }
+    let i = 0u64
+    let done = false
+    while i < args.len() && !done {
+        let t = args[i]
+        if t == "--" {
+            for j in i + 1u64..args.len() { o.cmd.push(args[j].clone()) }
+            done = true
+        } else if t == "--raw" {
+            o.raw = true
+            i = i + 1u64
+        } else if t == "-h" || t == "--help" {
+            o.help = true
+            i = i + 1u64
+        } else if t == "--tee" {
+            o.tee = nth(args, i + 1u64)
+            i = i + 2u64
+        } else if t == "--recall" {
+            o.recall = nth(args, i + 1u64)
+            i = i + 2u64
+        } else if t == "--budget" {
+            let v = nth(args, i + 1u64) ?? "0"
+            o.budget = std.num.parse_u64(v) ?? DEFAULT_BUDGET
+            i = i + 2u64
+        } else if t == "--timeout" {
+            let v = nth(args, i + 1u64) ?? "0"
+            o.timeout_ms = std.num.parse_u64(v) ?? DEFAULT_TIMEOUT_MS
+            i = i + 2u64
+        } else if t == "--kind" {
+            let v = nth(args, i + 1u64) ?? ""
+            o.kind = btk.exec.classify.parse(v)
+            i = i + 2u64
+        } else {
+            for j in i..args.len() { o.cmd.push(args[j].clone()) }
+            done = true
+        }
+    }
+    o
+}
+
+fn out(text: str) -> btk.cli.Reply {
+    btk.cli.Reply { text: text.clone(), code: 0u8 }
+}
+
+fn err(text: str) -> btk.cli.Reply {
+    btk.cli.Reply { text: text.clone(), code: 2u8 }
+}
+
+/// `btk exec` — args are everything after the word `exec`.
+///
+/// Output goes to the process's own streams here rather than through `Reply.text`: the child's
+/// stdout and stderr are the answer, and they must not be reordered or re-escaped by the CLI.
+pub fn run(args: [str]) -> btk.cli.Reply
+    needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError } {
+    let o = parse(args)
+    if o.help { return out(USAGE) }
+
+    if o.recall is .Some(id) {
+        if btk.exec.store.load(id) is .Some(full) {
+            write_stdout(full)?
+            return out("")
+        }
+        write_stderr("btk: no recall entry '$id'\n")?
+        return err("")
+    }
+
+    if o.cmd.is_empty() {
+        write_stderr(USAGE)?
+        return err("")
+    }
+
+    let ran: Result<std.sys.Output, std.sys.IoError> = try exec_child(o.cmd, o.timeout_ms)
+    match ran {
+        .Ok(result) => {
+            if !result.stderr.is_empty() { write_stderr(result.stderr)? }
+            if o.tee is .Some(path) { spill(path, result.stdout)? }
+            let shaped = if o.raw || result.stdout.is_empty() {
+                result.stdout.clone()
+            } else {
+                shape_stdout(o.cmd, result.stdout, o.budget, o.kind, o.tee)?
+            }
+            write_stdout(shaped)?
+            btk.cli.Reply { text: "", code: exit_code(result.status) }
+        },
+        .Err(_) => {
+            write_stderr("btk: could not run '${o.cmd[0u64]}'\n")?
+            btk.cli.Reply { text: "", code: 127u8 }
+        },
+    }
+}
+
+/// Run the child: a nonzero exit is the answer, not an error, so it arrives as an `Output`.
+fn exec_child(argv: Vec<str>, timeout_ms: u64) -> std.sys.Output
+    needs { std.sys.Process }
+    fails { std.sys.IoError } {
+    let cmd = build_command(argv, timeout_ms)
+    std.sys.Process.run(cmd) catch {
+        std.sys.Nonzero { output } => output,
+        _ => ?,
+    }
+}
+
+fn build_command(argv: Vec<str>, timeout_ms: u64) -> std.sys.Command {
+    let cmd = std.sys.command(argv[0u64])
+    for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i].clone()) }
+    std.sys.timeout(mut cmd, std.u64.saturating_mul(timeout_ms, 1_000_000u64))
+    cmd
+}
+
+/// A child killed by a signal reports the shell's convention, `128 + signal`, never `0`.
+fn exit_code(status: std.sys.Exit) -> u8 {
+    match status {
+        .Code { code } => code,
+        .Signal { number } => {
+            let sum = 128u64 + number.to_u64()
+            if sum > 255u64 { 255u8 } else { sum.to_u8() }
+        },
+        .Unknown => 1u8,
+    }
+}
+
+fn write_stdout(s: str) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if s.is_empty() { return true }
+    std.sys.Stdio.write_out(std.bytes.of_str(s))?
+    true
+}
+
+fn write_stderr(s: str) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if s.is_empty() { return true }
+    std.sys.Stdio.write_err_bytes(std.bytes.of_str(s))?
+    true
+}
+
+/// Shape the child's stdout, keep the original when anything was cut, and point at it.
+fn shape_stdout(
+    argv: Vec<str>,
+    full: str,
+    budget: u64,
+    forced: Option<btk.exec.classify.Kind>,
+    tee: Option<str>,
+) -> str
+    needs { std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError } {
+    let kind = match forced {
+        .Some(k) => k,
+        .None => btk.exec.classify.classify(argv),
+    }
+
+    let id = btk.exec.store.id_of(full)
+    let pointer = match tee {
+        .Some(path) => tee_line(path.clone(), full.len()),
+        .None => pointer_line(id.clone(), full.len()),
+    }
+    let reserve = if budget > pointer.len() + 1u64 { pointer.len() + 1u64 } else { 0u64 }
+    let body = btk.exec.shape.fail_open(kind, full, budget - reserve)
+    if body == full { return body }
+
+    // TODO(core): the ledger's append lands with `src/ledger.blood` on main. Until then the
+    // conservation rule `before >= after` is computed here and not persisted anywhere, so
+    // `btk gain` has nothing to report yet; wire `btk.ledger.record(...)` in at the rebase.
+    let saved = btk.ledger.saved(btk.exec.shape.tokens(full), btk.exec.shape.tokens(body))
+    let _ = saved
+
+    // Only a cut answer needs a pointer: without one the command can simply be re-run.
+    if !body.contains(btk.exec.shape.CAP_MARKER) { return body }
+    let _ = btk.exec.store.save(full) ?? ""
+
+    let joined = "$body\n$pointer"
+    if joined.len() <= budget && joined.len() <= full.len() { joined } else { body }
+}
+
+fn tee_line(path: str, bytes: u64) -> str {
+    let s = "[btk] full output: ".clone()
+    std.text.push_u64(mut s, bytes)
+    s.push(" bytes — ")
+    s.push(path)
+    s
+}
+
+fn pointer_line(id: str, bytes: u64) -> str {
+    let s = "[btk] full output: ".clone()
+    std.text.push_u64(mut s, bytes)
+    s.push(" bytes — btk exec --recall ")
+    s.push(id)
+    s
+}
+
+fn spill(path: str, text: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(path, text)?
+    true
+}

@@ -1,0 +1,67 @@
+namespace btk.exec.store
+
+/// Where the original of a shaped run is kept so `btk exec --recall <id>` can print it again.
+/// Content-addressed (FNV-1a over the bytes), local, never uploaded: one file per distinct
+/// output, so the same failing build twice costs one file.
+///
+/// `BTK_HOME` overrides the location; otherwise `$HOME/.cache/btk/recall`.
+pub fn dir() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("BTK_HOME") {
+        .Some(home) => "$home/recall",
+        .None => match std.sys.Env.var("HOME") {
+            .Some(home) => "$home/.cache/btk/recall",
+            .None => "/tmp/btk-recall",
+        },
+    }
+}
+
+/// A 12-hex-character content id: the same bytes always name the same recall slot.
+pub fn id_of(text: str) -> str {
+    let h = 0xcbf29ce484222325u64
+    for i in 0..text.len() {
+        h = h ^ text.byte(i).to_u64()
+        h = std.u64.wrapping_mul(h, 0x100000001b3u64)
+        h = h ^ (h >> 32u64)
+    }
+    let out = "".clone()
+    let n = 0u64
+    while n < 12u64 {
+        let shift = (11u64 - n) * 4u64
+        let nib = (h >> shift) & 15u64
+        out.push(hex_char(nib))
+        n = n + 1u64
+    }
+    out
+}
+
+fn hex_char(v: u64) -> str {
+    let table = "0123456789abcdef"
+    let i = if v < 16u64 { v } else { 0u64 }
+    table[i..i + 1u64].clone()
+}
+
+fn path_for(id: str) -> str needs { std.sys.Env } {
+    let d = dir()
+    "$d/$id.out"
+}
+
+/// Keep the original: returns its id.
+pub fn save(text: str) -> str
+    needs { std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError } {
+    let id = id_of(text)
+    let d = dir()
+    std.sys.Fs.make_dir_all(d)?
+    std.sys.write_text("$d/$id.out", text)?
+    id
+}
+
+/// The original behind an id, `.None` when it was never stored or already pruned.
+pub fn load(id: str) -> Option<str>
+    needs { std.sys.Fs, std.sys.Env } {
+    if id.is_empty() { return .None }
+    let p = path_for(id)
+    if !(std.sys.Fs.exists(p) ?? false) { return .None }
+    let t = std.sys.Fs.read_text(p) ?? ""
+    if t.is_empty() { .None } else { .Some(t) }
+}

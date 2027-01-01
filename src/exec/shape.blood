@@ -1,0 +1,385 @@
+namespace btk.exec.shape
+
+/// The one contract of the shaping engine, checked by the property tests:
+///
+/// * `shape(kind, text, budget).len() <= budget` — never more than the budget;
+/// * every line that is not a `[btk]` marker comes from the input, in order;
+/// * deterministic — same input, same output, on every machine;
+/// * `shape(kind, shape(kind, text, budget), budget) == shape(kind, text, budget)` — idempotent.
+///
+/// A filter that would break any of these is a bug in the filter, not in the caller: the caller
+/// (`btk.exec.run`) still wraps this in `fail_open`, which returns the input unchanged when the
+/// engine says anything it cannot vouch for.
+pub fn shape(kind: btk.exec.classify.Kind, input: str, budget: u64) -> str {
+    let lines = clean_lines(input)
+    if already_shaped(lines) { return cap(collapse(lines), budget) }
+    let filtered = filter(kind, lines)
+    let collapsed = collapse(filtered.lines)
+    let noted = with_note(kind, collapsed, filtered.dropped)
+    cap(noted, budget)
+}
+
+/// Output that already carries a `[btk]` note is put through the lossless pass only, which is
+/// what makes `shape` idempotent: filtering a filtered log twice would keep re-deriving it.
+fn already_shaped(lines: Vec<str>) -> bool {
+    if lines.is_empty() { return false }
+    lines[0u64].starts_with("[btk] ")
+}
+
+/// The engine refuses its own answer: anything that is not a bounded, marker-tagged refinement of
+/// the input comes back as the input. This is the fail-open seam the run pipeline calls.
+pub fn fail_open(kind: btk.exec.classify.Kind, input: str, budget: u64) -> str {
+    let out = shape(kind, input, budget)
+    if out.len() > budget { return input.clone() }
+    if out.len() > input.len() { return input.clone() }
+    out
+}
+
+/// The one line that says the answer was cut; its presence is what earns a recall pointer.
+pub const CAP_MARKER: str = " lines omitted (budget "
+
+/// Every line btk adds starts with this, so a reader (and the tests) can tell shape from signal.
+pub const MARKER: str = "[btk]"
+
+/// True when a line is one the engine wrote rather than one the command printed.
+pub fn is_marker(line: str) -> bool {
+    let t = line.trim()
+    t.starts_with("[btk]") || t.starts_with("… [btk]")
+}
+
+/// Bytes of the input, the "before" side of the ledger.
+pub fn tokens(text: str) -> u64 {
+    text.len() / 4u64
+}
+
+// ---------------------------------------------------------------- normalization
+
+fn clean_lines(input: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    let raw = input.lines()
+    for i in 0..raw.len() {
+        let l = raw[i]
+        let line = if l.ends_with("\r") { l[0u64..l.len() - 1u64].clone() } else { l.clone() }
+        out.push(strip_ansi(line))
+    }
+    out
+}
+
+/// Drop ECMA-48 CSI sequences (`ESC [ … final`): colour is noise to a token counter.
+fn strip_ansi(s: str) -> str {
+    let has_esc = false
+    let i = 0u64
+    while i < s.len() {
+        if s.byte(i) == 27u8 { has_esc = true }
+        i = i + 1u64
+    }
+    if !has_esc { return s.clone() }
+    let out = std.bytes.Bytes.new()
+    let j = 0u64
+    while j < s.len() {
+        let b = s.byte(j)
+        if b == 27u8 && j + 1u64 < s.len() && s.byte(j + 1u64) == 91u8 {
+            j = j + 2u64
+            let done = false
+            while j < s.len() && !done {
+                let c = s.byte(j)
+                j = j + 1u64
+                if c >= 64u8 && c <= 126u8 { done = true }
+            }
+        } else {
+            out.push_byte(b)
+            j = j + 1u64
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// Consecutive duplicate lines become one line with a count: lossless, and it is the single
+/// biggest win on compiler and test output (a hundred `test x ... ok` lines shrink to nothing,
+/// a hundred identical warnings to one).
+fn collapse(lines: Vec<str>) -> Vec<str> {
+    let out = Vec.new<str>()
+    let i = 0u64
+    while i < lines.len() {
+        let line = lines[i]
+        let j = i + 1u64
+        while j < lines.len() && lines[j] == line { j = j + 1u64 }
+        let count = j - i
+        if line.trim().is_empty() {
+            out.push("")
+        } else if count > 1u64 {
+            let s = line.clone()
+            s.push(" (×")
+            std.text.push_u64(mut s, count)
+            s.push(")")
+            out.push(s)
+        } else {
+            out.push(line.clone())
+        }
+        i = j
+    }
+    out
+}
+
+// ---------------------------------------------------------------- per-kind filters
+
+struct Filtered {
+    lines: Vec<str>,
+    dropped: u64,
+}
+
+fn keep_all(lines: Vec<str>) -> Filtered {
+    Filtered { lines: lines.clone(), dropped: 0u64 }
+}
+
+fn filter(kind: btk.exec.classify.Kind, lines: Vec<str>) -> Filtered {
+    match kind {
+        .GitStatus => drop_where(lines, git_status_noise),
+        .GitDiff => git_diff(lines),
+        .GitLog => git_log(lines),
+        .Test => drop_where(lines, test_noise),
+        .Build => drop_where(lines, build_noise),
+        .Lint => drop_where(lines, lint_noise),
+        .Search => drop_where(lines, search_noise),
+        .Listing => drop_where(lines, listing_noise),
+        .Docker => drop_where(lines, docker_noise),
+        .Net => drop_where(lines, net_noise),
+        _ => keep_all(lines),
+    }
+}
+
+fn drop_where(lines: Vec<str>, noise: fn(str) -> bool) -> Filtered {
+    let out = Vec.new<str>()
+    let dropped = 0u64
+    for i in 0..lines.len() {
+        let l = lines[i]
+        if noise(l) {
+            dropped = dropped + 1u64
+        } else {
+            out.push(l.clone())
+        }
+    }
+    Filtered { lines: out, dropped }
+}
+
+fn git_status_noise(l: str) -> bool {
+    let t = l.trim()
+    if t.is_empty() { return true }
+    if t.starts_with("(use \"") { return true }
+    if t.starts_with("no changes added to commit") { return true }
+    if t.starts_with("Your branch is") { return true }
+    if t.starts_with("use \"git add") { return true }
+    false
+}
+
+fn git_diff(lines: Vec<str>) -> Filtered {
+    let out = Vec.new<str>()
+    let dropped = 0u64
+    let context_run = 0u64
+    for i in 0..lines.len() {
+        let l = lines[i]
+        let header = l.starts_with("@@") || l.starts_with("diff --git") || l.starts_with("index ")
+        let body = l.starts_with("+") || l.starts_with("-")
+        let meta = l.starts_with("new file") || l.starts_with("deleted file") || l.starts_with("old mode")
+            || l.starts_with("new mode") || l.starts_with("rename ") || l.starts_with("similarity")
+            || l.starts_with("Binary files") || l.starts_with("\\ No newline")
+        if header || body || meta {
+            out.push(l.clone())
+            context_run = 0u64
+        } else if l.trim().is_empty() {
+            dropped = dropped + 1u64
+        } else {
+            context_run = context_run + 1u64
+            if context_run <= 1u64 { out.push(l.clone()) } else { dropped = dropped + 1u64 }
+        }
+    }
+    Filtered { lines: out, dropped: dropped }
+}
+
+fn git_log(lines: Vec<str>) -> Filtered {
+    let out = Vec.new<str>()
+    let dropped = 0u64
+    let pending = ""
+    let awaiting = false
+    for i in 0..lines.len() {
+        let l = lines[i]
+        if l.starts_with("commit ") {
+            pending = short_sha(l)
+            awaiting = true
+            dropped = dropped + 1u64
+        } else if awaiting && !l.trim().is_empty() && !l.starts_with("Author:") && !l.starts_with("Date:")
+            && !l.starts_with("Merge:") && !l.starts_with("AuthorDate:") {
+            out.push("$pending ${l.trim()}")
+            awaiting = false
+            dropped = dropped + 1u64
+        } else {
+            dropped = dropped + 1u64
+        }
+    }
+    if awaiting && !pending.is_empty() { out.push(pending.clone()) }
+    Filtered { lines: out, dropped: dropped }
+}
+
+fn short_sha(line: str) -> str {
+    let rest = line[7u64..line.len()]
+    let cut = std.num.min(rest.len(), 12u64)
+    if cut > 0u64 && rest.is_char_boundary(cut) { rest[0u64..cut].clone() } else { rest.clone() }
+}
+
+fn test_noise(l: str) -> bool {
+    let t = l.trim()
+    if t.is_empty() { return false }
+    // cargo: `test a::b ... ok`
+    if t.starts_with("test ") && (t.ends_with("... ok") || t.ends_with("... ignored")) { return true }
+    if t.starts_with("Compiling ") || t.starts_with("Downloading ") || t.starts_with("Updating crates.io")
+        || t.starts_with("Blocking waiting") { return true }
+    // go test: `ok  pkg 0.1s`
+    if t.starts_with("ok  ") || t.starts_with("ok\t") { return true }
+    // jest / vitest: `✓ name (3 ms)`, `PASS src/a.test.ts`
+    if t.starts_with("✓") || t.starts_with("√") || t.starts_with("PASS ") { return true }
+    if t.ends_with(" PASSED") || t.ends_with(" PASSED [") { return true }
+    // pytest progress dots, with or without the trailing `[100%]`
+    if is_progress_dots(t) { return true }
+    if is_progress_line(t) { return true }
+    false
+}
+
+/// `..F..                                                                    [100%]`
+fn is_progress_line(t: str) -> bool {
+    if !t.ends_with("%]") { return false }
+    if !t.contains("[") { return false }
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        let ok = b == 46u8 || b == 70u8 || b == 115u8 || b == 120u8 || b == 69u8 || b == 32u8
+            || b == 91u8 || b == 93u8 || b == 37u8 || (b >= 48u8 && b <= 57u8)
+        if !ok { return false }
+    }
+    true
+}
+
+fn is_progress_dots(t: str) -> bool {
+    if t.is_empty() { return false }
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        let ok = b == 46u8 || b == 70u8 || b == 115u8 || b == 120u8 || b == 69u8
+        if !ok { return false }
+    }
+    true
+}
+
+fn build_noise(l: str) -> bool {
+    let t = l.trim()
+    if t.starts_with("Compiling ") || t.starts_with("Checking ") || t.starts_with("Finished ")
+        || t.starts_with("Downloading ") || t.starts_with("Downloaded ") || t.starts_with("Updating ")
+        || t.starts_with("Locking ") || t.starts_with("Blocking waiting") || t.starts_with("Fresh ") {
+        return true
+    }
+    false
+}
+
+fn lint_noise(l: str) -> bool {
+    let t = l.trim()
+    if t.starts_with("Finished ") || t.starts_with("Checking ") || t.starts_with("Compiling ") { return true }
+    false
+}
+
+fn search_noise(l: str) -> bool {
+    let _ = l
+    false
+}
+
+fn listing_noise(l: str) -> bool {
+    let t = l.trim()
+    if t.is_empty() { return true }
+    false
+}
+
+fn docker_noise(l: str) -> bool {
+    let t = l.trim()
+    if t.starts_with("=>") { return true }
+    if t.starts_with("#") && !t.contains("ERROR") { return true }
+    false
+}
+
+fn net_noise(l: str) -> bool {
+    let t = l.trim()
+    if t.starts_with("* Trying ") || t.starts_with("* Connected ") || t.starts_with("* Connection #") { return true }
+    false
+}
+
+// ---------------------------------------------------------------- note + cap
+
+fn with_note(kind: btk.exec.classify.Kind, lines: Vec<str>, dropped: u64) -> Vec<str> {
+    if dropped == 0u64 { return lines.clone() }
+    let out = Vec.new<str>()
+    let s = "".clone()
+    s.push("[btk] ")
+    std.text.push_u64(mut s, dropped)
+    s.push(" noise lines dropped (")
+    s.push(btk.exec.classify.name(kind))
+    s.push(")")
+    out.push(s)
+    for i in 0..lines.len() { out.push(lines[i].clone()) }
+    out
+}
+
+fn joined_len(lines: Vec<str>) -> u64 {
+    let n = 0u64
+    for i in 0..lines.len() {
+        n = n + lines[i].len()
+        if i + 1u64 < lines.len() { n = n + 1u64 }
+    }
+    n
+}
+
+/// Head and tail over budget: keep what fits from both ends and say exactly how many lines went.
+fn cap(lines: Vec<str>, budget: u64) -> str {
+    let total = joined_len(lines)
+    if total <= budget { return std.text.join(lines, "\n") }
+    let reserve = 160u64
+    if budget <= reserve + 32u64 { return clamp_bytes(std.text.join(lines, "\n"), budget) }
+    let usable = budget - reserve
+    let head_cap = usable / 2u64
+    let tail_cap = usable - head_cap
+    let k = lines.len()
+    let head_n = 0u64
+    let used = 0u64
+    let go = true
+    while head_n < k && go {
+        let need = lines[head_n].len() + 1u64
+        if used + need > head_cap { go = false } else { used = used + need; head_n = head_n + 1u64 }
+    }
+    let tail_n = 0u64
+    let tused = 0u64
+    let go2 = true
+    while tail_n < k - head_n && go2 {
+        let idx = k - 1u64 - tail_n
+        let need = lines[idx].len() + 1u64
+        if tused + need > tail_cap { go2 = false } else { tused = tused + need; tail_n = tail_n + 1u64 }
+    }
+    let dropped = k - head_n - tail_n
+    let out = Vec.new<str>()
+    for i in 0..head_n { out.push(lines[i].clone()) }
+    let marker = marker_line(dropped, k, budget)
+    out.push(marker)
+    for i in 0..tail_n { out.push(lines[k - tail_n + i].clone()) }
+    clamp_bytes(std.text.join(out, "\n"), budget)
+}
+
+fn marker_line(dropped: u64, total: u64, budget: u64) -> str {
+    let s = "[btk] ".clone()
+    std.text.push_u64(mut s, dropped)
+    s.push(" of ")
+    std.text.push_u64(mut s, total)
+    s.push(" lines omitted (budget ")
+    std.text.push_u64(mut s, budget)
+    s.push(" bytes)")
+    s
+}
+
+fn clamp_bytes(s: str, budget: u64) -> str {
+    if s.len() <= budget { return s.clone() }
+    let i = budget
+    while i > 0u64 && !s.is_char_boundary(i) { i = i - 1u64 }
+    s[0u64..i].clone()
+}

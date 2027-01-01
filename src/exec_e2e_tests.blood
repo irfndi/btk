@@ -1,0 +1,204 @@
+namespace btk.tests
+
+/// End-to-end: build the real binary, run it over recorded command output committed under
+/// tests/fixtures/, and check the promise a harness relies on — nothing over budget, the signal
+/// still there, the exit code and stderr untouched.
+fn spawn(argv: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(argv[0u64])
+    for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i].clone()) }
+    std.sys.Process.run(cmd) catch {
+        std.sys.Nonzero { output } => output,
+        _ => ?,
+    }
+}
+
+fn exit_of(out: std.sys.Output) -> u64 {
+    match out.status {
+        .Code { code } => code.to_u64(),
+        .Signal { number } => 128u64 + number.to_u64(),
+        .Unknown => 1u64,
+    }
+}
+
+struct Fixture {
+    path: str,
+    kind: str,
+    budget: u64,
+    signal: str,
+}
+
+fn fixtures() -> Vec<Fixture> {
+    let out = Vec.new<Fixture>()
+    out.push(Fixture { path: "tests/fixtures/git_status.txt", kind: "git-status", budget: 2000u64, signal: "modified:" })
+    out.push(Fixture { path: "tests/fixtures/git_diff.txt", kind: "git-diff", budget: 2500u64, signal: "diff --git" })
+    out.push(Fixture { path: "tests/fixtures/git_log.txt", kind: "git-log", budget: 2000u64, signal: "0a1f17e" })
+    out.push(Fixture { path: "tests/fixtures/cargo_test.txt", kind: "test", budget: 2000u64, signal: "test result: FAILED" })
+    out.push(Fixture { path: "tests/fixtures/pytest.txt", kind: "test", budget: 2000u64, signal: "short test summary info" })
+    out.push(Fixture { path: "tests/fixtures/vitest.txt", kind: "test", budget: 2000u64, signal: "Failed Tests" })
+    out.push(Fixture { path: "tests/fixtures/tsc.txt", kind: "build", budget: 2000u64, signal: "error TS" })
+    out.push(Fixture { path: "tests/fixtures/rg.txt", kind: "search", budget: 2000u64, signal: "corpus" })
+    out.push(Fixture { path: "tests/fixtures/ls.txt", kind: "listing", budget: 2000u64, signal: "tests" })
+    out.push(Fixture { path: "tests/fixtures/docker_build.txt", kind: "docker", budget: 2000u64, signal: "ERROR" })
+    out
+}
+
+test "e2e: every recorded fixture is shaped under budget with its signal intact" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-e2e")?
+        defer std.r#test.TempDir.close(move tmp) ?? ()
+        let bin = tmp.join("btk")?
+        let built = spawn([ "blood", "build", "-o", bin.clone() ])?
+        assert exit_of(built) == 0u64
+
+        let all = fixtures()
+        for i in 0..all.len() {
+            let fx = all[i]
+            let budget = std.text.show(fx.budget)
+            let argv = Vec.new<str>()
+            argv.push(bin.clone())
+            argv.push("exec")
+            argv.push("--budget")
+            argv.push(budget)
+            argv.push("--kind")
+            argv.push(fx.kind.clone())
+            argv.push("--")
+            argv.push("cat")
+            argv.push(fx.path.clone())
+            let out = spawn(argv)?
+            assert exit_of(out) == 0u64
+            assert out.stdout.len() <= fx.budget
+            assert out.stdout.contains(fx.signal)
+            assert out.stderr.is_empty()
+        }
+    }
+}
+
+test "e2e: exit code and stderr pass through untouched, and the output is still shaped" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-e2e")?
+        defer std.r#test.TempDir.close(move tmp) ?? ()
+        let bin = tmp.join("btk")?
+        let built = spawn([ "blood", "build", "-o", bin.clone() ])?
+        assert exit_of(built) == 0u64
+
+        let script = tmp.join("faketest.sh")?
+        let text = "printf '".clone()
+        for i in 0..30u64 { text.push("test t$i ... ok\\n") }
+        text.push("test c ... FAILED\\n'\n")
+        text.push("printf 'boom\\n' >&2\n")
+        text.push("exit 7\n")
+        std.sys.write_text(script.clone(), text)?
+
+        let mut_cmd = Vec.new<str>()
+        mut_cmd.push(bin.clone())
+        mut_cmd.push("exec")
+        mut_cmd.push("--kind")
+        mut_cmd.push("test")
+        mut_cmd.push("--")
+        mut_cmd.push("sh")
+        mut_cmd.push(script)
+        let out = spawn(mut_cmd)?
+        assert exit_of(out) == 7u64
+        assert out.stderr == "boom\n"
+        assert out.stdout.contains("test c ... FAILED")
+        assert !out.stdout.contains("test t0 ... ok")
+    }
+}
+
+test "e2e: --raw bypasses shaping and --tee keeps the original on disk" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-e2e")?
+        defer std.r#test.TempDir.close(move tmp) ?? ()
+        let bin = tmp.join("btk")?
+        let built = spawn([ "blood", "build", "-o", bin.clone() ])?
+        assert exit_of(built) == 0u64
+
+        let raw = Vec.new<str>()
+        raw.push(bin.clone())
+        raw.push("exec")
+        raw.push("--raw")
+        raw.push("--")
+        raw.push("cat")
+        raw.push("tests/fixtures/cargo_test.txt")
+        let raw_out = spawn(raw)?
+        assert exit_of(raw_out) == 0u64
+        assert raw_out.stdout.contains("test tests::adds ... ok")
+        assert raw_out.stdout.len() > 600u64
+
+        let spill = tmp.join("full.txt")?
+        let teed = Vec.new<str>()
+        teed.push(bin.clone())
+        teed.push("exec")
+        teed.push("--budget")
+        teed.push("600")
+        teed.push("--kind")
+        teed.push("test")
+        teed.push("--tee")
+        teed.push(spill.clone())
+        teed.push("--")
+        teed.push("cat")
+        teed.push("tests/fixtures/cargo_test.txt")
+        let teed_out = spawn(teed)?
+        assert exit_of(teed_out) == 0u64
+        assert teed_out.stdout.len() <= 600u64
+        assert teed_out.stdout.contains(spill)
+        let kept = std.sys.Fs.read_text(spill) ?? ""
+        assert kept == raw_out.stdout
+    }
+}
+
+test "e2e: a cut output can be recalled in full by the id it printed" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-e2e")?
+        defer std.r#test.TempDir.close(move tmp) ?? ()
+        let bin = tmp.join("btk")?
+        let built = spawn([ "blood", "build", "-o", bin.clone() ])?
+        assert exit_of(built) == 0u64
+
+        let cut = Vec.new<str>()
+        cut.push(bin.clone())
+        cut.push("exec")
+        cut.push("--budget")
+        cut.push("400")
+        cut.push("--kind")
+        cut.push("git-diff")
+        cut.push("--")
+        cut.push("cat")
+        cut.push("tests/fixtures/git_diff.txt")
+        let cut_out = spawn(cut)?
+        assert exit_of(cut_out) == 0u64
+        assert cut_out.stdout.len() <= 400u64
+        let at = cut_out.stdout.find("--recall ") ?? 0u64
+        assert at > 0u64
+        let tail = cut_out.stdout[at + 9u64..cut_out.stdout.len()]
+        let id = tail.trim()
+
+        let recall = Vec.new<str>()
+        recall.push(bin.clone())
+        recall.push("exec")
+        recall.push("--recall")
+        recall.push(id.clone())
+        let full = spawn(recall)?
+        assert exit_of(full) == 0u64
+        assert full.stdout == (std.sys.Fs.read_text("tests/fixtures/git_diff.txt") ?? "")
+    }
+}
+
+test "e2e: a command that cannot be found exits 127 and says so" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-e2e")?
+        defer std.r#test.TempDir.close(move tmp) ?? ()
+        let bin = tmp.join("btk")?
+        let built = spawn([ "blood", "build", "-o", bin.clone() ])?
+        assert exit_of(built) == 0u64
+
+        let missing = Vec.new<str>()
+        missing.push(bin.clone())
+        missing.push("exec")
+        missing.push("--")
+        missing.push("definitely-not-a-real-binary-xyz")
+        let out = spawn(missing)?
+        assert exit_of(out) == 127u64
+        assert out.stderr.contains("could not run")
+    }
+}
