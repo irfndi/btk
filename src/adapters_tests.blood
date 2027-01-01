@@ -1,0 +1,305 @@
+namespace btk.tests
+
+fn adp_run_shell(script: str) -> (u8, str, str) needs { std.sys.Process, std.sys.Env } {
+    let output = std.sys.Process.run_status(std.sys.shell_command(script)) catch {
+        _ => return (255u8, "".clone(), "spawn failed".clone())
+    }
+    let code = match output.status {
+        std.sys.Exit.Code { code } => code,
+        _ => 254u8,
+    }
+    (code, output.stdout.clone(), output.stderr.clone())
+}
+
+fn adp_test_binary(tmp_path: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match std.sys.Env.var("BTK_TEST_BIN") {
+        .Some(p) => return .Ok(p),
+        .None => (),
+    }
+    let local = "./btk"
+    let present = std.sys.Fs.exists(local) catch { _ => false }
+    if present {
+        return .Ok(local.clone())
+    }
+    let built = std.path.join(tmp_path, "btk-test-bin")
+    let output = std.sys.Process.run_status(std.sys.shell_command("blood build -o $built")) catch {
+        _ => return .Err("blood build could not run".clone())
+    }
+    let ok = match output.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        _ => false,
+    }
+    if ok {
+        .Ok(built)
+    } else {
+        .Err("blood build failed".clone())
+    }
+}
+
+fn adp_read_file(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) catch { _ => "".clone() }
+}
+
+fn adp_exists(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) catch { _ => false }
+}
+
+fn adp_is_valid_json(text: str) -> bool {
+    let parsed = std.json.Value.parse(text) catch { _ => std.json.Value.Null }
+    std.json.Value.is_object(parsed)
+}
+
+/// e2e: temp HOME with a fake Claude Code install — dry-run writes nothing, real init wires the
+/// hooks/instructions/skill with a backup, rerunning is idempotent, uninstall restores config.
+test "init dry-run, install, idempotent rerun and uninstall for claude-code" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-claude")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let fake_bin = tmp.join("bin")?
+    let settings = "$home/.claude/settings.json"
+    let original = "{\"permissions\":{\"allow\":[\"Bash(ls)\"]},\"hooks\":{\"PostToolUse\":[{\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\",\"command\":\"existing\"}]}]}}"
+    let setup = "mkdir -p $home/.claude $fake_bin && printf '#!/bin/sh' > $fake_bin/claude && chmod +x $fake_bin/claude && printf '%s' '$original' > $settings"
+    let (sc, _, _) = adp_run_shell(setup)
+    assert sc == 0u8
+    let env = "HOME=$home PATH=$fake_bin:$$PATH BTK_HOME=$home/.btk"
+
+    // dry-run: reports the plan and writes nothing
+    let (dc, dout, _) = adp_run_shell("$env $bin init --agent claude-code --dry-run --json")
+    assert dc == 0u8
+    assert dout.contains("\"dry_run\":true")
+    assert dout.contains("claude-code")
+    assert adp_read_file(settings) == original
+    assert !adp_exists("$home/.claude/CLAUDE.md")
+    assert !adp_exists("$home/.claude/skills/btk/SKILL.md")
+
+    // real init
+    let (ic, iout, _) = adp_run_shell("$env $bin init --agent claude-code --json")
+    assert ic == 0u8
+    assert iout.contains("\"command\":\"init\"")
+    let installed_settings = adp_read_file(settings)
+    assert adp_is_valid_json(installed_settings)
+    assert installed_settings.contains("btk hook PostToolUse --harness claude-code")
+    assert installed_settings.contains("btk hook SessionStart --harness claude-code")
+    assert installed_settings.contains("btk hook UserPromptSubmit --harness claude-code")
+    assert installed_settings.contains("btk hook PreCompact --harness claude-code")
+    assert installed_settings.contains("existing")
+    let claude_md = adp_read_file("$home/.claude/CLAUDE.md")
+    assert claude_md.contains("<!-- btk:begin -->")
+    assert claude_md.contains("<!-- btk:end -->")
+    assert claude_md.contains("skills/btk/SKILL.md")
+    let skill = adp_read_file("$home/.claude/skills/btk/SKILL.md")
+    assert skill.contains("btk exec")
+    assert skill.contains("btk memory add")
+    assert adp_exists("$settings.btk.bak")
+    assert adp_read_file("$settings.btk.bak") == original
+
+    // idempotent rerun: no file changes
+    let settings_before = adp_read_file(settings)
+    let claude_before = adp_read_file("$home/.claude/CLAUDE.md")
+    let (rc, rout, _) = adp_run_shell("$env $bin init --agent claude-code --json")
+    assert rc == 0u8
+    assert rout.contains("\"changed\":0")
+    assert adp_read_file(settings) == settings_before
+    assert adp_read_file("$home/.claude/CLAUDE.md") == claude_before
+
+    // uninstall removes only BTK's hook entry, block and skill
+    let (uc, _, _) = adp_run_shell("$env $bin uninstall --agent claude-code --json")
+    assert uc == 0u8
+    let restored = adp_read_file(settings)
+    assert adp_is_valid_json(restored)
+    assert !restored.contains("btk hook")
+    assert restored.contains("existing")
+    assert restored.contains("Bash(ls)")
+    assert !adp_exists("$home/.claude/CLAUDE.md")
+    assert !adp_exists("$home/.claude/skills/btk/SKILL.md")
+    }
+}
+
+/// e2e: each tier-1 harness gets its documented shape and uninstalls cleanly.
+test "init wires codex, gemini-cli and opencode with their exact shapes" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-t1")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let fake_bin = tmp.join("bin")?
+    let setup = "mkdir -p $fake_bin $home && for b in codex gemini opencode; do printf '#!/bin/sh' > $fake_bin/$$b; chmod +x $fake_bin/$$b; done"
+    let (sc, _, _) = adp_run_shell(setup)
+    assert sc == 0u8
+    let env = "HOME=$home PATH=$fake_bin:$$PATH BTK_HOME=$home/.btk"
+
+    let (ic, iout, _) = adp_run_shell("$env $bin init --all --json")
+    assert ic == 0u8
+    assert iout.contains("codex")
+    assert iout.contains("gemini-cli")
+    assert iout.contains("opencode")
+
+    // Codex: hooks.json with the 3-level shape and a trust note
+    let codex_hooks = adp_read_file("$home/.codex/hooks.json")
+    assert adp_is_valid_json(codex_hooks)
+    assert codex_hooks.contains("btk hook PostToolUse --harness codex")
+    assert codex_hooks.contains("btk hook SessionStart --harness codex")
+    assert iout.contains("trust") || iout.contains("hooks")
+    assert adp_read_file("$home/.codex/AGENTS.md").contains("<!-- btk:begin -->")
+    assert adp_exists("$home/.codex/skills/btk/SKILL.md")
+
+    // Gemini: AfterTool / BeforeModel / AfterModel with hooksConfig.enabled
+    let gemini_settings = adp_read_file("$home/.gemini/settings.json")
+    assert adp_is_valid_json(gemini_settings)
+    assert gemini_settings.contains("\"AfterTool\"")
+    assert gemini_settings.contains("\"BeforeModel\"")
+    assert gemini_settings.contains("\"AfterModel\"")
+    assert gemini_settings.contains("btk hook AfterTool --harness gemini-cli")
+    assert gemini_settings.contains("\"hooksConfig\"")
+    assert adp_read_file("$home/.gemini/GEMINI.md").contains("<!-- btk:begin -->")
+    assert adp_exists("$home/.gemini/skills/btk/SKILL.md")
+
+    // opencode: plugin with execute.after plus context wiring
+    let plugin = adp_read_file("$home/.config/opencode/plugins/btk.ts")
+    assert plugin.contains("execute.after")
+    assert plugin.contains("context")
+    assert plugin.contains("\"hook\", event")
+    assert adp_read_file("$home/.config/opencode/AGENTS.md").contains("<!-- btk:begin -->")
+    assert adp_exists("$home/.config/opencode/skills/btk/SKILL.md")
+
+    let (rc, rout, _) = adp_run_shell("$env $bin init --all --json")
+    assert rc == 0u8
+    assert rout.contains("\"changed\":0")
+
+    let (uc, _, _) = adp_run_shell("$env $bin uninstall --all --json")
+    assert uc == 0u8
+    let codex_after = adp_read_file("$home/.codex/hooks.json")
+    assert adp_is_valid_json(codex_after)
+    assert !codex_after.contains("btk hook")
+    let gemini_after = adp_read_file("$home/.gemini/settings.json")
+    assert adp_is_valid_json(gemini_after)
+    assert !gemini_after.contains("btk hook")
+    assert !gemini_after.contains("hooksConfig")
+    assert !adp_exists("$home/.config/opencode/plugins/btk.ts")
+    assert !adp_exists("$home/.codex/skills/btk/SKILL.md")
+    assert !adp_exists("$home/.gemini/skills/btk/SKILL.md")
+    }
+}
+
+/// e2e: the hook entry point shapes tool output per harness and records the saving.
+test "hook rewrites tool output for each harness within the budget" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-hook")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let bh = tmp.join("btkhome")?
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let setup = "mkdir -p $bh && printf '[exec]\\nmax_output_bytes = 120\\n' > $bh/config.toml"
+    let (sc, _, _) = adp_run_shell(setup)
+    assert sc == 0u8
+    let env = "BTK_HOME=$bh HOME=$home"
+    let long = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+    let claude_payload = "{\"session_id\":\"s1\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"Bash\",\"tool_response\":{\"stdout\":\"$long\",\"stderr\":\"\",\"interrupted\":false,\"isImage\":false}}"
+    let (c1, o1, e1) = adp_run_shell("printf '%s' '$claude_payload' | $env $bin hook PostToolUse --harness claude-code")
+    assert c1 == 0u8
+    assert e1.trim().is_empty()
+    assert adp_is_valid_json(o1)
+    assert o1.contains("hookSpecificOutput")
+    assert o1.contains("updatedToolOutput")
+    assert o1.contains("stdout")
+    assert o1.contains("[btk] output truncated")
+
+    let codex_payload = "{\"session_id\":\"s1\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"Bash\",\"tool_response\":\"$long\"}"
+    let (c2, o2, _) = adp_run_shell("printf '%s' '$codex_payload' | $env $bin hook PostToolUse --harness codex")
+    assert c2 == 0u8
+    assert adp_is_valid_json(o2)
+    assert o2.contains("\"decision\":\"block\"")
+    assert o2.contains("\"reason\"")
+    assert o2.contains("[btk] output truncated")
+
+    let gemini_payload = "{\"session_id\":\"s1\",\"hook_event_name\":\"AfterTool\",\"tool_name\":\"adp_run_shell_command\",\"tool_response\":{\"stdout\":\"$long\"}}"
+    let (c3, o3, _) = adp_run_shell("printf '%s' '$gemini_payload' | $env $bin hook AfterTool --harness gemini-cli")
+    assert c3 == 0u8
+    assert adp_is_valid_json(o3)
+    assert o3.contains("\"decision\":\"deny\"")
+    assert o3.contains("[btk] output truncated")
+
+    let opencode_payload = "{\"session_id\":\"s1\",\"tool_name\":\"bash\",\"result\":\"$long\"}"
+    let (c4, o4, _) = adp_run_shell("printf '%s' '$opencode_payload' | $env $bin hook execute.after --harness opencode")
+    assert c4 == 0u8
+    assert adp_is_valid_json(o4)
+    assert o4.contains("\"result\"")
+    assert o4.contains("[btk] output truncated")
+
+    let (c5, o5, _) = adp_run_shell("printf '%s' '{\"session_id\":\"s1\"}' | $env $bin hook SessionStart --harness claude-code")
+    assert c5 == 0u8
+    assert o5.trim() == "{}"
+
+    let (gc, gout, _) = adp_run_shell("BTK_HOME=$bh $bin gain --json")
+    assert gc == 0u8
+    assert gout.contains("\"events\":4")
+    assert gout.contains("hook.cap") || gout.contains("\"saved\":")
+    }
+}
+
+/// e2e: garbage, unknown events, empty input and unknown harnesses all exit 0 with a neutral
+/// response and nothing sensitive on stderr.
+test "unknown or garbage hook payloads fail open" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-failopen")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let bh = tmp.join("btkhome")?
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let (sc, _, _) = adp_run_shell("mkdir -p $bh")
+    assert sc == 0u8
+    let env = "BTK_HOME=$bh"
+
+    let (c1, o1, e1) = adp_run_shell("printf '%s' 'this is not json' | $env $bin hook PostToolUse --harness claude-code")
+    assert c1 == 0u8
+    assert o1.trim() == "{}"
+    assert e1.trim().is_empty()
+
+    let (c2, o2, _) = adp_run_shell("printf '%s' '{\"session_id\":\"s1\",\"tool_response\":\"secret sk-abcdef1234567890\"}' | $env $bin hook TotallyUnknownEvent --harness codex")
+    assert c2 == 0u8
+    assert o2.trim() == "{}"
+    assert !o2.contains("sk-abcdef")
+
+    let (c3, o3, _) = adp_run_shell("printf '' | $env $bin hook PostToolUse --harness gemini-cli")
+    assert c3 == 0u8
+    assert o3.trim() == "{}"
+
+    let (c4, o4, _) = adp_run_shell("printf '%s' '{\"result\":\"x\"}' | $env $bin hook execute.after --harness no-such-harness")
+    assert c4 == 0u8
+    assert adp_is_valid_json(o4)
+
+    let (c5, o5, _) = adp_run_shell("$env $bin hook")
+    assert c5 == 0u8
+    assert o5.trim() == "{}"
+
+    let (c6, o6, _) = adp_run_shell("printf '%s' '{\"a\":1}' | $env $bin hook Bogus --harness claude-code --unexpected-flag")
+    assert c6 == 0u8
+    assert o6.trim() == "{}"
+    }
+}

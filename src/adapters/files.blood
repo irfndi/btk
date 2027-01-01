@@ -1,0 +1,135 @@
+namespace btk.adapters
+
+pub const MARKER_BEGIN: str = "<!-- btk:begin -->"
+pub const MARKER_END: str = "<!-- btk:end -->"
+
+pub fn read_optional(path: str) -> Option<str> needs { std.sys.Fs } {
+    let present = std.sys.Fs.exists(path) catch { _ => false }
+    if !present {
+        return .None
+    }
+    .Some(std.sys.Fs.read_text(path) catch { _ => "" })
+}
+
+pub fn ensure_parent(path: str) needs { std.sys.Fs } {
+    let parent: Option<str> = try std.path.parent(path)
+    match parent {
+        .Some(dir) => std.sys.Fs.make_dir_all(dir) catch { _ => () },
+        .None => (),
+    }
+}
+
+fn path_present(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) catch { _ => false }
+}
+
+/// Write `content` to `path` unless it already holds exactly that. The first modification of an
+/// existing file keeps a `.btk.bak` sibling (never overwritten on later runs).
+pub fn write_backup(path: str, content: str) -> Result<bool, str> needs { std.sys.Fs } {
+    let existing = read_optional(path)
+    let same = match existing.clone() {
+        .Some(e) => e == content,
+        .None => false,
+    }
+    if same {
+        return .Ok(false)
+    }
+    match existing {
+        .Some(_) => {
+            let backup = "$path.btk.bak"
+            if !path_present(backup) {
+                std.sys.Fs.copy_file(path, backup) catch { _ => 0u64 }
+            }
+        },
+        .None => (),
+    }
+    ensure_parent(path)
+    let written: Result<(), std.sys.IoError> = try { std.sys.Fs.write_atomic(path, content)? }
+    match written {
+        .Ok(_) => .Ok(true),
+        .Err(_) => .Err("could not write $path"),
+    }
+}
+
+pub fn remove_file_quiet(path: str) needs { std.sys.Fs } {
+    if path_present(path) {
+        std.sys.Fs.remove(path) catch { _ => () }
+    }
+}
+
+fn find_opt(s: str, needle: str, from: u64) -> Option<u64> {
+    if from > s.len() {
+        return .None
+    }
+    let at: u64 = std.text.find_from(s, needle, from) catch { _ => s.len() }
+    if at < s.len() {
+        .Some(at)
+    } else {
+        .None
+    }
+}
+
+/// Insert `block` (which carries the BTK begin/end markers) into an instruction file, or replace
+/// the existing marked block. Fails when the markers are half-present instead of guessing.
+pub fn marker_inject(existing: str, block: str) -> Result<str, str> {
+    let begin = find_opt(existing, MARKER_BEGIN, 0u64)
+    let end = find_opt(existing, MARKER_END, 0u64)
+    let clean_block = "${block.trim_end()}\n"
+    match (begin, end) {
+        (.Some(bi), .Some(ei)) => {
+            if ei < bi {
+                return .Err("BTK markers are out of order")
+            }
+            let prefix = existing[0u64..bi].clone()
+            let raw_suffix = existing[ei + MARKER_END.len()..].clone()
+            let suffix = std.text.strip_prefix(raw_suffix.clone(), "\n") catch { _ => raw_suffix.clone() }
+            .Ok("$prefix$clean_block$suffix")
+        },
+        (.None, .None) => {
+            let trimmed = existing.trim_end().clone()
+            if trimmed.is_empty() {
+                .Ok(clean_block)
+            } else {
+                .Ok("$trimmed\n\n$clean_block")
+            }
+        },
+        _ => .Err("BTK markers are half-present; fix them by hand"),
+    }
+}
+
+/// Remove the marked BTK block, leaving everything around it intact.
+pub fn marker_remove(existing: str) -> Result<str, str> {
+    let begin = find_opt(existing, MARKER_BEGIN, 0u64)
+    let end = find_opt(existing, MARKER_END, 0u64)
+    match (begin, end) {
+        (.Some(bi), .Some(ei)) => {
+            if ei < bi {
+                return .Err("BTK markers are out of order")
+            }
+            let prefix = existing[0u64..bi].trim_end().clone()
+            let suffix = existing[ei + MARKER_END.len()..].trim_start().clone()
+            if prefix.is_empty() && suffix.is_empty() {
+                .Ok("".clone())
+            } else if prefix.is_empty() {
+                .Ok("$suffix\n")
+            } else if suffix.is_empty() {
+                .Ok("$prefix\n")
+            } else {
+                .Ok("$prefix\n\n$suffix")
+            }
+        },
+        (.None, .None) => .Ok(existing.clone()),
+        _ => .Err("BTK markers are half-present; fix them by hand"),
+    }
+}
+
+/// A one-line preview for dry-run / JSON output.
+pub fn preview(text: str) -> str {
+    let flat = text.replace("\n", " ")
+    let max = 200u64
+    if flat.len() <= max {
+        flat
+    } else {
+        "${flat[0u64..max]}..."
+    }
+}

@@ -1,0 +1,223 @@
+namespace btk.hooks
+
+// `btk hook <event> [--harness <id>]`
+//
+// The harness sends its hook payload as JSON on stdin and expects a JSON response on stdout.
+// Fail-open is absolute: a bad payload, unknown event or internal failure prints the neutral
+// response `{}` and exits 0, so the harness behaves exactly as it did before BTK.
+//
+// The output-shaping path calls the exec layer's shaping engine when `src/exec` lands on main.
+// TODO: replace `cap_output` with the exec shaper once the exec layer is merged; until then this
+// falls back to the core token budget cap (`config.max_output_bytes`).
+
+fn neutral() -> btk.cli.Reply {
+    btk.cli.Reply { text: "{}\n", code: 0u8 }
+}
+
+fn flag_value(args: [str], name: str) -> Option<str> {
+    for i in 0..args.len() {
+        if args[i] == name && i + 1u64 < args.len() {
+            return .Some(args[i + 1u64].clone())
+        }
+    }
+    .None
+}
+
+fn floor_boundary(s: str, at: u64) -> u64 {
+    if at >= s.len() {
+        return s.len()
+    }
+    let i = at
+    while i > 0u64 {
+        let b = s.byte(i)
+        if b < 128u8 || b >= 192u8 {
+            return i
+        }
+        i -= 1u64
+    }
+    0u64
+}
+
+/// Deterministic head cap: the result is never longer than `budget_bytes`, and it carries a
+/// visible marker so the agent knows output was cut. Idempotent for text that already fits.
+pub fn cap_output(text: str, budget_bytes: u64) -> str {
+    if text.len() <= budget_bytes {
+        return text.clone()
+    }
+    let marker = "\n[btk] output truncated to $budget_bytes bytes (was ${text.len()} bytes)\n"
+    if budget_bytes <= marker.len() {
+        let cut = floor_boundary(text, budget_bytes)
+        return text[0u64..cut].clone()
+    }
+    let keep = budget_bytes - marker.len()
+    let cut = floor_boundary(text, keep)
+    let prefix = text[0u64..cut].clone()
+    "$prefix$marker"
+}
+
+fn field_str(v: std.json.Value, key: str) -> Option<str> {
+    match btk.adapters.get(v, key) {
+        .Some(found) => match found {
+            std.json.Value.Str { value } => .Some(value),
+            _ => .None,
+        },
+        .None => .None,
+    }
+}
+
+/// The text a harness hands us in `tool_response`, across the shapes seen in the wild:
+/// a plain string, Claude's Bash object `{stdout, stderr, interrupted, isImage}`, or an object
+/// with `output`/`content`/`text`.
+fn response_text(v: std.json.Value) -> Option<str> {
+    match v {
+        std.json.Value.Str { value } => return .Some(value.clone()),
+        std.json.Value.Object { .. } => {
+            for key in ["stdout", "output", "content", "text"] {
+                match field_str(v.clone(), key) {
+                    .Some(s) => return .Some(s),
+                    .None => (),
+                }
+            }
+        },
+        _ => (),
+    }
+    .None
+}
+
+fn ledger_enabled() -> bool needs { std.sys.Env, std.sys.Fs } {
+    let cfg = btk.core.config.load() catch { _ => return true }
+    cfg.ledger_enabled
+}
+
+fn budget_bytes() -> u64 needs { std.sys.Env, std.sys.Fs } {
+    let cfg = btk.core.config.load() catch { _ => return btk.core.config.defaults().max_output_bytes }
+    cfg.max_output_bytes
+}
+
+fn record_shaping(harness: str, session: str, route: str, before_text: str, after_text: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if !ledger_enabled() {
+        return
+    }
+    let before = btk.core.tokens.estimate(before_text)
+    let after = btk.core.tokens.estimate(after_text)
+    let _ = btk.ledger.record(harness, session, route, "hook.cap", before, after)
+}
+
+fn claude_post_tool_use(payload: std.json.Value, harness: str, session: str) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let response = match btk.adapters.get(payload.clone(), "tool_response") {
+        .Some(v) => v,
+        .None => return neutral(),
+    }
+    let budget = budget_bytes()
+    let route = match field_str(payload.clone(), "tool_name") {
+        .Some(name) => "tool $name",
+        .None => "tool".clone(),
+    }
+    let updated = match response.clone() {
+        std.json.Value.Object { .. } => match field_str(response.clone(), "stdout") {
+            .Some(original) => {
+                let shaped = cap_output(original.clone(), budget)
+                if shaped == original {
+                    return neutral()
+                }
+                record_shaping(harness, session, route, original, shaped)
+                btk.adapters.put(response.clone(), "stdout".clone(), btk.adapters.str_value(shaped))
+            },
+            .None => return neutral(),
+        },
+        std.json.Value.Str { value } => {
+            let shaped = cap_output(value.clone(), budget)
+            if shaped == value {
+                return neutral()
+            }
+            record_shaping(harness, session, route, value, shaped)
+            btk.adapters.str_value(shaped)
+        },
+        _ => return neutral(),
+    }
+    let hso = btk.adapters.empty_object()
+    let hso1 = btk.adapters.put(hso, "hookEventName".clone(), btk.adapters.str_value("PostToolUse".clone()))
+    let hso2 = btk.adapters.put(hso1, "updatedToolOutput".clone(), updated)
+    let root = btk.adapters.empty_object()
+    let root1 = btk.adapters.put(root, "hookSpecificOutput".clone(), hso2)
+    btk.cli.Reply { text: "${std.json.Value.encode(root1)}\n", code: 0u8 }
+}
+
+fn replaced_result(payload: std.json.Value, harness: str, session: str, decision: str) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let response = match btk.adapters.get(payload.clone(), "tool_response") {
+        .Some(v) => v,
+        .None => return neutral(),
+    }
+    let original = match response_text(response) {
+        .Some(t) => t,
+        .None => return neutral(),
+    }
+    let shaped = cap_output(original.clone(), budget_bytes())
+    if shaped == original {
+        return neutral()
+    }
+    let route = match field_str(payload.clone(), "tool_name") {
+        .Some(name) => "tool $name",
+        .None => "tool".clone(),
+    }
+    record_shaping(harness, session, route, original, shaped)
+    let root = btk.adapters.empty_object()
+    let root1 = btk.adapters.put(root, "decision".clone(), btk.adapters.str_value(decision))
+    let root2 = btk.adapters.put(root1, "reason".clone(), btk.adapters.str_value(shaped))
+    btk.cli.Reply { text: "${std.json.Value.encode(root2)}\n", code: 0u8 }
+}
+
+fn opencode_execute_after(payload: std.json.Value, harness: str, session: str) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let original = match field_str(payload.clone(), "result") {
+        .Some(t) => t,
+        .None => return neutral(),
+    }
+    let shaped = cap_output(original.clone(), budget_bytes())
+    if shaped == original {
+        return neutral()
+    }
+    let route = match field_str(payload.clone(), "tool_name") {
+        .Some(name) => "tool $name",
+        .None => "tool".clone(),
+    }
+    record_shaping(harness, session, route, original, shaped)
+    let root = btk.adapters.empty_object()
+    let root1 = btk.adapters.put(root, "result".clone(), btk.adapters.str_value(shaped))
+    btk.cli.Reply { text: "${std.json.Value.encode(root1)}\n", code: 0u8 }
+}
+
+fn handle(event: str, harness: str, payload: std.json.Value) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let session = field_str(payload.clone(), "session_id") ?? "hook".clone()
+    if event == "PostToolUse" || event == "postToolUse" || event == "PostToolUseFailure" {
+        if harness == "codex" {
+            return replaced_result(payload, harness, session, "block".clone())
+        }
+        return claude_post_tool_use(payload, harness, session)
+    }
+    if event == "AfterTool" || event == "afterTool" {
+        return replaced_result(payload, harness, session, "deny".clone())
+    }
+    if event == "execute.after" {
+        return opencode_execute_after(payload, harness, session)
+    }
+    // Wired lifecycle/context events (UserPromptSubmit, SessionStart, PreCompact, PostCompact,
+    // BeforeModel, AfterModel, context): neutral response until the memory layer fills them in.
+    neutral()
+}
+
+/// The hook layer entry point.
+pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    if args.len() < 2u64 {
+        return neutral()
+    }
+    let event = args[1u64].clone()
+    let rest = args[2u64..]
+    let harness = flag_value(rest, "--harness") ?? "".clone()
+    let input = std.sys.Stdio.read_all_bytes(4_194_304u64) catch { _ => return neutral() }
+    let text = input.to_str() catch { _ => return neutral() }
+    if text.trim().is_empty() {
+        return neutral()
+    }
+    let parsed = std.json.Value.parse(text) catch { _ => return neutral() }
+    handle(event, harness, parsed)
+}

@@ -1,0 +1,389 @@
+namespace btk.adapters
+
+/// How a harness's hook configuration file is shaped.
+@derive(Eq, Show, Copy)
+pub enum HookStyle {
+    ClaudeLike,
+    Gemini,
+    PluginOnly,
+}
+
+/// One harness's install targets. Paths are resolved from the environment when `spec_for` runs,
+/// so `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME` and `XDG_CONFIG_HOME` are honored.
+@derive(Eq)
+pub struct AdapterSpec {
+    pub id: str,
+    pub settings: str,
+    pub instruction: str,
+    pub skill: str,
+    pub plugin: str,
+    pub style: HookStyle,
+    pub events: Vec<str>,
+    pub trust_note: str,
+}
+
+fn non_empty_env(name: str) -> Option<str> needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(v) => if v.trim().is_empty() { .None } else { .Some(v.trim().clone()) },
+        .None => .None,
+    }
+}
+
+fn home_dir() -> str needs { std.sys.Env } {
+    match non_empty_env("HOME") {
+        .Some(h) => h,
+        .None => ".".clone(),
+    }
+}
+
+fn under(base: str, parts: Vec<str>) -> str {
+    let out = base.clone()
+    for p in parts {
+        out = std.path.join(out, p)
+    }
+    out
+}
+
+fn claude_dir() -> str needs { std.sys.Env } {
+    match non_empty_env("CLAUDE_CONFIG_DIR") {
+        .Some(d) => d,
+        .None => std.path.join(home_dir(), ".claude"),
+    }
+}
+
+fn codex_dir() -> str needs { std.sys.Env } {
+    match non_empty_env("CODEX_HOME") {
+        .Some(d) => d,
+        .None => std.path.join(home_dir(), ".codex"),
+    }
+}
+
+fn gemini_dir() -> str needs { std.sys.Env } {
+    match non_empty_env("GEMINI_CLI_HOME") {
+        .Some(d) => std.path.join(d, ".gemini"),
+        .None => std.path.join(home_dir(), ".gemini"),
+    }
+}
+
+fn opencode_config_dir() -> str needs { std.sys.Env } {
+    let config_home = match non_empty_env("XDG_CONFIG_HOME") {
+        .Some(d) => d,
+        .None => std.path.join(home_dir(), ".config"),
+    }
+    std.path.join(config_home, "opencode")
+}
+
+fn events_of(names: Vec<str>) -> Vec<str> {
+    let out = Vec.new()
+    for n in names {
+        out.push(n.clone())
+    }
+    out
+}
+
+pub fn supported_ids() -> Vec<str> {
+    let out = Vec.new()
+    out.push("claude-code".clone())
+    out.push("codex".clone())
+    out.push("gemini-cli".clone())
+    out.push("opencode".clone())
+    out
+}
+
+pub fn spec_for(id: str) -> Option<AdapterSpec> needs { std.sys.Env } {
+    match id {
+        "claude-code" => {
+            let dir = claude_dir()
+            .Some(AdapterSpec {
+                id: "claude-code".clone(),
+                settings: std.path.join(dir.clone(), "settings.json"),
+                instruction: std.path.join(dir.clone(), "CLAUDE.md"),
+                skill: under(dir, ["skills".clone(), "btk".clone(), "SKILL.md".clone()]),
+                plugin: "".clone(),
+                style: HookStyle.ClaudeLike,
+                events: events_of(["SessionStart".clone(), "UserPromptSubmit".clone(), "PostToolUse".clone(), "PreCompact".clone()]),
+                trust_note: "".clone(),
+            })
+        },
+        "codex" => {
+            let dir = codex_dir()
+            .Some(AdapterSpec {
+                id: "codex".clone(),
+                settings: std.path.join(dir.clone(), "hooks.json"),
+                instruction: std.path.join(dir.clone(), "AGENTS.md"),
+                skill: under(dir, ["skills".clone(), "btk".clone(), "SKILL.md".clone()]),
+                plugin: "".clone(),
+                style: HookStyle.ClaudeLike,
+                events: events_of(["SessionStart".clone(), "UserPromptSubmit".clone(), "PostToolUse".clone(), "PreCompact".clone()]),
+                trust_note: "Codex CLI requires reviewing and trusting non-managed hooks: run `codex`, then `/hooks`, and trust BTK (or start with --dangerously-bypass-hook-trust).".clone(),
+            })
+        },
+        "gemini-cli" => {
+            let dir = gemini_dir()
+            .Some(AdapterSpec {
+                id: "gemini-cli".clone(),
+                settings: std.path.join(dir.clone(), "settings.json"),
+                instruction: std.path.join(dir.clone(), "GEMINI.md"),
+                skill: under(dir, ["skills".clone(), "btk".clone(), "SKILL.md".clone()]),
+                plugin: "".clone(),
+                style: HookStyle.Gemini,
+                events: events_of(["AfterTool".clone(), "BeforeModel".clone(), "AfterModel".clone()]),
+                trust_note: "Gemini CLI treats changed project hooks as untrusted until approved; user settings hooks apply directly.".clone(),
+            })
+        },
+        "opencode" => {
+            let dir = opencode_config_dir()
+            .Some(AdapterSpec {
+                id: "opencode".clone(),
+                settings: "".clone(),
+                instruction: std.path.join(dir.clone(), "AGENTS.md"),
+                skill: under(dir.clone(), ["skills".clone(), "btk".clone(), "SKILL.md".clone()]),
+                plugin: under(dir, ["plugins".clone(), "btk.ts".clone()]),
+                style: HookStyle.PluginOnly,
+                events: Vec.new(),
+                trust_note: "opencode auto-discovers plugins from its plugins directory; restart opencode to load BTK.".clone(),
+            })
+        },
+        _ => .None,
+    }
+}
+
+fn handler(event_name: str, harness: str, style: HookStyle) -> std.json.Value {
+    let command = "btk hook $event_name --harness $harness"
+    if style == HookStyle.Gemini {
+        let keys = Vec.new()
+        let vals = Vec.new()
+        keys.push("type".clone())
+        vals.push(str_value("command".clone()))
+        keys.push("command".clone())
+        vals.push(str_value(command))
+        keys.push("name".clone())
+        vals.push(str_value("btk".clone()))
+        keys.push("timeout".clone())
+        vals.push(std.json.Value.Number { value: std.json.Number { text: "10000".clone() } })
+        keys.push("description".clone())
+        vals.push(str_value("BTK output shaping and context hooks".clone()))
+        object_value(keys, vals)
+    } else {
+        let keys = Vec.new()
+        let vals = Vec.new()
+        keys.push("type".clone())
+        vals.push(str_value("command".clone()))
+        keys.push("command".clone())
+        vals.push(str_value(command))
+        object_value(keys, vals)
+    }
+}
+
+fn hook_group(event_name: str, harness: str, style: HookStyle) -> std.json.Value {
+    let keys = Vec.new()
+    let vals = Vec.new()
+    keys.push("matcher".clone())
+    vals.push(str_value("*".clone()))
+    if style == HookStyle.Gemini {
+        keys.push("sequential".clone())
+        vals.push(bool_value(false))
+    }
+    let handlers = Vec.new()
+    handlers.push(handler(event_name, harness, style))
+    keys.push("hooks".clone())
+    vals.push(list_value(handlers))
+    object_value(keys, vals)
+}
+
+fn handler_is_btk(handler: std.json.Value, harness: str) -> bool {
+    match get_str(handler, "command") {
+        .Some(cmd) => cmd.contains("btk hook") && cmd.contains("--harness $harness"),
+        .None => false,
+    }
+}
+
+fn entry_is_btk(entry: std.json.Value, harness: str) -> bool {
+    match get(entry.clone(), "hooks") {
+        .Some(list) => {
+            for item in as_list(list) {
+                if handler_is_btk(item.clone(), harness) {
+                    return true
+                }
+            }
+            false
+        },
+        .None => false,
+    }
+}
+
+fn hook_entry_list(hooks_obj: std.json.Value, event_name: str) -> Vec<std.json.Value> {
+    match get(hooks_obj, event_name) {
+        .Some(v) => as_list(v),
+        .None => Vec.new(),
+    }
+}
+
+/// Merge BTK's hook entries into an existing config document (Claude/Codex `hooks`, Gemini `hooks`
+/// + `hooksConfig.enabled`). Existing user hooks are kept byte-for-byte in value; re-running
+/// replaces BTK's own entries instead of duplicating them.
+pub fn patch_hooks_text(existing: str, spec: AdapterSpec) -> Result<str, str> {
+    let parsed = parse_text(existing)
+    let root = match parsed {
+        .Ok(v) => v,
+        .Err(msg) => return .Err("settings is not valid JSON: $msg"),
+    }
+    let hooks_obj = match get(root.clone(), "hooks") {
+        .Some(v) => v,
+        .None => empty_object(),
+    }
+    let updated_hooks = hooks_obj
+    for ev in spec.events {
+        let kept = Vec.new()
+        for item in hook_entry_list(updated_hooks.clone(), ev.clone()) {
+            if !entry_is_btk(item.clone(), spec.id.clone()) {
+                kept.push(item.clone())
+            }
+        }
+        kept.push(hook_group(ev.clone(), spec.id.clone(), spec.style))
+        updated_hooks = put(updated_hooks, ev.clone(), list_value(kept))
+    }
+    let with_hooks = put(root, "hooks".clone(), updated_hooks)
+    let final_root = if spec.style == HookStyle.Gemini {
+        let hc = match get(with_hooks.clone(), "hooksConfig") {
+            .Some(v) => v,
+            .None => empty_object(),
+        }
+        let hc2 = put(hc, "enabled".clone(), bool_value(true))
+        put(with_hooks, "hooksConfig".clone(), hc2)
+    } else {
+        with_hooks
+    }
+    .Ok(render_pretty(final_root))
+}
+
+/// Remove only BTK's hook entries from a config document. If GTK was the only hook in an event,
+/// the event key disappears too, so an unmodified config round-trips.
+pub fn unpatch_hooks_text(existing: str, spec: AdapterSpec) -> Result<str, str> {
+    let parsed = parse_text(existing)
+    let root = match parsed {
+        .Ok(v) => v,
+        .Err(msg) => return .Err("settings is not valid JSON: $msg"),
+    }
+    let hooks_obj = match get(root.clone(), "hooks") {
+        .Some(v) => v,
+        .None => return .Ok(existing.clone()),
+    }
+    let events = Vec.new()
+    let values = Vec.new()
+    match hooks_obj {
+        std.json.Value.Object { keys, values: vals } => {
+            for i in 0..keys.len() {
+                events.push(keys[i].clone())
+                values.push(vals[i].clone())
+            }
+        },
+        _ => return .Ok(existing.clone()),
+    }
+    let new_hooks = empty_object()
+    let mut_hooks = new_hooks
+    for i in 0..events.len() {
+        let ev = events[i].clone()
+        let kept = Vec.new()
+        for item in as_list(values[i].clone()) {
+            if !entry_is_btk(item.clone(), spec.id.clone()) {
+                kept.push(item.clone())
+            }
+        }
+        if kept.len() > 0u64 {
+            mut_hooks = put(mut_hooks, ev, list_value(kept))
+        }
+    }
+    let stripped = if is_empty_object(mut_hooks.clone()) {
+        remove(root.clone(), "hooks".clone())
+    } else {
+        put(root.clone(), "hooks".clone(), mut_hooks)
+    }
+    let final_root = if spec.style == HookStyle.Gemini {
+        match get(stripped.clone(), "hooksConfig") {
+            .Some(hc) => {
+                let keys = Vec.new()
+                match hc.clone() {
+                    std.json.Value.Object { keys: ks, .. } => for i in 0..ks.len() {
+                        keys.push(ks[i].clone())
+                    },
+                    _ => (),
+                }
+                let only_enabled = keys.len() == 1u64 && keys[0u64] == "enabled"
+                let enabled_true = match get(hc.clone(), "enabled") {
+                    .Some(v) => match v {
+                        std.json.Value.Bool { value } => value,
+                        _ => false,
+                    },
+                    .None => false,
+                }
+                if only_enabled && enabled_true {
+                    remove(stripped.clone(), "hooksConfig".clone())
+                } else {
+                    stripped.clone()
+                }
+            },
+            .None => stripped.clone(),
+        }
+    } else {
+        stripped.clone()
+    }
+    return .Ok(render_pretty(final_root))
+}
+
+/// The TypeScript plugin opencode loads from its plugins directory. It calls back into
+/// `btk hook` for `execute.after` (output shaping) and `context` (reserved for the memory layer);
+/// every call is wrapped so a missing or failing btk never breaks opencode.
+pub fn plugin_source() -> str {
+    """
+// btk:begin — managed by `btk init`, removed by `btk uninstall`
+import { Plugin } from "@opencode/plugin"
+import { execFileSync } from "node:child_process"
+
+function callBtk(event: string, payload: unknown): any {
+  try {
+    const out = execFileSync("btk", ["hook", event, "--harness", "opencode"], {
+      input: JSON.stringify(payload),
+      encoding: "utf8",
+      timeout: 5000,
+    })
+    return JSON.parse(out)
+  } catch {
+    return null
+  }
+}
+
+export default Plugin.define({
+  id: "btk",
+  async setup(ctx: any) {
+    await ctx.tool.hook("execute.after", async (event: any) => {
+      const response = callBtk("execute.after", {
+        result: event.result,
+        session_id: event.sessionID,
+      })
+      if (response && typeof response.result === "string") {
+        event.result = response.result
+      }
+    })
+    await ctx.session.hook("context", async (event: any) => {
+      callBtk("context", { session_id: event.sessionID })
+    })
+  },
+})
+// btk:end
+"""
+}
+
+pub fn instruction_block(skill_path: str) -> str {
+    """
+<!-- btk:begin -->
+## BTK (Blood Token Killer)
+
+BTK is wired into this harness. Prefer `btk exec -- <command>` for noisy commands and run
+`btk gain` to see tokens saved. Essential commands: `btk exec`, `btk gain`, `btk memory add`,
+`btk memory search`, `btk context`, `btk report`.
+
+Skill: `$skill_path`
+<!-- btk:end -->
+"""
+}
