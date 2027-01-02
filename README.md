@@ -49,9 +49,9 @@ attaches the binaries, checksums, corpus and skill to the GitHub release. `workf
 dry run that builds and verifies everything without creating a release.
 
 For user-facing changes, add a [changeset](.changeset/README.md). Changesets opens a version PR;
-merging that PR pushes the version tag and runs the release workflow. The first push to `main`
-with no pending changesets publishes the initial `v0.0.1` release. A manually pushed `v*` tag
-also triggers the release workflow; the tag must match the CLI version.
+merging that PR updates the version and changelog but does not tag or publish a release. When
+ready, the owner pushes a `v*` tag on the release commit to trigger the release workflow. The
+tag must match the CLI version, starting with `v0.0.1`.
 The repository must allow GitHub Actions to create pull requests under **Settings → Actions → General**.
 
 ## How it works
