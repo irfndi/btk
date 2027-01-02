@@ -87,10 +87,13 @@ def recall(marker, expected):
     ident = marker.split('--recall ', 1)[1].split(']', 1)[0]
     assert btk('exec', '--recall', ident) == expected
 
-def hook(path, content, **fields):
-    payload = dict(tool_name='Read', tool_input={'file_path': path}, tool_response=content, **fields)
+def hook_result(payload):
+    content = payload['tool_response']
     response = json.loads(btk('hook', 'PostToolUse', '--harness', 'claude-code', data=json.dumps(payload)))
     return response.get('hookSpecificOutput', {}).get('updatedToolOutput', content)
+
+def hook(path, content, **fields):
+    return hook_result(dict(tool_name='Read', tool_input={'file_path': path}, tool_response=content, **fields))
 
 file = root / 'input'
 alias = root / 'alias'
@@ -104,6 +107,14 @@ assert first == before, first
 same = btk(*cmd)
 assert same.startswith('[btk dedup: unchanged') and len(same) < len(before), same
 recall(same, before)
+ident = same.split('--recall ', 1)[1][:-1]
+recalled = btk('exec', '--recall', ident)
+assert recalled == before
+assert hook_result(dict(tool_name='Bash', tool_input={'command': f'btk exec --recall {ident}'},
+                        tool_response=recalled, session_id='session-a')) == before
+raw = btk('exec', '--raw', '--', 'cat', str(file))
+assert hook_result(dict(tool_name='Bash', tool_input={'command': f'btk exec --raw -- cat {file}'},
+                        tool_response=raw, session_id='session-a')) == before
 across_keys = btk('exec', '--', 'cat', str(alias))
 assert across_keys.startswith('[btk dedup: unchanged'), across_keys
 assert btk(*cmd, BTK_SESSION='session-b') == before

@@ -41,6 +41,21 @@ fn command_kind(payload: std.json.Value) -> btk.exec.classify.Kind {
     }
 }
 
+fn requests_raw_output(payload: std.json.Value) -> bool {
+    let input = btk.adapters.get(payload.clone(), "tool_input") ?? btk.adapters.get(payload, "toolInput") ?? return false
+    let command = field_str(input, "command") ?? return false
+    let argv = std.text.split_whitespace(command)
+    let tokens: Vec<str> = Vec.new()
+    for arg in argv { tokens.push(arg.trim_matches("'").trim_matches("\"").clone()) }
+    if !btk.exec.classify.command_starts_with(tokens, ["btk", "exec"]) { return false }
+    for i in 0..tokens.len() - 1u64 {
+        if btk.exec.classify.command_starts_with(tokens[i..], ["btk", "exec"]) && tokens[i + 1u64] == "exec" {
+            return btk.exec.requests_raw_output(tokens[i + 2u64..])
+        }
+    }
+    false
+}
+
 fn tool_key(payload: std.json.Value) -> str {
     let name = field_str(payload.clone(), "tool_name") ?? field_str(payload.clone(), "toolName") ?? "tool"
     let input = btk.adapters.get(payload.clone(), "tool_input") ?? btk.adapters.get(payload, "toolInput") ?? std.json.Value.Null
@@ -53,6 +68,7 @@ fn tool_key(payload: std.json.Value) -> str {
 
 fn shape_output(text: str, budget: u64, payload: std.json.Value, session: str) -> str
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if requests_raw_output(payload.clone()) { return text.clone() }
     let shaped = btk.exec.shape.fail_open(command_kind(payload.clone()), text, budget)
     let effective = if session != "hook" && !session.is_empty() {
         session

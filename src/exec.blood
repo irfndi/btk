@@ -88,6 +88,11 @@ fn parse(args: [str]) -> Opts {
     o
 }
 
+pub fn requests_raw_output(args: [str]) -> bool {
+    let opts = parse(args)
+    opts.raw || opts.recall is .Some(_)
+}
+
 fn out(text: str) -> btk.cli.Reply {
     btk.cli.Reply { text: text.clone(), code: 0u8 }
 }
