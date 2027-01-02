@@ -48,6 +48,9 @@ fn apply_table(move c: ProxyConfig, t: toml.Value) -> ProxyConfig {
     c.edit.trim_head_bytes = get_u64(t, "trim_head_bytes", c.edit.trim_head_bytes)
     c.edit.trim_tail_bytes = get_u64(t, "trim_tail_bytes", c.edit.trim_tail_bytes)
     c.edit.openai_implicit_safe = get_bool(t, "openai_implicit_safe", c.edit.openai_implicit_safe)
+    c.edit.cache_breakpoints = get_bool(t, "cache_breakpoints", c.edit.cache_breakpoints)
+    c.edit.max_cache_breakpoints = get_u64(t, "max_cache_breakpoints", c.edit.max_cache_breakpoints)
+    c.edit.shape_tool_results = get_bool(t, "shape_tool_results", c.edit.shape_tool_results)
     c
 }
 

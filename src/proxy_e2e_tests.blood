@@ -211,3 +211,23 @@ test "proxy e2e streams SSE, passes traffic through and edits only the cache-saf
         assert code == 0u8
     }
 }
+
+test "proxy e2e replays recorded tool logs and measures prompt-cache impact" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-proxy-cache-replay")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let bin = match proxy_e2e_bin(dir) {
+            .Ok(b) => b,
+            .Err(msg) => {
+                dbg(msg)
+                assert false
+                return
+            },
+        }
+        let (code, out, err) = proxy_e2e_run_shell("timeout 40 python3 tests/proxy_cache_replay.py $bin $dir")
+        dbg(out)
+        if code != 0u8 { dbg(err) }
+        assert code == 0u8
+    }
+}
