@@ -5,9 +5,13 @@ name: release
 # test. `workflow_dispatch` is a dry run: it builds and verifies the same assets and uploads them
 # as workflow artifacts without touching a release.
 #
-# Cutting a release (owner only):
-#   git tag -a v0.0.1 -m "btk 0.0.1"
-#   git push origin v0.0.1
+# Linux binaries are dynamically linked against glibc and built on matching Ubuntu 24.04 runners.
+# Static musl is not built: the pinned crypto.awslc/tls.awslc packages publish no musl archive.
+#
+# Cutting a release (owner only — tag must match `btk version` / `package.blood`, e.g. v0.1.0):
+#   VERSION="$(awk -F'"' '/^version[[:space:]]*=/{print $2; exit}' package.blood)"
+#   git tag -a "v$VERSION" -m "btk $VERSION"
+#   git push origin "v$VERSION"
 
 on:
   push:
@@ -31,27 +35,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Linux binaries are static musl; each target builds on a matching host so no
-          # cross-compile linker is needed.
-          - asset: btk-linux-x86_64
+          # Linux binaries are dynamically linked against glibc; each target builds natively on a
+          # matching Ubuntu runner.
+          - asset: btk-linux-x86_64-glibc
             os: linux
-            target: x86_64-unknown-linux-musl
-            musl: true
+            target: linux-x64
             runner: ubuntu-24.04
-          - asset: btk-linux-arm64
+          - asset: btk-linux-arm64-glibc
             os: linux
-            target: aarch64-unknown-linux-musl
-            musl: true
+            target: linux-arm64
             runner: ubuntu-24.04-arm
           - asset: btk-macos-arm64
             os: macos
             target: ""
-            musl: false
             runner: macos-15
           - asset: btk-macos-x86_64
             os: macos
             target: ""
-            musl: false
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
     steps:
@@ -74,12 +74,6 @@ jobs:
       - name: Toolchain version
         run: blood --version
 
-      - name: Install musl toolchain
-        if: matrix.musl
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq musl-tools musl-dev
-
       - name: Build
         run: |
           set -eu
@@ -94,7 +88,8 @@ jobs:
       - name: Verify binary
         run: |
           set -eu
-          OUT="$("dist/${{ matrix.asset }}" version)"
+          BIN="dist/${{ matrix.asset }}"
+          OUT="$("$BIN" version)"
           echo "$OUT"
           case "$OUT" in
             "btk "*) ;;
@@ -104,16 +99,26 @@ jobs:
             echo "version output '$OUT' does not match release tag '$GITHUB_REF_NAME'" >&2
             exit 1
           fi
+          file "$BIN"
           if [ "${{ matrix.os }}" = "linux" ]; then
-            file "dist/${{ matrix.asset }}"
-            if ldd "dist/${{ matrix.asset }}" >/dev/null 2>&1; then
-              echo "linux release binary is not static" >&2
+            if ! ldd "$BIN" > ldd.txt 2>&1; then
+              cat ldd.txt
+              echo "linux release binary is not dynamically linked" >&2
+              exit 1
+            fi
+            cat ldd.txt
+            grep -q 'libc\.so\.6' ldd.txt || {
+              echo "linux release binary is not linked against glibc" >&2
+              exit 1
+            }
+            if grep -Eq 'libssl|libcrypto' ldd.txt; then
+              echo "linux release binary unexpectedly links OpenSSL/AWS-LC dynamically" >&2
               exit 1
             fi
           fi
 
       - name: Installer smoke test
-        if: matrix.asset == 'btk-linux-x86_64'
+        if: matrix.asset == 'btk-linux-x86_64-glibc'
         run: sh scripts/smoke-install.sh "dist/${{ matrix.asset }}"
 
       - name: Upload build artifact
@@ -142,9 +147,9 @@ jobs:
           set -eu
           cp corpus/capabilities.yaml dist/capabilities.yaml
           cp skills/btk/SKILL.md dist/SKILL.md
-          (cd dist && for f in btk-linux-x86_64 btk-linux-arm64 btk-macos-arm64 btk-macos-x86_64 capabilities.yaml SKILL.md; do
+          (cd dist && for f in btk-linux-x86_64-glibc btk-linux-arm64-glibc btk-macos-arm64 btk-macos-x86_64 capabilities.yaml SKILL.md; do
             test -f "$f" || { echo "missing release asset: $f" >&2; exit 1; }
-          done && sha256sum btk-linux-x86_64 btk-linux-arm64 btk-macos-arm64 btk-macos-x86_64 capabilities.yaml SKILL.md > SHA256SUMS)
+          done && sha256sum btk-linux-x86_64-glibc btk-linux-arm64-glibc btk-macos-arm64 btk-macos-x86_64 capabilities.yaml SKILL.md > SHA256SUMS)
           cat dist/SHA256SUMS
 
       - name: Verify and smoke-test assembled release
