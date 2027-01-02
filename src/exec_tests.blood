@@ -3,7 +3,7 @@ namespace btk.tests
 /// The shaping engine's contract, as properties. Every one of these is checked over random
 /// input with shrinking, so a failure arrives as a tiny counterexample rather than a transcript.
 fn draw_kind(mut t: std.Tape) -> btk.exec.classify.Kind {
-    match t.pick(12u64) {
+    match t.pick(13u64) {
         0u64 => .GitStatus,
         1u64 => .GitDiff,
         2u64 => .GitLog,
@@ -15,6 +15,7 @@ fn draw_kind(mut t: std.Tape) -> btk.exec.classify.Kind {
         8u64 => .Listing,
         9u64 => .Docker,
         10u64 => .Net,
+        11u64 => .Log,
         _ => .Generic,
     }
 }
@@ -186,6 +187,14 @@ test "every kind round-trips through its name" (seed: u64, mut random: std.Tape)
 }
 
 test "the command a harness types classifies to the filter that fits it" {
+    assert btk.exec.classify.classify(["journalctl", "-u", "queue-api"]) == .Log
+    assert btk.exec.classify.classify(["docker", "logs", "web"]) == .Log
+    assert btk.exec.classify.classify(["docker", "compose", "logs"]) == .Log
+    assert btk.exec.classify.classify(["kubectl", "logs", "pod/checkout"]) == .Log
+    assert btk.exec.classify.classify(["kubectl", "get", "pods"]) == .Generic
+    assert btk.exec.classify.classify(["blood", "test"]) == .Test
+    assert btk.exec.classify.classify(["blood", "build"]) == .Build
+    assert btk.exec.classify.classify(["docker", "build", "."]) == .Docker
     assert btk.exec.classify.classify(["git", "status"]) == .GitStatus
     assert btk.exec.classify.classify(["git", "diff", "HEAD"]) == .GitDiff
     assert btk.exec.classify.classify(["git", "log", "--oneline"]) == .GitLog
@@ -313,6 +322,104 @@ test "search compression keeps pinned lines verbatim and breaks runs around them
     assert shaped.contains("pinned hit stays exactly as printed")
     assert shaped.contains("src/deeply/nested/module/handler.py")
     assert shaped.len() < raw.len()
+}
+
+test "a completed run drops redundant per-test failure noise but keeps the failure" {
+    let raw = "running 3 tests\ntest tests::subs ... FAILED\n\nfailures:\n\n---- tests::subs stdout ----\nthread 'tests::subs' panicked at src/lib.rs:7:25:\nassertion `left == right` failed\n  left: 3\n right: 4\nstack backtrace:\n   0: __rustc::rust_begin_unwind\n             at /rustc/abc/library/std/src/panicking.rs:676:5\n   1: core::panicking::panic_fmt\n             at /rustc/abc/library/core/src/panicking.rs:80:14\nnote: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.\n\nfailures:\n    tests::subs\n\ntest result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
+    let shaped = btk.exec.shape.shape(.Test, raw, 8000u64)
+    // the failure itself: panic location, assertion, diff, summary all stay
+    assert shaped.contains("panicked at src/lib.rs:7:25")
+    assert shaped.contains("assertion `left == right` failed")
+    assert shaped.contains("left: 3")
+    assert shaped.contains("tests::subs")
+    assert shaped.contains("test result: FAILED")
+    // redundant enumeration and backtrace machinery go
+    assert !shaped.contains("test tests::subs ... FAILED")
+    assert !shaped.contains("stack backtrace")
+    assert !shaped.contains("rust_begin_unwind")
+    assert !shaped.contains("panicking.rs")
+    assert !shaped.contains("RUST_BACKTRACE")
+    assert !shaped.contains("running 3 tests")
+}
+
+test "a crashed run keeps per-test failure lines because nothing else reports them" {
+    let raw = "running 3 tests\ntest tests::adds ... ok\ntest tests::subs ... FAILED\nthread 'main' panicked at src/bin.rs:3:5:\nboom\n"
+    let shaped = btk.exec.shape.shape(.Test, raw, 8000u64)
+    assert shaped.contains("test tests::subs ... FAILED")
+    assert !shaped.contains("test tests::adds ... ok")
+}
+
+test "pytest noise trims passes, verbose diff expansion and redundant progress" {
+    let raw = "platform linux -- Python 3.12.16\ncollecting ... collected 2 items\ntest_a.py::test_ok PASSED [ 50%]\ntest_a.py::test_bad FAILED [100%]\n_____ test_bad _____\n    def test_bad():\n>       assert 1 == 2\nE       AssertionError: assert 1 == 2\nE\nE         Full diff:\nE           [\nE         +     2,\nE         ...Full output truncated (3 lines hidden), use '-vv' to show\ntest_a.py:3: AssertionError\n===== short test summary info =====\nFAILED test_a.py::test_bad - AssertionError: assert 1 == 2\n===== 1 failed, 1 passed in 0.01s =====\n"
+    let shaped = btk.exec.shape.shape(.Test, raw, 8000u64)
+    assert shaped.contains("E       AssertionError: assert 1 == 2")
+    assert shaped.contains("test_a.py:3: AssertionError")
+    assert shaped.contains("FAILED test_a.py::test_bad")
+    assert shaped.contains("1 failed, 1 passed")
+    assert !shaped.contains("PASSED")
+    assert !shaped.contains("test_a.py::test_bad FAILED [100%]")
+    assert !shaped.contains("Full diff")
+    assert !shaped.contains("truncated")
+}
+
+test "passing blood tests collapse to the summary; a failure would keep its name" {
+    let raw = "query-v2 test scope=workspace\nbtk.tests.shaping never expands random UTF-8 output (depth 0, Direct) vm\n  pass cases=8\nbtk.tests.shaping is idempotent on already-shaped output (depth 0, Direct) vm\n  pass cases=8\nok listed=0 picked=2 executed=2 passed=2 failed=0 skipped=0 refused=0\n"
+    let shaped = btk.exec.shape.shape(.Test, raw, 8000u64)
+    assert shaped.contains("ok listed=0 picked=2")
+    assert !shaped.contains("pass cases")
+    assert !shaped.contains("(depth ")
+}
+
+test "log shaping drops spinners, group markers and info chatter but keeps errors" {
+    let raw = "::group::install toolchain\n⠋ install toolchain: waiting for worker\n⠙ install toolchain: waiting for worker\n✓ install toolchain complete\n::endgroup::\n{\"level\": \"info\", \"service\": \"queue-api\", \"path\": \"/health\", \"status\": 200}\n{\"level\": \"info\", \"service\": \"queue-api\", \"path\": \"/health\", \"status\": 200}\n{\"level\": \"error\", \"service\": \"queue-api\", \"path\": \"/checkout\", \"status\": 503, \"msg\": \"dependency unavailable\"}\nJob succeeded\n"
+    let packs = btk.exec.packs.builtins()
+    let shaped = btk.exec.shape.fail_open_with_packs(.Log, ["journalctl", "-u", "queue-api"], packs, raw, 8000u64)
+    assert shaped.len() < raw.len()
+    assert shaped.contains("dependency unavailable")
+    assert shaped.contains("Job succeeded")
+    assert !shaped.contains("waiting for worker")
+    assert !shaped.contains("::group::")
+    assert !shaped.contains("::endgroup::")
+    assert !shaped.contains("\"/health\"")
+    // idempotent: shaping the shaped output changes nothing
+    assert btk.exec.shape.fail_open_with_packs(.Log, ["journalctl"], packs, shaped, 8000u64) == shaped
+}
+
+test "git log file rows survive even when a file is named like pytest noise" {
+    let raw = "commit bd7a12b39b2a0cb798aeba43eabf3557389f76ff\nAuthor: BTK Fixture <fixture@example.invalid>\nDate:   Thu Jan 1 00:00:00 2026 +0000\n\n    Rename helper\n\nE\nsrc/exec/shape.blood\nREADME.md\n"
+    let packs = btk.exec.packs.builtins()
+    let shaped = btk.exec.shape.fail_open_with_packs(.GitLogFiles, ["git", "log", "--name-only"], packs, raw, std.u64.MAX)
+    let lines = shaped.lines()
+    let found = false
+    for i in 0..lines.len() { if lines[i] == "E" { found = true } }
+    assert found
+}
+
+test "log shaping never drops an error line and never grows the input" (seed: u64, mut random: std.Tape) {
+    let n = random.uint_span(0u64, 40u64)
+    let text = "".clone()
+    let errors = Vec.new<str>()
+    for i in 0..n {
+        let pick = random.pick(6u64)
+        let line = match pick {
+            0u64 => "{\"level\": \"info\", \"msg\": \"request complete\", \"seq\": $i}",
+            1u64 => "::group::step$i",
+            2u64 => "⠋ step$i: waiting for worker",
+            3u64 => "✓ step$i complete",
+            4u64 => "::endgroup::",
+            _ => "{\"level\": \"error\", \"msg\": \"boom $i\", \"status\": 503}",
+        }
+        if pick == 5u64 { errors.push(line.clone()) }
+        text.push(line)
+        text.push("\n")
+    }
+    let packs = btk.exec.packs.builtins()
+    let shaped = btk.exec.shape.fail_open_with_packs(.Log, ["journalctl"], packs, text, std.u64.MAX)
+    assert shaped.len() <= text.len()
+    for i in 0..errors.len() {
+        assert shaped.contains(errors[i])
+    }
+    assert btk.exec.shape.fail_open_with_packs(.Log, ["journalctl"], packs, shaped, std.u64.MAX) == shaped
 }
 
 test "a shaped failure keeps every line that explains it" {

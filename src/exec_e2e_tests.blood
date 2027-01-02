@@ -264,7 +264,7 @@ fn noisy_fixtures() -> Vec<ReplayFixture> {
         ("go_test", "go test", "cache_test.go:81: got expiry 3600, want 1800\n--- FAIL: TestRestorePreservesExpiry\nFAIL\texample.com/reporting/cache"),
         ("ls", "ls", "latest -> reports/may 24.json"),
         ("npm_install", "npm install", "npm warn deprecated inflight@1.0.6\nadded 211 packages\nfound 0 vulnerabilities"),
-        ("pytest", "pytest", "test_expiry_is_preserved FAILED\nassert 3600 == 1800\ntests/test_cache.py:81: AssertionError\nValidation PASSED at 1800 seconds\n1 failed, 46 passed"),
+        ("pytest", "pytest", "FAILED tests/test_cache.py::test_expiry_is_preserved\nassert 3600 == 1800\ntests/test_cache.py:81: AssertionError\nValidation PASSED at 1800 seconds\n1 failed, 46 passed"),
         ("rg", "rg", "tests/cache_roundtrip.rs\n29:    assert_eq!(expiry, session.expiry());"),
         ("vitest", "vitest", "src/cache.test.ts:18:32\nAssertionError: expected 3600 to be 1800\nFailed Tests 1\nTests  1 failed"),
     ]
@@ -298,15 +298,24 @@ fn replay(bin: str, dir: str, command: str, input: str) -> std.sys.Output
     std.sys.Process.run_status(cmd)?
 }
 
+/// Per-test FAILED progress lines (`test x ... FAILED`, `x.py::test_y FAILED [100%]`) repeat
+/// the failure block and summary of a completed run, so shaping drops them: they are
+/// progress, not diagnostics. SKIPPED lines stay: their reason appears nowhere else.
+fn progress_redundant(t: str) -> bool {
+    if t.starts_with("test ") && t.ends_with("... FAILED") { return true }
+    t.contains("::") && t.contains(" FAILED ") && t.ends_with("%]")
+}
+
 fn assert_signals(kind: btk.exec.classify.Kind, raw: str, out: str) {
     let lines = raw.lines()
     for i in 0..lines.len() {
         let line = lines[i]
         let t = line.trim()
-        let diagnostic = t.starts_with("error:") || t.starts_with("ERROR:")
+        let diagnostic = (t.starts_with("error:") || t.starts_with("ERROR:")
             || t.starts_with("warning:") || t.starts_with("npm warn ") || t.contains("error TS")
             || t.contains(" FAILED") || t.starts_with("FAIL") || t.starts_with("--- FAIL:")
-            || t.contains("AssertionError") || t.contains("panicked at ")
+            || t.contains("AssertionError") || t.contains("panicked at "))
+            && !progress_redundant(t)
         let diff = kind == .GitDiff && (line.starts_with("+") || line.starts_with("-") || line.starts_with("@@"))
         let log = kind == .GitLog && line.starts_with("    ") && !t.is_empty()
         let listings = (kind == .Search || kind == .Listing) && !t.is_empty() && !btk.exec.shape.total_line(t)

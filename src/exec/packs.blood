@@ -213,7 +213,7 @@ kinds = ["test"]
 drop_blank = true
 drop_dividers = true
 drop_prefixes = ['Finished `test` profile ', "RUN  v", "Start at  ", "Duration  ", "Running unittests ", "Time: "]
-keep_prefixes = ["test result:", "Test Files", "Tests  ", "--- FAIL:", "short test summary info"]
+keep_prefixes = ["test result: FAILED", "Test Files", "Tests  ", "--- FAIL:", "short test summary info"]
 "#),
         ("build.toml", r#"name = "build"
 kinds = ["build"]
@@ -250,6 +250,12 @@ kinds = ["net"]
 drop_prefixes = ["* ALPN:", "* schannel: disabled automatic use of client certificate"]
 keep_contains = ["alert", "HTTP/"]
 "#),
+        ("log.toml", r#"name = "log"
+kinds = ["log"]
+drop_blank = true
+drop_prefixes = ["::group::", "::endgroup::", "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+drop_contains = ['"level": "info"', '"level":"info"', '"level": "debug"', '"level":"debug"', "level=info ", "level=debug "]
+"#),
         ("go-test.toml", r#"name = "go-test"
 kinds = ["test"]
 commands = [["go", "test"]]
@@ -258,10 +264,10 @@ drop_prefixes = ["=== RUN   ", "=== PAUSE ", "=== CONT  ", "--- PASS: "]
         ("pytest.toml", r#"name = "pytest"
 kinds = ["test"]
 commands = [["pytest"], ["py.test"], ["python", "-m", "pytest"], ["python3", "-m", "pytest"]]
-drop_prefixes = ["platform ", "rootdir: ", "configfile: ", "plugins: ", "asyncio: mode=", "collecting ... collected "]
+drop_prefixes = ["platform ", "rootdir: ", "configfile: ", "plugins: ", "asyncio: mode=", "collecting ... collected ", "cachedir: "]
 drop_contains = [" test session starts "]
 drop_pytest_passes = true
-keep_prefixes = ["E ", "> ", "assert ", "Captured "]
+keep_prefixes = ["> ", "assert ", "Captured "]
 "#),
         ("npm.toml", r#"name = "npm"
 kinds = ["build"]
