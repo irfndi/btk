@@ -211,6 +211,110 @@ test "the command a harness types classifies to the filter that fits it" {
     assert btk.exec.classify.classify([]) == .Generic
 }
 
+/// rg-style output: several files, each a run of consecutive-line hits whose content differs
+/// only in its step number, plus scattered single hits.
+fn draw_search_output(mut t: std.Tape) -> (str, Vec<str>) {
+    let text = "".clone()
+    let paths = Vec.new<str>()
+    let groups = t.uint_span(1u64, 5u64)
+    let i = 0u64
+    while i < groups {
+        let svc = t.pick(6u64)
+        let names = ["orders", "payments", "inventory", "shipping", "customers", "analytics"]
+        let file = t.uint_span(0u64, 20u64)
+        let path = "services/${names[svc]}/components/handler_$file.py"
+        if !paths.contains(path) { paths.push(path.clone()) }
+        let hits = t.uint_span(1u64, 12u64)
+        let line_no = t.uint_span(1u64, 40u64)
+        let h = 0u64
+        while h < hits {
+            text.push(path)
+            text.push(":")
+            std.text.push_u64(mut text, line_no)
+            text.push(":    # request step ")
+            std.text.push_u64(mut text, h)
+            text.push(": validate the payload and record the result\n")
+            line_no += 1u64
+            h += 1u64
+        }
+        i += 1u64
+    }
+    (text, paths)
+}
+
+test "compressed search output never expands, stays idempotent and keeps every file" (seed: u64, mut random: std.Tape) {
+    let (text, paths) = draw_search_output(mut random)
+    let shaped = btk.exec.shape.shape(.Search, text, std.u64.MAX)
+    assert btk.exec.shape.shape(.Search, shaped, std.u64.MAX) == shaped
+    let safe = btk.exec.shape.fail_open(.Search, text, std.u64.MAX)
+    assert safe.len() <= text.len()
+    assert btk.exec.shape.fail_open(.Search, safe, std.u64.MAX) == safe
+    for i in 0..paths.len() {
+        assert safe.contains(paths[i])
+    }
+    let budget = random.uint_span(btk.exec.MIN_BUDGET, 1200u64)
+    let capped = btk.exec.shape.fail_open(.Search, text, budget)
+    assert capped == text || capped.len() <= budget
+}
+
+/// find-style output: bare paths under a handful of shared directories.
+fn draw_listing_output(mut t: std.Tape) -> (str, Vec<str>) {
+    let text = "".clone()
+    let names = Vec.new<str>()
+    let groups = t.uint_span(1u64, 5u64)
+    let i = 0u64
+    while i < groups {
+        let svc = t.pick(6u64)
+        let dirnames = ["orders", "payments", "inventory", "shipping", "customers", "analytics"]
+        let dir = "services/${dirnames[svc]}/components/"
+        let entries = t.uint_span(1u64, 10u64)
+        let e = 0u64
+        while e < entries {
+            let file = t.uint_span(0u64, 30u64)
+            let name = "handler_$file.py"
+            if !names.contains(name) { names.push(name.clone()) }
+            text.push(dir)
+            text.push(name)
+            text.push("\n")
+            e += 1u64
+        }
+        i += 1u64
+    }
+    (text, names)
+}
+
+test "compressed listings never expand, stay idempotent and keep every entry name" (seed: u64, mut random: std.Tape) {
+    let (text, names) = draw_listing_output(mut random)
+    let shaped = btk.exec.shape.shape(.Listing, text, std.u64.MAX)
+    assert btk.exec.shape.shape(.Listing, shaped, std.u64.MAX) == shaped
+    let safe = btk.exec.shape.fail_open(.Listing, text, std.u64.MAX)
+    assert safe.len() <= text.len()
+    for i in 0..names.len() {
+        assert safe.contains(names[i])
+    }
+}
+
+test "search compression keeps pinned lines verbatim and breaks runs around them" {
+    let packs = Vec.new<btk.exec.packs.Pack>()
+    packs.push(btk.exec.packs.parse("name = 'pin'\nkinds = ['search']\nkeep_contains = ['pinned hit']", "pin.toml")?)
+    let raw = "".clone()
+    for n in 2u64..8u64 {
+        raw.push("src/deeply/nested/module/handler.py:")
+        std.text.push_u64(mut raw, n)
+        raw.push(":alpha beta gamma step\n")
+    }
+    raw.push("src/deeply/nested/module/other.py:4:pinned hit stays exactly as printed\n")
+    for n in 2u64..8u64 {
+        raw.push("src/deeply/nested/module/other.py:")
+        std.text.push_u64(mut raw, n)
+        raw.push(":alpha beta gamma step\n")
+    }
+    let shaped = btk.exec.shape.fail_open_with_packs(.Search, ["rg"], packs, raw, std.u64.MAX)
+    assert shaped.contains("pinned hit stays exactly as printed")
+    assert shaped.contains("src/deeply/nested/module/handler.py")
+    assert shaped.len() < raw.len()
+}
+
 test "a shaped failure keeps every line that explains it" {
     let raw = "   Compiling fx v0.1.0\n    Finished `test` profile in 1.51s\n\nrunning 3 tests\ntest tests::adds ... ok\ntest tests::multiplies ... ok\ntest tests::subs ... FAILED\n\nfailures:\n\n---- tests::subs stdout ----\nthread 'tests::subs' panicked at src/lib.rs:7:25:\nassertion `left == right` failed\n  left: 3\n right: 4\n\ntest result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
     let shaped = btk.exec.shape.shape(.Test, raw, 8000u64)

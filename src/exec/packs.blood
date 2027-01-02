@@ -233,7 +233,6 @@ drop_blank = true
         ("listing.toml", r#"name = "listing"
 kinds = ["listing"]
 commands = [["ls"], ["ll"], ["dir"]]
-drop_prefixes = ["total "]
 "#),
         ("find.toml", r#"name = "find"
 kinds = ["listing"]

@@ -267,8 +267,8 @@ fn filter_with_keeps(kind: btk.exec.classify.Kind, lines: Vec<str>, keep: Vec<bo
         .Test => test_filter(lines, keep),
         .Build => drop_where(lines, keep, build_noise),
         .Lint => drop_where(lines, keep, lint_noise),
-        .Search => drop_where(lines, keep, search_noise),
-        .Listing => drop_where(lines, keep, listing_noise),
+        .Search => search_filter(lines, keep),
+        .Listing => listing_filter(lines, keep),
         .Docker => if packed { drop_where(lines, keep, buildkit_progress) } else { drop_where(lines, keep, docker_noise) },
         .Net => drop_where(lines, keep, net_noise),
         _ => keep_all(lines),
@@ -539,15 +539,342 @@ fn lint_noise(l: str) -> bool {
     false
 }
 
-fn search_noise(l: str) -> bool {
-    let _ = l
-    false
+// ---------------------------------------------------------------- path compression
+//
+// Listings and search hits are path-heavy: `find` prints one full path per line and grep
+// repeats the file name on every hit. When consecutive lines share a path prefix, the prefix
+// is factored into a header once and the lines keep only what changes — the same grouping rg
+// itself uses in heading mode. Within a run of hits, consecutive-numbered lines whose content
+// differs only in digits fold into one `start-end` line with a count, which is how a hundred
+// near-identical hits shrink to a handful of lines without losing where they were.
+//
+// Compression is per-run and only ever applied when it pays for itself: a run that would save
+// less than COMPRESS_MIN_SAVE bytes stays verbatim, so short prefixes and small runs pass
+// through untouched and a recompressed output is a fixed point of the transform.
+
+/// Smallest byte saving a compressed run must earn before it replaces the verbatim lines.
+const COMPRESS_MIN_SAVE: u64 = 24u64
+
+/// One `path:line:content` or `line:content` hit. `path` is empty in the line-only form.
+struct Hit {
+    path: str,
+    number: u64,
+    content: str,
+    raw: str,
 }
 
-fn listing_noise(l: str) -> bool {
-    let t = l.trim()
-    if t.is_empty() { return true }
-    false
+fn ascii_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 48u8 || b > 57u8 { return false }
+    }
+    true
+}
+
+/// Parse one grep-style hit line: `path:line:content` when the first field is not numeric,
+/// `line:content` when it is. Anything else — context lines, bare paths, prose — is not a hit.
+fn parse_hit(line: str) -> Option<Hit> {
+    if line.is_empty() { return .None }
+    let lead = line.byte(0u64)
+    if lead == 32u8 || lead == 9u8 { return .None }
+    let first = line.find(":") ?? return .None
+    if first == 0u64 { return .None }
+    let head = line[0u64..first]
+    let rest = line[first + 1u64..line.len()]
+    if ascii_digits(head) {
+        let parsed: Option<u64> = try { .Some(std.num.parse_u64(head)?) } catch { _ => .None }
+        match parsed {
+            .Some(number) => .Some(Hit { path: "", number, content: rest.clone(), raw: line.clone() }),
+            .None => .None,
+        }
+    } else {
+        let second = rest.find(":") ?? return .None
+        let middle = rest[0u64..second]
+        if !ascii_digits(middle) { return .None }
+        let parsed: Option<u64> = try { .Some(std.num.parse_u64(middle)?) } catch { _ => .None }
+        match parsed {
+            .Some(number) => .Some(Hit {
+                path: head.clone(),
+                number,
+                content: rest[second + 1u64..rest.len()].clone(),
+                raw: line.clone(),
+            }),
+            .None => .None,
+        }
+    }
+}
+
+/// Every maximal run of digits becomes one NUL byte, so `step 00` and `step 09` compare equal
+/// while `step 00` and `step   00` (or any other text) do not.
+fn digits_normalized(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i = 0u64
+    while i < s.len() {
+        let b = s.byte(i)
+        if b >= 48u8 && b <= 57u8 {
+            out.push_byte(0u8)
+            while i < s.len() && s.byte(i) >= 48u8 && s.byte(i) <= 57u8 { i += 1u64 }
+        } else {
+            out.push_byte(b)
+            i += 1u64
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// One line of compressed hit output: either an original single hit or a fold of
+/// consecutive-numbered hits whose content differs only in digits. `elided` is the line
+/// without its file path, `raw` the untouched input line for a single hit.
+struct Item {
+    elided: str,
+    raw: str,
+    count: u64,
+}
+
+/// The length a hit's line has once the `path:` prefix comes off.
+fn elided_len(hit: Hit) -> u64 {
+    if hit.path.is_empty() { hit.raw.len() } else { hit.raw.len() - hit.path.len() - 1u64 }
+}
+
+fn elided_text(hit: Hit) -> str {
+    if hit.path.is_empty() { hit.raw.clone() } else { hit.raw[hit.path.len() + 1u64..hit.raw.len()].clone() }
+}
+
+/// Fold consecutive-numbered hits with digit-normalized equal content into `start-end` items.
+/// A fold group only replaces its lines when the replacement is at least COMPRESS_MIN_SAVE
+/// bytes smaller in its shortest (elided) form; anything smaller stays verbatim, so folding
+/// can never make either candidate representation longer.
+fn fold_hits(hits: Vec<Hit>) -> (Vec<Item>, u64) {
+    let items = Vec.new<Item>()
+    let dropped = 0u64
+    let i = 0u64
+    while i < hits.len() {
+        let j = i + 1u64
+        let norm = digits_normalized(hits[i].content)
+        while j < hits.len() && hits[j].number == std.u64.saturating_add(hits[j - 1u64].number, 1u64)
+            && hits[j].number != hits[j - 1u64].number
+            && digits_normalized(hits[j].content) == norm {
+            j += 1u64
+        }
+        let count = j - i
+        if count >= 2u64 {
+            let first = hits[i]
+            let s = "".clone()
+            std.text.push_u64(mut s, first.number)
+            s.push("-")
+            std.text.push_u64(mut s, hits[j - 1u64].number)
+            s.push(":")
+            s.push(first.content)
+            s.push(" (×")
+            std.text.push_u64(mut s, count)
+            s.push(")")
+            let original = 0u64
+            for k in i..j { original += elided_len(hits[k]) + 1u64 }
+            if original >= s.len() + 1u64 + COMPRESS_MIN_SAVE {
+                items.push(Item { elided: s, raw: "", count })
+                dropped += count - 1u64
+                i = j
+                continue
+            }
+        }
+        items.push(Item { elided: elided_text(hits[i]), raw: hits[i].raw.clone(), count: 1u64 })
+        i = i + 1u64
+    }
+    (items, dropped)
+}
+
+fn joined_bytes(lines: Vec<str>) -> u64 {
+    let total = 0u64
+    for i in 0..lines.len() { total += lines[i].len() + 1u64 }
+    total
+}
+
+/// Compress one maximal run of same-path hits: fold near-identical consecutive hits, then
+/// factor the shared path into a header line when that saves enough. Returns the replacement
+/// lines and how many input lines were folded away; a run not worth compressing comes back
+/// verbatim with zero dropped.
+fn compress_hit_run(hits: Vec<Hit>) -> (Vec<str>, u64) {
+    let verbatim = Vec.new<str>()
+    for i in 0..hits.len() { verbatim.push(hits[i].raw.clone()) }
+    if hits.len() < 2u64 { return (verbatim, 0u64) }
+    let (items, dropped) = fold_hits(hits)
+    let path = hits[0u64].path
+    let original_bytes = joined_bytes(verbatim)
+
+    // Folding without elision: singles keep their raw line, folds gain the path back.
+    let folded_full = Vec.new<str>()
+    for i in 0..items.len() {
+        let item = items[i]
+        if !item.raw.is_empty() {
+            folded_full.push(item.raw.clone())
+        } else if path.is_empty() {
+            folded_full.push(item.elided.clone())
+        } else {
+            folded_full.push("$path:${item.elided}")
+        }
+    }
+    let folded_bytes = joined_bytes(folded_full)
+
+    if path.is_empty() {
+        if original_bytes >= folded_bytes + COMPRESS_MIN_SAVE { return (folded_full, dropped) }
+        return (verbatim, 0u64)
+    }
+
+    // Elision: the path becomes one header line and every item loses its `path:` prefix.
+    // Items are indented, which both shows the grouping and keeps them from ever reparsing
+    // as hits — a recompressed answer is a fixed point, not a new compression.
+    let elided = Vec.new<str>()
+    elided.push(path.clone())
+    for i in 0..items.len() { elided.push("  ${items[i].elided}") }
+    let elided_bytes = joined_bytes(elided)
+
+    if original_bytes >= elided_bytes + COMPRESS_MIN_SAVE && elided_bytes <= folded_bytes {
+        return (elided, dropped)
+    }
+    if original_bytes >= folded_bytes + COMPRESS_MIN_SAVE { return (folded_full, dropped) }
+    (verbatim, 0u64)
+}
+
+/// rg/grep output: factor repeated file paths into headers and fold runs of near-identical
+/// hits. Lines a pack pinned with a keep rule, and anything that is not a hit, pass through
+/// verbatim and break the run they sit in.
+fn search_filter(lines: Vec<str>, keep: Vec<bool>) -> Filtered {
+    let out = Vec.new<str>()
+    let dropped = 0u64
+    let i = 0u64
+    while i < lines.len() {
+        let first_hit = if is_kept(keep, i) { Option<Hit>.None } else { parse_hit(lines[i]) }
+        if first_hit is .Some(hit) {
+            let path_form = !hit.path.is_empty()
+            let run = Vec.new<Hit>()
+            run.push(hit)
+            let j = i + 1u64
+            while j < lines.len() && !is_kept(keep, j) {
+                match parse_hit(lines[j]) {
+                    .Some(next) => {
+                        if path_form {
+                            if next.path != run[0u64].path { break }
+                        } else if !next.path.is_empty() { break }
+                        run.push(next)
+                        j += 1u64
+                    },
+                    .None => break,
+                }
+            }
+            let (compressed, folded) = compress_hit_run(run)
+            for k in 0..compressed.len() { out.push(compressed[k].clone()) }
+            dropped += folded
+            i = j
+        } else {
+            out.push(lines[i].clone())
+            i += 1u64
+        }
+    }
+    Filtered { lines: out, dropped }
+}
+
+/// A long-format ls entry for `.` or `..`: pure noise, since the directory itself is never
+/// the answer to why the command ran.
+pub fn dot_entry(line: str) -> bool {
+    if line.len() < 11u64 { return false }
+    let first = line.byte(0u64)
+    let kind_ok = first == 45u8 || first == 100u8 || first == 108u8 || first == 99u8
+        || first == 98u8 || first == 112u8 || first == 115u8
+    if !kind_ok { return false }
+    for i in 1u64..10u64 {
+        let b = line.byte(i)
+        let perm = b == 114u8 || b == 119u8 || b == 120u8 || b == 45u8 || b == 115u8
+            || b == 83u8 || b == 116u8 || b == 84u8
+        if !perm { return false }
+    }
+    if line.byte(10u64) != 32u8 { return false }
+    // A symlink entry ends in `name -> target`; the `.`/`..` directories themselves never do,
+    // so anything with a target arrow is a real entry however its target reads.
+    if line.contains(" -> ") { return false }
+    let t = line.trim()
+    t.ends_with(" .") || t.ends_with(" ..") || t == "." || t == ".."
+}
+
+/// An ls block-count line: `total` and nothing but the number. Anything else starting with
+/// "total " — a file or directory that happens to carry that name — is real output.
+pub fn total_line(t: str) -> bool {
+    if !t.starts_with("total ") { return false }
+    ascii_digits(t[6u64..t.len()])
+}
+
+/// The directory prefix of a bare path, up to and including its last slash.
+fn dir_prefix(line: str) -> Option<str> {
+    if line.is_empty() || line.byte(0u64) == 32u8 || line.contains("\t") { return .None }
+    let slash = 0u64
+    let found = false
+    let i = 0u64
+    while i < line.len() {
+        if line.byte(i) == 47u8 { slash = i; found = true }
+        i += 1u64
+    }
+    if !found || slash + 1u64 >= line.len() { return .None }
+    .Some(line[0u64..slash + 1u64].clone())
+}
+
+/// find/fd/ls recursive output: consecutive paths under one directory collapse to the
+/// directory header plus bare names, when the saving pays for the header.
+fn compress_path_run(run: Vec<str>, prefix: str) -> Vec<str> {
+    let elided = Vec.new<str>()
+    elided.push(prefix.clone())
+    for i in 0..run.len() {
+        elided.push("  ${run[i][prefix.len()..run[i].len()]}")
+    }
+    if joined_bytes(run) >= joined_bytes(elided) + COMPRESS_MIN_SAVE { return elided }
+    run.clone()
+}
+
+fn listing_filter(lines: Vec<str>, keep: Vec<bool>) -> Filtered {
+    let stage = Vec.new<str>()
+    let stage_keep = Vec.new<bool>()
+    let dropped = 0u64
+    for i in 0..lines.len() {
+        let l = lines[i]
+        let t = l.trim()
+        if !is_kept(keep, i) && (t.is_empty() || total_line(t) || dot_entry(l)) {
+            dropped += 1u64
+        } else {
+            stage.push(l.clone())
+            stage_keep.push(is_kept(keep, i))
+        }
+    }
+    let out = Vec.new<str>()
+    let i = 0u64
+    while i < stage.len() {
+        let pinned = stage_keep.len() > i && stage_keep[i]
+        let prefix = if pinned { Option<str>.None } else { dir_prefix(stage[i]) }
+        if prefix is .Some(p) {
+            let run = Vec.new<str>()
+            run.push(stage[i].clone())
+            let j = i + 1u64
+            while j < stage.len() && !(stage_keep.len() > j && stage_keep[j]) {
+                match dir_prefix(stage[j]) {
+                    .Some(next) => {
+                        if next != p { break }
+                        run.push(stage[j].clone())
+                        j += 1u64
+                    },
+                    .None => break,
+                }
+            }
+            if run.len() >= 3u64 {
+                let compressed = compress_path_run(run, p)
+                for k in 0..compressed.len() { out.push(compressed[k].clone()) }
+            } else {
+                for k in 0..run.len() { out.push(run[k].clone()) }
+            }
+            i = j
+        } else {
+            out.push(stage[i].clone())
+            i += 1u64
+        }
+    }
+    Filtered { lines: out, dropped }
 }
 
 fn docker_noise(l: str) -> bool {
