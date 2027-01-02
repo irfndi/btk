@@ -1,0 +1,401 @@
+namespace btk.adapters
+
+@derive(std.Json)
+pub struct JsonDetection {
+    pub id: str,
+    pub name: str,
+    pub tier: str,
+    pub detected: bool,
+    pub reasons: Vec<str>,
+}
+
+@derive(std.Json)
+pub struct InitReport {
+    pub command: str,
+    pub dry_run: bool,
+    pub corpus: str,
+    pub detected: Vec<JsonDetection>,
+    pub ops: Vec<FileOp>,
+    pub notes: Vec<str>,
+    pub changed: u64,
+}
+
+struct Options {
+    agent: Vec<str>,
+    all: bool,
+    dry_run: bool,
+    json: bool,
+    corpus: Option<str>,
+    help: bool,
+}
+
+fn parse_options(rest: [str]) -> Result<Options, str> {
+    let agent: Vec<str> = Vec.new()
+    let all = false
+    let dry_run = false
+    let json = false
+    let corpus: Option<str> = .None
+    let help = false
+    let i = 0u64
+    while i < rest.len() {
+        let a = rest[i]
+        if a == "--agent" {
+            if i + 1u64 >= rest.len() {
+                return .Err("--agent needs a harness id".clone())
+            }
+            agent.push(rest[i + 1u64].clone())
+            i += 2u64
+        } else if a.starts_with("--agent=") {
+            agent.push(a[8u64..a.len()].clone())
+            i += 1u64
+        } else if a.starts_with("--corpus=") {
+            corpus = .Some(a[9u64..a.len()].clone())
+            i += 1u64
+        } else if a == "--corpus" {
+            if i + 1u64 >= rest.len() {
+                return .Err("--corpus needs a path".clone())
+            }
+            corpus = .Some(rest[i + 1u64].clone())
+            i += 2u64
+        } else if a == "--all" {
+            all = true
+            i += 1u64
+        } else if a == "--dry-run" {
+            dry_run = true
+            i += 1u64
+        } else if a == "--json" {
+            json = true
+            i += 1u64
+        } else if a == "--help" || a == "-h" {
+            help = true
+            i += 1u64
+        } else {
+            return .Err("unknown argument '$a'".clone())
+        }
+    }
+    .Ok(Options {
+        agent: agent,
+        all: all,
+        dry_run: dry_run,
+        json: json,
+        corpus: corpus,
+        help: help,
+    })
+}
+
+fn usage(command: str) -> str {
+    if command == "uninstall" {
+        """
+usage: btk uninstall [--agent <id>]... [--all] [--dry-run] [--json]
+
+Remove only BTK's own hook entries, instruction blocks and skill/plugin files.
+Existing config is backed up the first time BTK changes it (<file>.btk.bak).
+"""
+    } else {
+        """
+usage: btk init [--agent <id>]... [--all] [--dry-run] [--json]
+
+Detect installed coding-agent harnesses and wire BTK into them idempotently.
+  --agent <id>   wire one harness (claude-code, codex, gemini-cli, opencode)
+  --all          wire every detected harness with an adapter
+  --dry-run      show every planned file change without writing anything
+  --json         machine-readable report
+"""
+    }
+}
+
+fn join_reasons(reasons: Vec<str>) -> str {
+    let out = "".clone()
+    let first = true
+    for r in reasons {
+        if first {
+            out = r.clone()
+            first = false
+        } else {
+            out = "$out; $r"
+        }
+    }
+    out
+}
+
+fn detection_list(entries: Vec<HarnessEntry>) -> Vec<Detection> needs { std.sys.Env, std.sys.Fs } {
+    detect(entries)
+}
+
+fn json_detections(detections: Vec<Detection>) -> Vec<JsonDetection> {
+    let out: Vec<JsonDetection> = Vec.new()
+    for d in detections {
+        out.push(JsonDetection {
+            id: d.id.clone(),
+            name: d.name.clone(),
+            tier: d.tier.clone(),
+            detected: d.detected,
+            reasons: d.reasons.clone(),
+        })
+    }
+    out
+}
+
+fn supported_spec(id: str) -> Option<AdapterSpec> needs { std.sys.Env } {
+    spec_for(id)
+}
+
+fn detected_ids(detections: Vec<Detection>) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for d in detections {
+        if d.detected {
+            out.push(d.id.clone())
+        }
+    }
+    out
+}
+
+fn is_tty_stdin() -> bool needs { std.sys.Stdio } {
+    std.sys.Stdio.is_tty(0i32)
+}
+
+fn read_menu_line() -> str needs { std.sys.Stdio } {
+    let buf = std.bytes.Bytes.new()
+    let done = false
+    while !done {
+        let n = std.sys.Stdio.read_in(mut buf) catch { _ => 0u64 }
+        if n == 0u64 {
+            done = true
+        } else {
+            let view = buf.view_of()
+            let nl = std.bytes.find_byte(view, 0u64, view.len(), 10u8)
+            if nl < view.len() {
+                done = true
+            }
+        }
+    }
+    let text = buf.to_str() catch { _ => "".clone() }
+    let nl2 = std.text.find(text, "\n") catch { _ => text.len() }
+    text[0u64..nl2].trim().clone()
+}
+
+fn interactive_select(detections: Vec<Detection>) -> Vec<str> needs { std.sys.Env, std.sys.Stdio } {
+    let menu: Vec<str> = Vec.new()
+    for d in detections {
+        if d.detected && spec_for(d.id.clone()).is_some() {
+            menu.push(d.id.clone())
+        }
+    }
+    if menu.len() == 0u64 {
+        return Vec.new()
+    }
+    let prompt = "\nSelect harnesses to wire (numbers or ids, comma separated; 'all' or Enter for all):\n".clone()
+    std.sys.Stdio.write_out(prompt) catch { _ => () }
+    for i in 0..menu.len() {
+        let line = "  ${i + 1u64}) ${menu[i]}\n"
+        std.sys.Stdio.write_out(line) catch { _ => () }
+    }
+    std.sys.Stdio.write_out("> ") catch { _ => () }
+    let answer = read_menu_line()
+    let chosen: Vec<str> = Vec.new()
+    if answer.is_empty() || answer == "all" {
+        for id in menu {
+            chosen.push(id.clone())
+        }
+        return chosen
+    }
+    for token in answer.split(",") {
+        let t = token.trim().clone()
+        if t == "all" {
+            for id in menu {
+                let mut_add = true
+                for existing in chosen {
+                    if existing == id {
+                        mut_add = false
+                    }
+                }
+                if mut_add {
+                    chosen.push(id.clone())
+                }
+            }
+        } else {
+            let idx: u64 = std.num.parse_u64(t) catch { _ => 0u64 }
+            if idx >= 1u64 && idx <= menu.len() {
+                chosen.push(menu[idx - 1u64].clone())
+            } else {
+                for id in menu {
+                    if id == t {
+                        chosen.push(id.clone())
+                    }
+                }
+            }
+        }
+    }
+    chosen
+}
+
+fn render_human(detections: Vec<Detection>, ops: Vec<FileOp>, notes: Vec<str>, command: str, dry_run: bool, dry_run_previews: Vec<str>, changed: u64) -> str {
+    let out = "btk $command"
+    if dry_run {
+        out = "$out (dry run)"
+    }
+    out = "$out\n"
+    out = "${out}\nharnesses:\n"
+    for d in detections {
+        if d.detected {
+            out = "${out}  [x] ${d.id}  ${d.tier}  — ${join_reasons(d.reasons)}\n"
+        } else {
+            out = "${out}  [ ] ${d.id}  ${d.tier}\n"
+        }
+    }
+    if ops.len() > 0u64 {
+        out = "${out}\nchanges:\n"
+        for i in 0..ops.len() {
+            let op = ops[i]
+            out = "${out}  ${op.action}  ${op.path}  (${op.detail})\n"
+            if dry_run && i < dry_run_previews.len() && !dry_run_previews[i].is_empty() {
+                out = "${out}      ${dry_run_previews[i]}\n"
+            }
+        }
+    }
+    if notes.len() > 0u64 {
+        out = "${out}\nnotes:\n"
+        for note in notes {
+            out = "${out}  - $note\n"
+        }
+    }
+    if dry_run {
+        out = "${out}\ndry run: nothing was written.\n"
+    } else {
+        out = "${out}\nchanged $changed path(s).\n"
+    }
+    if command == "init" {
+        out = "${out}next: restart your harness if it is running, then check btk gain after the next session.\n"
+    }
+    out
+}
+
+/// The adapters entry point: `btk init` and `btk uninstall`.
+pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let command = if args.len() > 0u64 { args[0u64].clone() } else { "init".clone() }
+    let rest: [str] = if args.len() > 1u64 { args[1u64..] } else { [] }
+    let opts = match parse_options(rest) {
+        .Ok(o) => o,
+        .Err(msg) => return btk.cli.Reply { text: "btk $command: $msg\n", code: 2u8 },
+    }
+    if opts.help {
+        return btk.cli.Reply { text: usage(command), code: 0u8 }
+    }
+    let corpus_path = corpus_location()
+    let entries = match opts.corpus.clone() {
+        .Some(p) => load(.Some(p)),
+        .None => load(.None),
+    }
+    let detections = detection_list(entries)
+    let ids_known: Vec<str> = Vec.new()
+    for d in detections {
+        ids_known.push(d.id.clone())
+    }
+
+    let notes: Vec<str> = Vec.new()
+    let selected: Vec<str> = Vec.new()
+    if opts.agent.len() > 0u64 {
+        for requested in opts.agent.clone() {
+            let known = false
+            for id in ids_known {
+                if id == requested {
+                    known = true
+                }
+            }
+            if !known {
+                return btk.cli.Reply { text: "btk $command: unknown harness '$requested'\n", code: 1u8 }
+            }
+            if spec_for(requested.clone()).is_none() {
+                notes.push("$requested: detected registry entry, but no adapter yet".clone())
+            } else {
+                selected.push(requested.clone())
+            }
+        }
+    } else if command == "uninstall" {
+        // Uninstall is safe on every adapter: it only removes BTK's own entries.
+        for id in supported_ids() {
+            selected.push(id.clone())
+        }
+    } else if opts.all {
+        for id in detected_ids(detections.clone()) {
+            if spec_for(id.clone()).is_some() {
+                selected.push(id.clone())
+            }
+        }
+    } else if is_tty_stdin() {
+        let picked = interactive_select(detections.clone())
+        for id in picked {
+            selected.push(id.clone())
+        }
+    } else {
+        for id in detected_ids(detections.clone()) {
+            if spec_for(id.clone()).is_some() {
+                selected.push(id.clone())
+            }
+        }
+    }
+
+    let unique: Vec<str> = Vec.new()
+    for id in selected {
+        let mut_add = true
+        for existing in unique {
+            if existing == id {
+                mut_add = false
+            }
+        }
+        if mut_add {
+            unique.push(id.clone())
+        }
+    }
+
+    let plans: Vec<PlannedWrite> = Vec.new()
+    for id in unique {
+        match spec_for(id.clone()) {
+            .Some(spec) => {
+                if command == "uninstall" {
+                    plan_uninstall(spec.clone(), mut plans)
+                } else {
+                    plan_install(spec.clone(), mut plans)
+                }
+                if !spec.trust_note.is_empty() {
+                    notes.push(spec.trust_note.clone())
+                }
+            },
+            .None => notes.push("$id: no adapter yet".clone()),
+        }
+    }
+
+    let mut_changed = 0u64
+    let ops_json: Vec<FileOp> = Vec.new()
+    let previews: Vec<str> = Vec.new()
+    for i in 0..plans.len() {
+        let item = plans[i]
+        ops_json.push(item.op.clone())
+        previews.push(item.op.preview.clone())
+        if !opts.dry_run {
+            let action = item.op.action.clone()
+            if action == "error" {
+                notes.push("${item.op.path}: ${item.op.detail}")
+            }
+        }
+    }
+
+    if !opts.dry_run {
+        mut_changed = apply_plan(plans)
+    }
+
+    if opts.json {
+        let report = InitReport {
+            command: command.clone(),
+            dry_run: opts.dry_run,
+            corpus: corpus_path.clone(),
+            detected: json_detections(detections.clone()),
+            ops: ops_json.clone(),
+            notes: notes.clone(),
+            changed: mut_changed,
+        }
+        return btk.cli.Reply { text: "${std.json.encode(report)}\n", code: 0u8 }
+    }
+    let text = render_human(detections, ops_json, notes, command, opts.dry_run, previews, mut_changed)
+    btk.cli.Reply { text: text, code: 0u8 }
+}

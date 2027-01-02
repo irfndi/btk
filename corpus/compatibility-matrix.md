@@ -415,21 +415,21 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `memory.cross_harness` | memory | The same memory carries across harnesses (Claude Code today, Codex tomorrow) without re-teaching. | integration, e2e | implemented | 23 |
 | `memory.search_cli` | memory | `btk recall` / MCP tool lets the agent search memory on demand. | integration, e2e | implemented | 28 |
 | `memory.redaction` | memory | Secrets are redacted before memory is injected, stored or reported. | fuzz, lean | implemented | 20 |
-| `adapters.registry_detect` | adapters | Detect installed harnesses (old and new names) and their hook capabilities before writing anything. | integration | planned | 31 |
-| `adapters.hook_installer` | adapters | Idempotently patch, back up and uninstall harness hook configuration in exact per-harness JSON/TOML shapes. | integration, e2e | planned | 24 |
-| `adapters.claude_code` | adapters | Full Claude Code adapter: hooks, base URL, CLAUDE.md/AGENTS.md, MCP, transcript ingest. | e2e | planned | 1 |
-| `adapters.codex` | adapters | Full Codex CLI adapter: trusted hooks.json, model_providers base_url, AGENTS.md, MCP, rollout ingest. | e2e | planned | 1 |
-| `adapters.gemini_cli` | adapters | Full Gemini CLI adapter: BeforeTool/AfterTool hooks, GOOGLE_GEMINI_BASE_URL, GEMINI.md, mcpServers, chats ingest. | e2e | planned | 1 |
-| `adapters.opencode` | adapters | Full opencode adapter: V2 plugin hooks, provider baseURL, instructions/AGENTS.md, mcp.servers, SQLite ingest. | e2e | planned | 1 |
+| `adapters.registry_detect` | adapters | Detect installed harnesses (old and new names) and their hook capabilities before writing anything. | integration | implemented | 31 |
+| `adapters.hook_installer` | adapters | Idempotently patch, back up and uninstall harness hook configuration in exact per-harness JSON/TOML shapes. | integration, e2e | implemented | 24 |
+| `adapters.claude_code` | adapters | Full Claude Code adapter: hooks, base URL, CLAUDE.md/AGENTS.md, MCP, transcript ingest. | e2e | in-progress | 1 |
+| `adapters.codex` | adapters | Full Codex CLI adapter: trusted hooks.json, model_providers base_url, AGENTS.md, MCP, rollout ingest. | e2e | in-progress | 1 |
+| `adapters.gemini_cli` | adapters | Full Gemini CLI adapter: BeforeTool/AfterTool hooks, GOOGLE_GEMINI_BASE_URL, GEMINI.md, mcpServers, chats ingest. | e2e | in-progress | 1 |
+| `adapters.opencode` | adapters | Full opencode adapter: V2 plugin hooks, provider baseURL, instructions/AGENTS.md, mcp.servers, SQLite ingest. | e2e | in-progress | 1 |
 | `adapters.grok_build` | adapters | Adapter for Grok Build (Cursor) covering both .cursor and .grok hook surfaces and legacy cursor-agent. | e2e | planned | 1 |
 | `adapters.devin_local` | adapters | Adapter for Devin Local/Desktop with legacy Windsurf/Cascade path detection and migration. | e2e | planned | 1 |
 | `adapters.cline` | adapters | Adapter for Cline CLI/SDK: file hooks and TS plugin hooks, OpenAI-compatible base URL, rules, MCP, task history. | e2e | planned | 1 |
 | `adapters.copilot` | adapters | Adapter for GitHub Copilot CLI and VS Code Copilot Chat hooks (including .claude cross-tool hooks). | e2e | planned | 2 |
 | `adapters.factory_droid` | adapters | Adapter for Factory Droid: hooks.json, customModels baseUrl, AGENTS.md, MCP, sessions. | e2e | planned | 1 |
-| `adapters.plugin_harnesses` | adapters | Adapters for plugin-based harnesses (opencode, Kilo Code, Amp, Cline SDK, Pi/OMP, Hermes, OpenClaw). | integration, e2e | planned | 7 |
-| `adapters.rules_only` | adapters | Rules-file fallback for harnesses without shell hooks: instruction block tells the agent to prefer btk commands. | integration, e2e | planned | 5 |
+| `adapters.plugin_harnesses` | adapters | Adapters for plugin-based harnesses (opencode, Kilo Code, Amp, Cline SDK, Pi/OMP, Hermes, OpenClaw). | integration, e2e | in-progress | 7 |
+| `adapters.rules_only` | adapters | Rules-file fallback for harnesses without shell hooks: instruction block tells the agent to prefer btk commands. | integration, e2e | in-progress | 5 |
 | `adapters.mcp_register` | adapters | Register the BTK MCP server/skill in each harness's MCP config without clobbering existing servers. | integration, e2e | planned | 21 |
-| `adapters.skill_file` | adapters | Install the BTK skill/instruction file so the agent knows the btk commands and recall tool. | integration, e2e | planned | 23 |
+| `adapters.skill_file` | adapters | Install the BTK skill/instruction file so the agent knows the btk commands and recall tool. | integration, e2e | implemented | 23 |
 | `adapters.acp_relay` | adapters | Optional ACP relay that observes/rewrites prompts and tool updates for any ACP-speaking agent. | e2e | planned | 3 |
 | `adapters.agent_sdk_hooks` | adapters | Hook adapters for embedded agents (Claude Agent SDK, Cline SDK) using their programmatic hook APIs. | integration, e2e | planned | 2 |
 | `corpus.schema` | corpus | Capabilities YAML schema is the single source of truth for promises, support, evidence and status. | integration | planned | all |
@@ -445,10 +445,10 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `report.redaction` | reporting | Reports carry versions and rule ids only after content and secrets are scrubbed. | fuzz, integration | planned | all |
 | `report.opt_in_ratelimit` | reporting | Auto-reporting is opt-in, rate-limited and at-most-once per fingerprint. | e2e, tla | planned | all |
 | `report.upstream_issue` | reporting | Deduped issues are filed upstream through GitHub API or `gh issue create`. | e2e, tla | planned | all |
-| `install.script` | install | One-line curl install (Linux/macOS, checksum verified) plus package-manager channels. | e2e | planned | all |
-| `init.detect` | install | `btk init` detects installed harnesses by binary, config dir and env, and proposes the exact wiring. | integration, e2e | planned | 31 |
-| `init.dry_run` | install | `btk init --dry-run` shows every planned file change without writing. | integration | planned | all |
-| `init.idempotent_uninstall` | install | Re-running init is idempotent and `btk uninstall` restores the previous config. | integration, e2e | planned | 31 |
+| `install.script` | install | One-line curl install (Linux/macOS, checksum verified) plus package-manager channels. | e2e | implemented | all |
+| `init.detect` | install | `btk init` detects installed harnesses by binary, config dir and env, and proposes the exact wiring. | integration, e2e | implemented | 31 |
+| `init.dry_run` | install | `btk init --dry-run` shows every planned file change without writing. | integration | implemented | all |
+| `init.idempotent_uninstall` | install | Re-running init is idempotent and `btk uninstall` restores the previous config. | integration, e2e | implemented | 31 |
 | `init.verify` | install | `btk doctor` verifies hooks fire and fail open on the live harness. | e2e | planned | 24 |
 | `verify.ledger_conservation` | verify | Lean: tokens_before >= tokens_after and ledger sum equals reported saved. | lean | planned | all |
 | `verify.compressor_budget` | verify | Lean+Fuzz: every compressor is deterministic and never exceeds its output budget. | lean, fuzz | planned | all |
@@ -464,7 +464,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 
 Capabilities with no harness mechanism declared: none.
 
-Harnesses with at least one **unverified** mechanism entry: `amp`, `auggie`, `continue`, `crush`, `devin-local`, `goose`, `grok-build`, `kilo-code`, `kiro`, `openhands`, `qwen-code`, `trae`, `warp`.
+Harnesses with at least one **unverified** mechanism entry: `amp`, `auggie`, `continue`, `crush`, `devin-local`, `gemini-cli`, `goose`, `grok-build`, `kilo-code`, `kiro`, `openhands`, `qwen-code`, `trae`, `warp`.
 
 Harnesses with at least one capability marked `support: unknown`: `auggie`, `continue`, `devin-local`, `kilo-code`, `kiro`, `qwen-code`, `trae`, `warp`.
 

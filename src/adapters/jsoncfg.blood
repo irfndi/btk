@@ -1,0 +1,178 @@
+namespace btk.adapters
+
+/// Small helpers over `std.json.Value` used to patch harness configs without destroying the
+/// user's own keys. Objects keep their written order; unknown values are carried through.
+pub fn empty_object() -> std.json.Value {
+    std.json.Value.Object {
+        keys: std.buf<str>.new(),
+        values: std.buf<std.json.Value>.new(),
+    }
+}
+
+pub fn str_value(s: str) -> std.json.Value {
+    std.json.Value.Str { value: s.clone() }
+}
+
+pub fn bool_value(b: bool) -> std.json.Value {
+    std.json.Value.Bool { value: b }
+}
+
+pub fn list_value(items: Vec<std.json.Value>) -> std.json.Value {
+    let out = std.buf<std.json.Value>.new()
+    for item in items {
+        out.push(item.clone())
+    }
+    std.json.Value.List { items: out }
+}
+
+pub fn object_value(keys: Vec<str>, values: Vec<std.json.Value>) -> std.json.Value {
+    let ks = std.buf<str>.new()
+    let vs = std.buf<std.json.Value>.new()
+    for i in 0..keys.len() {
+        if i < values.len() {
+            ks.push(keys[i].clone())
+            vs.push(values[i].clone())
+        }
+    }
+    std.json.Value.Object { keys: ks, values: vs }
+}
+
+pub fn get(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    match v {
+        std.json.Value.Object { keys, values } => {
+            for i in 0..keys.len() {
+                if keys[i] == key {
+                    return .Some(values[i].clone())
+                }
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+pub fn get_str(v: std.json.Value, key: str) -> Option<str> {
+    match get(v, key) {
+        .Some(found) => match found {
+            std.json.Value.Str { value } => .Some(value.clone()),
+            _ => .None,
+        },
+        .None => .None,
+    }
+}
+
+pub fn put(v: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    match v {
+        std.json.Value.Object { keys, values } => {
+            let ks = std.buf<str>.new()
+            let vs = std.buf<std.json.Value>.new()
+            let replaced = false
+            for i in 0..keys.len() {
+                if keys[i] == key && !replaced {
+                    ks.push(key.clone())
+                    vs.push(value.clone())
+                    replaced = true
+                } else {
+                    ks.push(keys[i].clone())
+                    vs.push(values[i].clone())
+                }
+            }
+            if !replaced {
+                ks.push(key.clone())
+                vs.push(value.clone())
+            }
+            std.json.Value.Object { keys: ks, values: vs }
+        },
+        _ => {
+            let ks = std.buf<str>.new()
+            let vs = std.buf<std.json.Value>.new()
+            ks.push(key.clone())
+            vs.push(value.clone())
+            std.json.Value.Object { keys: ks, values: vs }
+        },
+    }
+}
+
+pub fn remove(v: std.json.Value, key: str) -> std.json.Value {
+    match v {
+        std.json.Value.Object { keys, values } => {
+            let ks = std.buf<str>.new()
+            let vs = std.buf<std.json.Value>.new()
+            for i in 0..keys.len() {
+                if keys[i] != key {
+                    ks.push(keys[i].clone())
+                    vs.push(values[i].clone())
+                }
+            }
+            std.json.Value.Object { keys: ks, values: vs }
+        },
+        _ => v,
+    }
+}
+
+pub fn is_empty_object(v: std.json.Value) -> bool {
+    match v {
+        std.json.Value.Object { keys, .. } => keys.len() == 0u64,
+        _ => false,
+    }
+}
+
+/// Append `item` to the list stored at `key`, creating the object/list as needed.
+pub fn list_push(v: std.json.Value, key: str, item: std.json.Value) -> std.json.Value {
+    let existing = match get(v, key) {
+        .Some(found) => found,
+        .None => std.json.Value.List { items: std.buf<std.json.Value>.new() },
+    }
+    let items = std.buf<std.json.Value>.new()
+    match existing {
+        std.json.Value.List { items: old } => {
+            for i in 0..old.len() {
+                items.push(old[i].clone())
+            }
+            items.push(item.clone())
+        },
+        _ => items.push(item.clone()),
+    }
+    put(v, key, std.json.Value.List { items: items })
+}
+
+/// Filter a list at `key`: keep the elements whose `keep` predicate says false? Blood cannot pass
+/// closures with captures cheaply here, so filtering lives in the caller; these helpers inspect.
+pub fn as_list(v: std.json.Value) -> Vec<std.json.Value> {
+    let out = Vec.new()
+    match v {
+        std.json.Value.List { items } => for i in 0..items.len() {
+            out.push(items[i].clone())
+        },
+        _ => (),
+    }
+    out
+}
+
+pub fn as_str(v: std.json.Value) -> Option<str> {
+    match v {
+        std.json.Value.Str { value } => .Some(value.clone()),
+        _ => .None,
+    }
+}
+
+pub fn parse_text(text: str) -> Result<std.json.Value, str> {
+    let trimmed = text.trim()
+    if trimmed.is_empty() {
+        return .Ok(empty_object())
+    }
+    let parsed: Result<std.json.Value, std.json.Bad> = try { std.json.Value.parse(text)? }
+    match parsed {
+        .Ok(v) => .Ok(v),
+        .Err(_) => .Err("invalid JSON".clone()),
+    }
+}
+
+pub fn render_pretty(v: std.json.Value) -> str {
+    let compact = std.json.Value.encode(v)
+    let pretty: Result<str, std.json.Bad> = try { std.json.format_pretty(compact)? }
+    match pretty {
+        .Ok(text) => "$text\n",
+        .Err(_) => "$compact\n",
+    }
+}

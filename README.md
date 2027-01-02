@@ -19,7 +19,19 @@ curl -fsSL https://btk.dev/install.sh | sh
 btk init
 ```
 
-Not live yet — `scripts/install.sh` is the skeleton for that one line.
+`scripts/install.sh` detects the OS/arch, installs the SHA-256-verified release binary when one
+exists for the platform, and otherwise builds from source with Blood. It installs `btk` into
+`~/.local/bin` (override with `BTK_INSTALL_DIR`) and the harness registry into
+`~/.local/share/btk/capabilities.yaml` (`BTK_DATA_DIR`). `btk init` then detects installed
+harnesses and wires hooks, instruction blocks, and the BTK skill; `btk uninstall` removes only
+BTK's own entries.
+
+## For coding agents
+
+If you are an agent in a repository that uses BTK: run noisy shell commands through
+`btk exec -- <command>`, check savings with `btk gain`, and use `btk memory add`,
+`btk memory search`, `btk context` and `btk report`. BTK fails open — if a BTK command errors,
+run the original command and keep working. The full skill is [skills/btk/SKILL.md](skills/btk/SKILL.md).
 
 ## Build from source
 

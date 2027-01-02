@@ -34,6 +34,12 @@ first-party catalog before you hand-roll a helper.
   corpus checks and a smoke run.
 - `scripts/install.sh` — the one-line installer skeleton.
 
+## BTK for agents
+
+Run noisy shell commands through `btk exec -- <command>`, check savings with `btk gain`, and use
+`btk memory add|search`, `btk context` and `btk report` when available. BTK fails open: if a BTK
+command errors, run the original command. Full skill: `skills/btk/SKILL.md`.
+
 ## Conventions
 
 - Errors are values: `fails { E }` where it can fail, no `panic` for input-dependent paths.

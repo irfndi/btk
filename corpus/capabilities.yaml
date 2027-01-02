@@ -3973,7 +3973,7 @@ capabilities:
   promise: Detect installed harnesses (old and new names) and their hook capabilities before writing anything.
   evidence:
   - integration
-  status: planned
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -4136,7 +4136,7 @@ capabilities:
   evidence:
   - integration
   - e2e
-  status: planned
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -4263,7 +4263,7 @@ capabilities:
   promise: 'Full Claude Code adapter: hooks, base URL, CLAUDE.md/AGENTS.md, MCP, transcript ingest.'
   evidence:
   - e2e
-  status: planned
+  status: in-progress
   harness_support:
     claude-code:
       support: full
@@ -4275,7 +4275,7 @@ capabilities:
   promise: 'Full Codex CLI adapter: trusted hooks.json, model_providers base_url, AGENTS.md, MCP, rollout ingest.'
   evidence:
   - e2e
-  status: planned
+  status: in-progress
   harness_support:
     codex:
       support: full
@@ -4287,7 +4287,7 @@ capabilities:
   promise: 'Full Gemini CLI adapter: BeforeTool/AfterTool hooks, GOOGLE_GEMINI_BASE_URL, GEMINI.md, mcpServers, chats ingest.'
   evidence:
   - e2e
-  status: planned
+  status: in-progress
   harness_support:
     gemini-cli:
       support: full
@@ -4299,7 +4299,7 @@ capabilities:
   promise: 'Full opencode adapter: V2 plugin hooks, provider baseURL, instructions/AGENTS.md, mcp.servers, SQLite ingest.'
   evidence:
   - e2e
-  status: planned
+  status: in-progress
   harness_support:
     opencode:
       support: full
@@ -4377,7 +4377,7 @@ capabilities:
   evidence:
   - integration
   - e2e
-  status: planned
+  status: in-progress
   harness_support:
     opencode:
       support: full
@@ -4420,7 +4420,7 @@ capabilities:
   evidence:
   - integration
   - e2e
-  status: planned
+  status: in-progress
   harness_support:
     devin-local:
       support: partial
@@ -4566,7 +4566,7 @@ capabilities:
   evidence:
   - integration
   - e2e
-  status: planned
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -4580,8 +4580,8 @@ capabilities:
       source: https://developers.openai.com/codex/hooks/ + https://developers.openai.com/codex/config-reference/
     gemini-cli:
       support: full
-      mechanism: extensions/skills; GEMINI.md awareness
-      confidence: verified
+      mechanism: extensions/skills; GEMINI.md awareness (installed path .gemini/skills/btk/SKILL.md is unverified)
+      confidence: unverified
       source: https://geminicli.com/docs/
     opencode:
       support: full
@@ -5228,7 +5228,7 @@ capabilities:
   promise: One-line curl install (Linux/macOS, checksum verified) plus package-manager channels.
   evidence:
   - e2e
-  status: planned
+  status: implemented
   harness_support: {}
   harness_independent: true
 - id: init.detect
@@ -5237,7 +5237,7 @@ capabilities:
   evidence:
   - integration
   - e2e
-  status: planned
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -5399,7 +5399,7 @@ capabilities:
   promise: '`btk init --dry-run` shows every planned file change without writing.'
   evidence:
   - integration
-  status: planned
+  status: implemented
   harness_support: {}
   harness_independent: true
 - id: init.idempotent_uninstall
@@ -5408,7 +5408,7 @@ capabilities:
   evidence:
   - integration
   - e2e
-  status: planned
+  status: implemented
   harness_support:
     claude-code:
       support: full

@@ -11,7 +11,8 @@ commands:
   version    print the version
   help       print this message
   doctor     check config, paths and ledger health
-  init       wire a harness (planned: adapters layer)
+  init       detect installed harnesses and wire BTK into them
+  uninstall  remove BTK's hook entries, instruction block and skill files
   gain       summarise tokens saved per command and per session
   exec       run a command through transparent output shaping
   proxy      local prompt-cache-safe LLM gateway
@@ -19,7 +20,7 @@ commands:
   context    assemble budgeted context; checkpoint, handoff and resume a session
   report     opt-in, redacted defect report (planned: reporting layer)
   corpus     validate, generate and check the capability corpus
-  hook       harness hook entry point (planned: adapters layer)
+  hook       harness hook entry point (fail-open JSON on stdin/stdout)
   ledger     internal ledger utility (add, path)
 
 """
@@ -54,6 +55,8 @@ pub fn route(args: [str]) -> Reply needs { std.sys.Env, std.sys.Fs, std.sys.Cloc
         },
         "memory" | "context" => btk.memory.run(args),
         "proxy" => btk.proxy.run(args),
+        "init" | "uninstall" => btk.adapters.run(args),
+        "hook" => btk.hooks.run(args),
         other => Reply { text: "btk: unknown command '$other' (try `btk help`)\n", code: 2u8 },
     }
 }

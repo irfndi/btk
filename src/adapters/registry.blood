@@ -1,0 +1,362 @@
+namespace btk.adapters
+
+/// One harness declared in the corpus (`meta.harnesses`): identity, tier and the raw detection
+/// clause the adapter parses into binary/path/env signals.
+@derive(Eq, Show)
+pub struct HarnessEntry {
+    pub id: str,
+    pub name: str,
+    pub tier: str,
+    pub detection: str,
+}
+
+/// A parsed detection clause: whatever the corpus says to look for, split into the three signal
+/// kinds `btk init` can check.
+@derive(Eq)
+pub struct DetectSpec {
+    pub binaries: Vec<str>,
+    pub paths: Vec<str>,
+    pub envs: Vec<str>,
+}
+
+/// What detection found for one harness.
+pub struct Detection {
+    pub id: str,
+    pub name: str,
+    pub tier: str,
+    pub detected: bool,
+    pub reasons: Vec<str>,
+}
+
+fn yaml_text(d: yaml.Doc, id: yaml.NodeId, key: str) -> str {
+    match d.get(id, key) {
+        .Some(n) => match d.as_str(n) {
+            .Some(v) => v.clone(),
+            .None => "".clone(),
+        },
+        .None => "".clone(),
+    }
+}
+
+fn yaml_child_text(d: yaml.Doc, id: yaml.NodeId, i: u64) -> str {
+    match d.at(id, i) {
+        .Some(n) => match d.as_str(n) {
+            .Some(v) => v.clone(),
+            .None => "".clone(),
+        },
+        .None => "".clone(),
+    }
+}
+
+/// Parse `meta.harnesses` (id, name, tier, detection) out of the corpus YAML. Adding a harness to
+/// the corpus is enough for `btk init` to detect it; no adapter code changes.
+pub fn parse_entries(text: str) -> Vec<HarnessEntry> {
+    let parsed: Result<yaml.Doc, yaml.Error> = try { yaml.Doc.parse(text)? }
+    let d = match parsed {
+        .Ok(doc) => doc,
+        .Err(_) => return Vec.new(),
+    }
+    let root = match d.root_id() {
+        .Some(r) => r,
+        .None => return Vec.new(),
+    }
+    let meta = match d.get(root, "meta") {
+        .Some(m) => m,
+        .None => return Vec.new(),
+    }
+    let harnesses = match d.get(meta, "harnesses") {
+        .Some(h) => h,
+        .None => return Vec.new(),
+    }
+    let out = Vec.new()
+    for i in 0..d.pair_count(harnesses) {
+        let id = yaml_child_text(d, harnesses, i * 2u64)
+        match d.at(harnesses, i * 2u64 + 1u64) {
+            .Some(entry) => out.push(HarnessEntry {
+                id: id.clone(),
+                name: yaml_text(d, entry, "name"),
+                tier: yaml_text(d, entry, "tier"),
+                detection: yaml_text(d, entry, "detection"),
+            }),
+            .None => (),
+        }
+    }
+    out
+}
+
+fn non_empty(value: Option<str>) -> Option<str> {
+    match value {
+        .Some(v) => if v.trim().is_empty() { .None } else { .Some(v.trim().clone()) },
+        .None => .None,
+    }
+}
+
+fn looks_env_name(name: str) -> bool {
+    if name.is_empty() {
+        return false
+    }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let ok = (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8) || c == 95u8
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+fn parse_binary_clause(rest: str, mut out: Vec<str>) {
+    for part in rest.split(" or ") {
+        let words = part.trim().split(" ")
+        if words.len() > 0u64 {
+            let first = words[0u64].trim().clone()
+            let ok = !first.is_empty() && first != "npx" && !first.starts_with("-") && !first.contains("@")
+            if ok {
+                for alt in first.split("/") {
+                    let name = alt.trim().clone()
+                    if looks_env_name(name) {
+                        let mut_add = true
+                        for existing in out {
+                            if existing == name {
+                                mut_add = false
+                            }
+                        }
+                        if mut_add {
+                            out.push(name)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn parse_env_clause(rest: str, mut out: Vec<str>) {
+    let cleaned = rest.replace(",", " ")
+    for token in cleaned.split(" ") {
+        let t = token.trim().clone()
+        if !t.is_empty() {
+            let eq_at: u64 = std.text.find(t, "=") catch { _ => t.len() }
+            let name = t[0u64..eq_at].clone()
+            if looks_env_name(name) && name.len() <= 64u64 {
+                let mut_add = true
+                for existing in out {
+                    if existing == name {
+                        mut_add = false
+                    }
+                }
+                if mut_add {
+                    out.push(name)
+                }
+            }
+        }
+    }
+}
+
+fn accept_path_token(t: str) -> bool {
+    if t.is_empty() {
+        return false
+    }
+    let first = t.byte(0u64)
+    if first == 126u8 || first == 36u8 || first == 46u8 || first == 47u8 {
+        return true
+    }
+    if t.contains(" ") {
+        return false
+    }
+    t.contains(".") || t.contains("/")
+}
+
+fn parse_path_clause(clause: str, mut out: Vec<str>) {
+    for part in clause.split(" or ") {
+        let t = part.trim().clone()
+        while t.ends_with(")") {
+            t = t[0u64..t.len() - 1u64].clone()
+        }
+        t = t.trim().clone()
+        if accept_path_token(t) {
+            let mut_add = true
+            for existing in out {
+                if existing == t {
+                    mut_add = false
+                }
+            }
+            if mut_add {
+                out.push(t)
+            }
+        }
+    }
+}
+
+/// Split the corpus detection prose into concrete signals.
+/// Example: `binary claude; ~/.claude/ or $CLAUDE_CONFIG_DIR; .mcp.json; env CLAUDECODE=1`.
+pub fn parse_detection(raw: str) -> DetectSpec {
+    let binaries = Vec.new()
+    let paths = Vec.new()
+    let envs = Vec.new()
+    for clause in raw.split(";") {
+        let c = clause.trim().clone()
+        if !c.is_empty() {
+            if c.starts_with("binary ") {
+                parse_binary_clause(c[7u64..c.len()], mut binaries)
+            } else if c.starts_with("env ") {
+                parse_env_clause(c[4u64..c.len()], mut envs)
+            } else {
+                parse_path_clause(c, mut paths)
+            }
+        }
+    }
+    DetectSpec { binaries: binaries, paths: paths, envs: envs }
+}
+
+fn executable_on_path(name: str, dirs: Vec<str>) -> Option<str> needs { std.sys.Fs } {
+    for dir in dirs {
+        if !dir.is_empty() {
+            let candidate = std.path.join(dir, name)
+            let present = std.sys.Fs.exists(candidate) catch { _ => false }
+            if present {
+                return .Some(candidate)
+            }
+        }
+    }
+    .None
+}
+
+fn expand_path(raw: str) -> Option<str> needs { std.sys.Env } {
+    let s = raw.trim()
+    if s.is_empty() {
+        return .None
+    }
+    if s.starts_with("~") {
+        let home = std.sys.Env.var("HOME") ?? "".clone()
+        if home.is_empty() {
+            return .None
+        }
+        return .Some("$home${s[1u64..s.len()]}")
+    }
+    if s.starts_with("$") {
+        let slash = std.text.find(s, "/") catch { _ => s.len() }
+        let name = s[1u64..slash].clone()
+        if name.is_empty() {
+            return .None
+        }
+        let value = non_empty(std.sys.Env.var(name))
+        match value {
+            .Some(v) => return .Some("$v${s[slash..s.len()]}"),
+            .None => return .None,
+        }
+    }
+    .Some(s.clone())
+}
+
+fn path_hit(raw: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let expanded = match expand_path(raw) {
+        .Some(p) => p,
+        .None => return .None,
+    }
+    let star = std.text.find(expanded, "*") catch { _ => expanded.len() }
+    let probe = if star < expanded.len() {
+        let prefix = expanded[0u64..star].clone()
+        let slash = std.text.rfind(prefix, "/") catch { _ => 0u64 }
+        if slash == 0u64 {
+            ".".clone()
+        } else {
+            prefix[0u64..slash].clone()
+        }
+    } else {
+        expanded.clone()
+    }
+    let present = std.sys.Fs.exists(probe) catch { _ => false }
+    if present {
+        .Some(expanded)
+    } else {
+        .None
+    }
+}
+
+fn detect_one(entry: HarnessEntry) -> Detection needs { std.sys.Env, std.sys.Fs } {
+    let spec = parse_detection(entry.detection)
+    let reasons = Vec.new()
+    let path_raw = std.sys.Env.var("PATH") ?? "".clone()
+    let dirs = std.path.split_paths(path_raw)
+    for bin in spec.binaries {
+        match executable_on_path(bin, dirs) {
+            .Some(found) => reasons.push("binary $bin at $found"),
+            .None => (),
+        }
+    }
+    for raw in spec.paths {
+        match path_hit(raw) {
+            .Some(found) => reasons.push("path $found"),
+            .None => (),
+        }
+    }
+    for name in spec.envs {
+        match std.sys.Env.var(name) {
+            .Some(v) => if !v.trim().is_empty() {
+                reasons.push("env $name=set")
+            },
+            .None => (),
+        }
+    }
+    Detection {
+        id: entry.id.clone(),
+        name: entry.name.clone(),
+        tier: entry.tier.clone(),
+        detected: reasons.len() > 0u64,
+        reasons: reasons,
+    }
+}
+
+pub fn detect(entries: Vec<HarnessEntry>) -> Vec<Detection> needs { std.sys.Env, std.sys.Fs } {
+    let out = Vec.new()
+    for e in entries {
+        out.push(detect_one(e))
+    }
+    out
+}
+
+fn candidate_corpus(env: Option<str>, home: str, data_dir: str, explicit: Option<str>) -> str needs { std.sys.Fs } {
+    match explicit {
+        .Some(p) => if !p.trim().is_empty() { return p.trim().clone() },
+        .None => (),
+    }
+    match non_empty(env) {
+        .Some(p) => return p,
+        .None => (),
+    }
+    let cwd_corpus = "corpus/capabilities.yaml".clone()
+    if std.sys.Fs.exists(cwd_corpus) catch { _ => false } {
+        return cwd_corpus
+    }
+    let data_corpus = std.path.join(data_dir, "capabilities.yaml")
+    if std.sys.Fs.exists(data_corpus) catch { _ => false } {
+        return data_corpus
+    }
+    let home_corpus = std.path.join(home, "capabilities.yaml")
+    if std.sys.Fs.exists(home_corpus) catch { _ => false } {
+        return home_corpus
+    }
+    "".clone()
+}
+
+/// Load the harness registry from the corpus. Search order: explicit path / `BTK_CORPUS`, then
+/// `./corpus/capabilities.yaml`, then `<data>/capabilities.yaml`, then `<home>/capabilities.yaml`.
+pub fn load(explicit: Option<str>) -> Vec<HarnessEntry> needs { std.sys.Env, std.sys.Fs } {
+    let paths = btk.core.paths.resolve()
+    let home = btk.core.paths.home_dir()
+    let env_corpus = std.sys.Env.var("BTK_CORPUS")
+    let path = candidate_corpus(env_corpus, home, paths.data_dir, explicit)
+    if path.is_empty() {
+        return Vec.new()
+    }
+    let text = std.sys.Fs.read_text(path) catch { _ => return Vec.new() }
+    parse_entries(text)
+}
+
+/// The corpus path that `btk init` would read, or empty when none is found.
+pub fn corpus_location() -> str needs { std.sys.Env, std.sys.Fs } {
+    let paths = btk.core.paths.resolve()
+    let home = btk.core.paths.home_dir()
+    candidate_corpus(std.sys.Env.var("BTK_CORPUS"), home, paths.data_dir, .None)
+}
