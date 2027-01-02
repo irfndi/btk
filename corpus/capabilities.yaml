@@ -3234,10 +3234,12 @@ capabilities:
   - src/proxy/bridge.blood
   - src/proxy/editor.blood
   - src/hooks/hooks.blood
+  - src/adapters/spec.blood
+  - src/adapters_tests.blood
   - src/proxy_tests.blood
   - src/proxy_e2e_tests.blood
   status: implemented
-  notes: 'Gemini `BeforeModel` command hooks and the generic `model.request`/`beforeModel` block run payloads through `btk.proxy.editor` and record `proxy.hook_edit` in the ledger; `AfterModel` response chunks and opencode/Cline plugin registration remain passthrough/shims, not faked.'
+  notes: 'Gemini `BeforeModel` command hooks, the generated opencode plugin (`experimental.chat.messages.transform`) and the generated Cline SDK plugin (`beforeModel`) run payloads through `btk.proxy.editor` and record `proxy.hook_edit` in the ledger; `AfterModel` response chunks remain passthrough, and every plugin call is fail-open when BTK is missing or errors.'
   harness_support:
     claude-code:
       support: partial
@@ -3256,12 +3258,12 @@ capabilities:
       source: https://geminicli.com/docs/hooks/reference/
     opencode:
       support: full
-      mechanism: session.hook('context'|'compaction'|'generate'), http.request/response, model.request
+      mechanism: plugin experimental.chat.messages.transform -> btk hook model.request
       confidence: verified
       source: https://opencode.ai/docs/build/plugins/server.md
     cline:
       support: full
-      mechanism: SDK plugin beforeModel/afterModel can replace messages/tools/options
+      mechanism: '@cline/sdk plugin beforeModel -> btk hook model.request'
       confidence: verified
       source: https://docs.cline.bot/sdk/plugins.md + .clinerules/hooks/README.md
 - id: memory.store
@@ -4651,7 +4653,7 @@ capabilities:
   - src/adapters/spec.blood
   - src/adapters_tests.blood
   - skills/btk/SKILL.md
-  notes: 'V2 plugin, AGENTS.md and skill shipped; provider baseURL and mcp.servers are not wired; transcript ingest is in the memory layer.'
+  notes: 'V2 plugin (tool-result shaping, context injection, model-request bridge), AGENTS.md and skill shipped; provider baseURL and mcp.servers are not wired; transcript ingest is in the memory layer.'
   status: in-progress
   harness_support:
     opencode:
@@ -4699,7 +4701,7 @@ capabilities:
   evidence_refs:
   - src/adapters/spec.blood
   - src/adapters_tests.blood
-  notes: 'Rules/skill fallback shipped; file hooks, SDK plugin, base URL, MCP and task-history ingest are not built.'
+  notes: 'Rules/skill and the SDK beforeModel request-bridge plugin are shipped; file hooks, base URL, MCP and task-history ingest are not built.'
   status: in-progress
   harness_support:
     cline:
@@ -4754,7 +4756,7 @@ capabilities:
   - src/adapters/spec.blood
   - src/adapters/install.blood
   - src/adapters_tests.blood
-  notes: 'opencode and Kilo Code TS plugins shipped; Amp, Cline SDK, Pi/OMP, Hermes and OpenClaw remain rules-only or unsupported.'
+  notes: 'opencode, Kilo Code and Cline SDK TS plugins shipped; Amp, Pi/OMP, Hermes and OpenClaw remain rules-only or unsupported.'
   status: in-progress
   harness_support:
     opencode:

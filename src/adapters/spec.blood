@@ -296,11 +296,19 @@ pub fn spec_for(id: str) -> Option<AdapterSpec> needs { std.sys.Env } {
                 trust_note: "Kilo Code plugins live in ~/.config/kilo/plugin; restart Kilo to load BTK.".clone(),
             })
         },
-        "cline" => .Some(rule_spec(
-            "cline".clone(),
-            under(home_dir(), [".cline".clone(), "rules".clone(), "btk.md".clone()]),
-            under(home_dir(), [".cline".clone(), "skills".clone(), "btk".clone(), "SKILL.md".clone()]),
-        )),
+        "cline" => {
+            let dir = cline_dir()
+            .Some(AdapterSpec {
+                id: "cline".clone(),
+                settings: "".clone(),
+                instruction: under(dir.clone(), ["rules".clone(), "btk.md".clone()]),
+                skill: config_skill(dir.clone()),
+                plugin: under(dir, ["plugins".clone(), "btk.ts".clone()]),
+                style: HookStyle.PluginOnly,
+                events: Vec.new(),
+                trust_note: "Cline loads SDK plugins from ~/.cline/plugins; restart Cline (or run cline hub plugins --reload btk) after init.".clone(),
+            })
+        },
         "amp" => .Some(rule_spec(
             "amp".clone(),
             under(config_home(), ["amp".clone(), "AGENTS.md".clone()]),
@@ -576,7 +584,10 @@ fn raw_empty_object() -> std.json.Value {
     empty_object()
 }
 
-/// The TypeScript plugin opencode loads from its plugins directory.
+/// The TypeScript plugin opencode loads from its plugins directory. It shapes tool output,
+/// injects memory context, and bridges model requests through the BTK request-hook bridge.
+/// Every BTK call is wrapped and fail-open: a missing binary or malformed reply leaves the
+/// harness's own behaviour untouched.
 pub fn plugin_source() -> str {
     """
 // btk:begin — managed by `btk init`, removed by `btk uninstall`
@@ -593,6 +604,80 @@ function callBtk(event: string, payload: unknown): any {
   } catch {
     return null
   }
+}
+
+function textOf(value: any): string {
+  if (typeof value === "string") return value
+  if (Array.isArray(value)) return value.map(textOf).join("")
+  if (value && typeof value === "object") {
+    if (typeof value.text === "string") return value.text
+    if (typeof value.output === "string") return value.output
+    if (typeof value.value === "string") return value.value
+  }
+  if (value === undefined || value === null) return ""
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return String(value)
+  }
+}
+
+type Row = { part: any; field: string; original: string }
+
+function bridgeMessages(messages: any[]): boolean {
+  const normalized: any[] = []
+  const rows: Row[][] = []
+  let sessionID: any = undefined
+  for (const message of messages) {
+    const info = message && message.info ? message.info : {}
+    if (sessionID === undefined && info.sessionID !== undefined) sessionID = info.sessionID
+    const role = info.role !== undefined ? info.role : message && message.role
+    const parts = Array.isArray(message && message.parts)
+      ? message.parts
+      : Array.isArray(message && message.content)
+        ? message.content
+        : []
+    const content: any[] = []
+    const row: Row[] = []
+    for (const part of parts) {
+      if (!part) continue
+      if (part.type === "tool" || part.type === "tool-result" || part.type === "tool_result") {
+        const hasState = !!(part.state && typeof part.state === "object")
+        const output = hasState ? part.state.output : part.output !== undefined ? part.output : part.content
+        const text = textOf(output)
+        row.push({ part, field: hasState ? "state.output" : "output", original: text })
+        content.push({ type: "tool_result", tool_use_id: part.callID || part.toolCallId || "", content: text })
+      } else if (part.type === "text") {
+        row.push({ part, field: "", original: "" })
+        content.push({ type: "text", text: part.text || "" })
+      } else {
+        row.push({ part, field: "", original: "" })
+      }
+    }
+    rows.push(row)
+    normalized.push({ role: role === "tool" ? "user" : role, content })
+  }
+  const response = callBtk("model.request", {
+    session_id: sessionID,
+    request: { messages: normalized },
+  })
+  if (!response || !response.request || !Array.isArray(response.request.messages)) return false
+  const edited = response.request.messages
+  let changed = false
+  for (let i = 0; i < edited.length && i < rows.length; i += 1) {
+    const content = edited[i] && Array.isArray(edited[i].content) ? edited[i].content : []
+    for (let j = 0; j < content.length && j < rows[i].length; j += 1) {
+      const row = rows[i][j]
+      const item = content[j]
+      if (!row.field || !item || item.type !== "tool_result") continue
+      const nextText = textOf(item.content)
+      if (nextText === row.original) continue
+      if (row.field === "state.output") row.part.state.output = nextText
+      else row.part.output = nextText
+      changed = true
+    }
+  }
+  return changed
 }
 
 export default async function Btk() {
@@ -612,6 +697,14 @@ export default async function Btk() {
       const response = callBtk("context", { session_id: input.sessionID })
       if (response && typeof response.context === "string") {
         output.system.push(response.context)
+      }
+    },
+    "experimental.chat.messages.transform": async (input: any, output: any) => {
+      if (!output || !Array.isArray(output.messages)) return
+      try {
+        bridgeMessages(output.messages)
+      } catch {
+        return
       }
     },
   }
@@ -660,9 +753,131 @@ export default Plugin.define({
 """
 }
 
+/// The Cline SDK plugin installed at ~/.cline/plugins/btk.ts. Cline's beforeModel hook can
+/// replace request messages; BTK normalizes the message list into a cache-safe request, runs it
+/// through the hook bridge, and maps edited tool results back. Missing BTK or any error returns
+/// undefined so Cline sends the original request unchanged.
+pub fn cline_plugin_source() -> str {
+    """
+// btk:begin — managed by `btk init`, removed by `btk uninstall`
+import { execFileSync } from "node:child_process"
+import type { AgentPlugin } from "@cline/core"
+
+function callBtk(event: string, payload: unknown): any {
+  try {
+    const out = execFileSync("btk", ["hook", event, "--harness", "cline"], {
+      input: JSON.stringify(payload),
+      encoding: "utf8",
+      timeout: 1500,
+    })
+    return JSON.parse(out)
+  } catch {
+    return null
+  }
+}
+
+function textOf(value: any): string {
+  if (typeof value === "string") return value
+  if (Array.isArray(value)) return value.map(textOf).join("")
+  if (value && typeof value === "object") {
+    if (typeof value.text === "string") return value.text
+    if (typeof value.output === "string") return value.output
+    if (typeof value.value === "string") return value.value
+  }
+  if (value === undefined || value === null) return ""
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return String(value)
+  }
+}
+
+type BlockRef = { part: any; original: string }
+
+function bridgeMessages(request: any): any {
+  if (!request || !Array.isArray(request.messages)) return undefined
+  const normalized: any[] = []
+  const blocks: BlockRef[][] = []
+  for (const message of request.messages) {
+    const parts = Array.isArray(message && message.content) ? message.content : []
+    const content: any[] = []
+    const row: BlockRef[] = []
+    for (const part of parts) {
+      if (part && part.type === "tool-result") {
+        const text = textOf(part.output)
+        row.push({ part, original: text })
+        content.push({ type: "tool_result", tool_use_id: part.toolCallId || "", content: text })
+      } else if (part && part.type === "text") {
+        row.push({ part, original: "" })
+        content.push({ type: "text", text: part.text })
+      } else if (part && part.type === "tool-call") {
+        row.push({ part, original: "" })
+        content.push({
+          type: "tool_use",
+          id: part.toolCallId || "",
+          name: part.toolName || "tool",
+          input: part.input || {},
+        })
+      } else if (part) {
+        row.push({ part, original: "" })
+        content.push({ type: "text", text: textOf(part) })
+      }
+    }
+    blocks.push(row)
+    normalized.push({ role: message.role === "tool" ? "user" : message.role, content })
+  }
+  const response = callBtk("model.request", {
+    session_id: request.sessionId || request.sessionID,
+    request: { messages: normalized },
+  })
+  if (!response || !response.request || !Array.isArray(response.request.messages)) return undefined
+  const edited = response.request.messages
+  let changed = false
+  for (let i = 0; i < edited.length && i < blocks.length; i += 1) {
+    const content = edited[i] && Array.isArray(edited[i].content) ? edited[i].content : []
+    const row = blocks[i]
+    for (let j = 0; j < content.length && j < row.length; j += 1) {
+      const block = row[j]
+      const item = content[j]
+      if (block.part && block.part.type === "tool-result" && item && item.type === "tool_result") {
+        const nextText = textOf(item.content)
+        if (nextText !== block.original) {
+          block.part.output = nextText
+          changed = true
+        }
+      }
+    }
+  }
+  return changed ? { messages: request.messages } : undefined
+}
+
+const plugin: AgentPlugin = {
+  name: "btk",
+  manifest: {
+    capabilities: ["hooks"],
+  },
+  hooks: {
+    beforeModel({ request }) {
+      try {
+        return bridgeMessages(request)
+      } catch {
+        return undefined
+      }
+    },
+  },
+}
+
+export { plugin }
+export default plugin
+// btk:end
+"""
+}
+
 pub fn plugin_source_for(id: str) -> str {
     if id == "kilo-code" {
         kilo_plugin_source()
+    } else if id == "cline" {
+        cline_plugin_source()
     } else {
         plugin_source()
     }
