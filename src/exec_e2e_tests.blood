@@ -152,6 +152,28 @@ marker = btk(*preview_cmd, BTK_SESSION='preview')
 assert marker.startswith('[btk dedup: unchanged')
 recall(marker, ansi_after)
 
+def ranged(content, offset, limit):
+    return hook_result(dict(tool_name='Read', tool_input={'file_path': 'file', 'offset': offset, 'limit': limit},
+                            tool_response=content, session_id='ranged'))
+
+assert ranged(before, 0, 10) == before
+assert ranged(after, 10, 10) == after
+assert ranged(after, 10, 10).startswith('[btk dedup: unchanged')
+assert ranged(after, 0, 10).startswith('[btk dedup: diff')
+
+def anonymous(content):
+    return hook_result(dict(tool_response=content, session_id='anonymous'))
+
+assert anonymous(before) == before
+assert anonymous(after) == after
+assert anonymous(before).startswith('[btk dedup: unchanged')
+
+script = 'import sys; print(sys.argv[1]); print("|".join(sys.argv[2:]), end="")'
+argv_cmd = ('exec', '--', 'python3', '-c', script, stable)
+assert btk(*argv_cmd, 'a b', 'c', BTK_SESSION='argv') == stable + '\\na b|c'
+assert btk(*argv_cmd, 'a', 'b c', BTK_SESSION='argv') == stable + '\\na|b c'
+assert btk(*argv_cmd, 'a', 'b c', BTK_SESSION='argv').startswith('[btk dedup: unchanged')
+
 for entry in (root / 'recall').iterdir():
     entry.unlink()
 (root / 'recall').rmdir()

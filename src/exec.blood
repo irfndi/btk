@@ -222,8 +222,13 @@ fn shape_stdout(
     let body = if session.is_empty() {
         shaped
     } else {
-        let cmd = std.text.join(argv, " ")
-        btk.dedup.apply(session, "cmd:$cmd", full, shaped)
+        let key = "cmd:".clone()
+        for arg in argv.clone() {
+            std.text.push_u64(mut key, arg.len())
+            key.push(":")
+            key.push(arg)
+        }
+        btk.dedup.apply(session, key, full, shaped)
     }
     let output = if body == shaped && body != full && body.contains(btk.exec.shape.CAP_MARKER) {
         let joined = "$body\n$pointer"

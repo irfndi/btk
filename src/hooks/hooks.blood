@@ -57,13 +57,24 @@ fn requests_raw_output(payload: std.json.Value) -> bool {
 }
 
 fn tool_key(payload: std.json.Value) -> str {
-    let name = field_str(payload.clone(), "tool_name") ?? field_str(payload.clone(), "toolName") ?? "tool"
-    let input = btk.adapters.get(payload.clone(), "tool_input") ?? btk.adapters.get(payload, "toolInput") ?? std.json.Value.Null
-    if field_str(input.clone(), "file_path") is .Some(value) { return "file:$value" }
-    if field_str(input.clone(), "path") is .Some(value) { return "file:$value" }
-    if field_str(input.clone(), "command") is .Some(cmd) { return "cmd:$cmd" }
+    let name: Option<str> = if field_str(payload.clone(), "tool_name") is .Some(value) {
+        .Some(value)
+    } else {
+        field_str(payload.clone(), "toolName")
+    }
+    let input: Option<std.json.Value> = if btk.adapters.get(payload.clone(), "tool_input") is .Some(value) {
+        .Some(value)
+    } else {
+        btk.adapters.get(payload, "toolInput")
+    }
+    if name is .None && input is .None { return "" }
+    let input = input ?? std.json.Value.Null
     let fp = btk.core.fingerprint.content(std.json.Value.encode(input))
-    "tool:$name:$fp"
+    if field_str(input.clone(), "file_path") is .Some(value) { return "file:$value:$fp" }
+    if field_str(input.clone(), "path") is .Some(value) { return "file:$value:$fp" }
+    if field_str(input.clone(), "command") is .Some(cmd) { return "shell:$cmd" }
+    let tool = name ?? "tool"
+    "tool:$tool:$fp"
 }
 
 fn shape_output(text: str, budget: u64, payload: std.json.Value, session: str) -> str

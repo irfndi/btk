@@ -84,7 +84,7 @@ pub fn apply(session: str, key: str, raw_full: str, shaped: str) -> str
     if session.is_empty() || shaped.is_empty() { return shaped.clone() }
     let fp = btk.core.fingerprint.content(shaped)
     let recall_id = btk.exec.store.id_of(raw_full)
-    let prior = btk.dedup.store.lookup_by_key(session, key)
+    let prior: Option<btk.dedup.store.Entry> = if key.is_empty() { .None } else { btk.dedup.store.lookup_by_key(session, key) }
     let prev_by_fp_id: Option<str> = if prior is .None {
         match btk.dedup.store.lookup_by_fp(session, fp) {
             .Some(entry) => if entry.text == shaped && entry.recall_id == recall_id { .Some(entry.recall_id) } else { .None },
@@ -98,8 +98,9 @@ pub fn apply(session: str, key: str, raw_full: str, shaped: str) -> str
         .None => .None,
     }
     let outcome = dedup_against(prev_by_key, prev_by_fp_id, shaped, recall_id)
+    let storage_key = if key.is_empty() { "fp:$fp:$recall_id" } else { key.clone() }
     btk.dedup.store.record(btk.dedup.store.Entry {
-        session: session.clone(), key: key.clone(), fingerprint: fp, recall_id: recall_id.clone(),
+        session: session.clone(), key: storage_key, fingerprint: fp, recall_id: recall_id.clone(),
         text: shaped.clone(), ts: btk.core.clock.now_secs(),
     })
     if outcome is .Reference(text) {
