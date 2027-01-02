@@ -47,4 +47,7 @@ jobs:
           ./btk version
           test "$(./btk version)" = "btk 0.0.1"
           BTK_HOME="$RUNNER_TEMP/btk-home" ./btk ledger add --before 100 --after 40 --route "echo hi" --session smoke
-          BTK_HOME="$RUNNER_TEMP/btk-home" ./btk gain --json | grep -q '"saved":60' 
+          BTK_HOME="$RUNNER_TEMP/btk-home" ./btk gain --json | grep -q '"saved":60'
+
+      - name: Installer smoke test
+        run: sh scripts/smoke-install.sh ./btk
