@@ -808,8 +808,13 @@ fn collect_files(path: str, depth: u64, mut out: Vec<str>) needs { std.sys.Fs } 
             let entries = std.sys.Fs.list(path) catch { _ => return }
             for e in entries {
                 let child = std.path.join(path, e.name.clone())
-                if is_candidate_file(child) {
-                    collect_files(child, depth + 1u64, mut out)
+                let child_info = std.sys.Fs.lstat(child) catch { _ => continue }
+                match child_info.kind {
+                    std.sys.FileKind.Dir => collect_files(child, depth + 1u64, mut out),
+                    std.sys.FileKind.File => if is_candidate_file(child) {
+                        out.push(child.clone())
+                    },
+                    _ => (),
                 }
             }
         },
