@@ -108,7 +108,7 @@ fn pack_candidate(
     let filtered = filter_with_keeps(kind, lines, keep)
     let collapsed = collapse(filtered.lines)
     let noted = with_note(kind, collapsed, removed + filtered.dropped, true)
-    if joined_len(noted) > input.len() && joined_len(collapsed) <= budget {
+    if !collapsed.is_empty() && joined_len(noted) > input.len() && joined_len(collapsed) <= budget {
         return cap(collapsed, budget)
     }
     cap(noted, budget)
