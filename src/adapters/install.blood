@@ -40,8 +40,13 @@ fn planned(harness: str, path: str, kind: str, content: str, detail: str) -> Pla
         .Ok(found) => found,
         .Err(msg) => return error_op(harness, path, msg),
     }
-    let base_action = action_for(existing, content.clone())
-    let action = if base_action == "unchanged" && backup_mode_repair_needed(path.clone()) { "update".clone() } else { base_action }
+    let action = action_for(existing, content.clone())
+    if action != "unchanged" {
+        match validate_write_target(path.clone(), true) {
+            .Ok(_) => (),
+            .Err(msg) => return error_op(harness, path, msg),
+        }
+    }
     let preview_text = if kind == "hooks" {
         settings_preview(detail.clone())
     } else if kind == "instructions" {
@@ -128,9 +133,119 @@ pub fn plan_install_with(spec: AdapterSpec, btk_bin: Option<str>, mut plan: Vec<
     }
 }
 
+fn in_str_list(items: Vec<str>, target: str) -> bool {
+    for item in items {
+        if item == target {
+            return true
+        }
+    }
+    false
+}
+
+fn join_csv(items: Vec<str>) -> str {
+    let out = "".clone()
+    for i in 0..items.len() {
+        if i > 0u64 {
+            out = "$out, "
+        }
+        out = "$out${items[i]}"
+    }
+    out
+}
+
+fn harness_still_wired(spec: AdapterSpec) -> bool needs { std.sys.Fs } {
+    match read_existing_text(spec.instruction.clone()) {
+        .Ok(.Some(text)) => if text.contains(MARKER_BEGIN) && text.contains(MARKER_END) {
+            return true
+        },
+        _ => (),
+    }
+    if !spec.settings.is_empty() {
+        match read_existing_text(spec.settings.clone()) {
+            .Ok(.Some(text)) => match unpatch_hooks_text(text.clone(), spec.clone()) {
+                .Ok(stripped) => if stripped != text {
+                    return true
+                },
+                .Err(_) => (),
+            },
+            _ => (),
+        }
+    }
+    if !spec.plugin.is_empty() {
+        match read_existing_text(spec.plugin.clone()) {
+            .Ok(.Some(text)) => if !text.trim().is_empty() {
+                return true
+            },
+            _ => (),
+        }
+    }
+    false
+}
+
+fn other_skill_users(skill_path: str, uninstalling: Vec<str>) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let users: Vec<str> = Vec.new()
+    for id in supported_ids() {
+        if !in_str_list(uninstalling.clone(), id.clone()) {
+            match spec_for(id.clone()) {
+                .Some(other) => if other.skill == skill_path && harness_still_wired(other) {
+                    users.push(id.clone())
+                },
+                .None => (),
+            }
+        }
+    }
+    users
+}
+
+fn plan_remove_owned_file(harness: str, path: str, label: str) -> PlannedWrite needs { std.sys.Fs } {
+    if is_symlink_path(path.clone()) {
+        match read_existing_text(path.clone()) {
+            .Err(msg) => error_op(harness.clone(), path.clone(), msg),
+            .Ok(.None) => PlannedWrite {
+                op: FileOp { harness: harness.clone(), path: path.clone(), action: "missing".clone(), detail: label.clone(), preview: "".clone() },
+                content: "".clone(),
+                mode: 0u32,
+            },
+            .Ok(.Some(existing)) => {
+                if existing.trim().is_empty() {
+                    PlannedWrite {
+                        op: FileOp { harness: harness.clone(), path: path.clone(), action: "unchanged".clone(), detail: "$label already cleared in symlink target".clone(), preview: "".clone() },
+                        content: "".clone(),
+                        mode: 0o644u32,
+                    }
+                } else {
+                    match validate_write_target(path.clone(), true) {
+                        .Ok(_) => PlannedWrite {
+                            op: FileOp { harness: harness.clone(), path: path.clone(), action: "update".clone(), detail: "clear $label from symlink target".clone(), preview: "".clone() },
+                            content: "".clone(),
+                            mode: 0o644u32,
+                        },
+                        .Err(msg) => error_op(harness.clone(), path.clone(), msg),
+                    }
+                }
+            },
+        }
+    } else {
+        match read_existing_text(path.clone()) {
+            .Err(msg) => error_op(harness.clone(), path.clone(), msg),
+            .Ok(.None) => PlannedWrite {
+                op: FileOp { harness: harness.clone(), path: path.clone(), action: "missing".clone(), detail: label.clone(), preview: "".clone() },
+                content: "".clone(),
+                mode: 0u32,
+            },
+            .Ok(.Some(_)) => PlannedWrite {
+                op: FileOp { harness: harness.clone(), path: path.clone(), action: "remove".clone(), detail: label.clone(), preview: "".clone() },
+                content: "".clone(),
+                mode: 0u32,
+            },
+        }
+    }
+}
+
 /// Compute every file change `btk uninstall` would make for one harness: remove BTK's hook
-/// entries, strip the marked instruction block, and delete the files BTK owns.
-pub fn plan_uninstall(spec: AdapterSpec, mut plan: Vec<PlannedWrite>) needs { std.sys.Fs } {
+/// entries, strip the marked instruction block, and delete the files BTK owns (while preserving
+/// symlinks and shared skills still referenced by other wired harnesses).
+pub fn plan_uninstall_with_context(spec: AdapterSpec, uninstalling: Vec<str>, mut plan: Vec<PlannedWrite>) needs { std.sys.Env, std.sys.Fs } {
     if !spec.settings.is_empty() {
         match read_existing_text(spec.settings.clone()) {
             .Err(msg) => plan.push(error_op(spec.id.clone(), spec.settings.clone(), msg)),
@@ -141,12 +256,28 @@ pub fn plan_uninstall(spec: AdapterSpec, mut plan: Vec<PlannedWrite>) needs { st
             }),
             .Ok(.Some(existing)) => match unpatch_hooks_text(existing.clone(), spec.clone()) {
                 .Ok(text) => {
-                    let action = if text == existing { "unchanged".clone() } else { "update".clone() }
-                    plan.push(PlannedWrite {
-                        op: FileOp { harness: spec.id.clone(), path: spec.settings.clone(), action: action, detail: "remove BTK hook entries".clone(), preview: settings_preview("remove BTK hook entries".clone()) },
-                        content: text,
-                        mode: 0o600u32,
-                    })
+                    if text == existing {
+                        plan.push(PlannedWrite {
+                            op: FileOp { harness: spec.id.clone(), path: spec.settings.clone(), action: "unchanged".clone(), detail: "remove BTK hook entries".clone(), preview: settings_preview("remove BTK hook entries".clone()) },
+                            content: text,
+                            mode: 0o600u32,
+                        })
+                    } else if spec.style == HookStyle.Copilot && is_empty_copilot_hooks(text.clone()) && !is_symlink_path(spec.settings.clone()) {
+                        plan.push(PlannedWrite {
+                            op: FileOp { harness: spec.id.clone(), path: spec.settings.clone(), action: "remove".clone(), detail: "remove BTK-owned copilot hooks file".clone(), preview: "".clone() },
+                            content: "".clone(),
+                            mode: 0u32,
+                        })
+                    } else {
+                        match validate_write_target(spec.settings.clone(), true) {
+                            .Ok(_) => plan.push(PlannedWrite {
+                                op: FileOp { harness: spec.id.clone(), path: spec.settings.clone(), action: "update".clone(), detail: "remove BTK hook entries".clone(), preview: settings_preview("remove BTK hook entries".clone()) },
+                                content: text,
+                                mode: 0o600u32,
+                            }),
+                            .Err(msg) => plan.push(error_op(spec.id.clone(), spec.settings.clone(), msg)),
+                        }
+                    }
                 },
                 .Err(msg) => plan.push(error_op(spec.id.clone(), spec.settings.clone(), msg)),
             },
@@ -167,49 +298,53 @@ pub fn plan_uninstall(spec: AdapterSpec, mut plan: Vec<PlannedWrite>) needs { st
                         content: text,
                         mode: 0o644u32,
                     })
-                } else if text.trim().is_empty() {
+                } else if text.trim().is_empty() && !is_symlink_path(spec.instruction.clone()) {
                     plan.push(PlannedWrite {
                         op: FileOp { harness: spec.id.clone(), path: spec.instruction.clone(), action: "remove".clone(), detail: "only the BTK block was left".clone(), preview: "".clone() },
                         content: text,
                         mode: 0u32,
                     })
                 } else {
-                    plan.push(PlannedWrite {
-                        op: FileOp { harness: spec.id.clone(), path: spec.instruction.clone(), action: "update".clone(), detail: "strip BTK block".clone(), preview: instruction_preview("strip BTK block".clone()) },
-                        content: text,
-                        mode: 0o644u32,
-                    })
+                    let detail = if text.trim().is_empty() { "strip BTK block from symlink target".clone() } else { "strip BTK block".clone() }
+                    let cleaned = if text.trim().is_empty() { "".clone() } else { text }
+                    match validate_write_target(spec.instruction.clone(), true) {
+                        .Ok(_) => plan.push(PlannedWrite {
+                            op: FileOp { harness: spec.id.clone(), path: spec.instruction.clone(), action: "update".clone(), detail: detail.clone(), preview: instruction_preview(detail) },
+                            content: cleaned,
+                            mode: 0o644u32,
+                        }),
+                        .Err(msg) => plan.push(error_op(spec.id.clone(), spec.instruction.clone(), msg)),
+                    }
                 }
             },
             .Err(msg) => plan.push(error_op(spec.id.clone(), spec.instruction.clone(), msg)),
         },
     }
-    let skill_present = std.sys.Fs.exists(spec.skill.clone()) catch { _ => false }
-    plan.push(PlannedWrite {
-        op: FileOp {
-            harness: spec.id.clone(),
-            path: spec.skill.clone(),
-            action: if skill_present { "remove".clone() } else { "missing".clone() },
-            detail: "agent skill".clone(),
-            preview: "".clone(),
-        },
-        content: "".clone(),
-        mode: 0u32,
-    })
-    if !spec.plugin.is_empty() {
-        let plugin_present = std.sys.Fs.exists(spec.plugin.clone()) catch { _ => false }
+    let remaining_users = other_skill_users(spec.skill.clone(), uninstalling.clone())
+    if remaining_users.len() > 0u64 {
         plan.push(PlannedWrite {
             op: FileOp {
                 harness: spec.id.clone(),
-                path: spec.plugin.clone(),
-                action: if plugin_present { "remove".clone() } else { "missing".clone() },
-                detail: "harness plugin".clone(),
+                path: spec.skill.clone(),
+                action: "unchanged".clone(),
+                detail: "shared skill still used by ${join_csv(remaining_users)}".clone(),
                 preview: "".clone(),
             },
             content: "".clone(),
             mode: 0u32,
         })
+    } else {
+        plan.push(plan_remove_owned_file(spec.id.clone(), spec.skill.clone(), "agent skill".clone()))
     }
+    if !spec.plugin.is_empty() {
+        plan.push(plan_remove_owned_file(spec.id.clone(), spec.plugin.clone(), "harness plugin".clone()))
+    }
+}
+
+pub fn plan_uninstall(spec: AdapterSpec, mut plan: Vec<PlannedWrite>) needs { std.sys.Env, std.sys.Fs } {
+    let only: Vec<str> = Vec.new()
+    only.push(spec.id.clone())
+    plan_uninstall_with_context(spec, only, mut plan)
 }
 
 @derive(Eq)

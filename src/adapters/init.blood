@@ -366,11 +366,11 @@ pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sy
     }
 
     let plans: Vec<PlannedWrite> = Vec.new()
-    for id in unique {
+    for id in unique.clone() {
         match spec_for(id.clone()) {
             .Some(spec) => {
                 if command == "uninstall" {
-                    plan_uninstall(spec.clone(), mut plans)
+                    plan_uninstall_with_context(spec.clone(), unique.clone(), mut plans)
                 } else {
                     plan_install_with(spec.clone(), resolved_btk.clone(), mut plans)
                 }

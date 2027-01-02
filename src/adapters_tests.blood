@@ -591,7 +591,7 @@ test "landscape adapters install their shapes, rerun clean and uninstall" {
 
     let (uc, _, _) = adp_run_shell("$env $bin uninstall --json")
     assert uc == 0u8
-    assert !adp_read_file("$home/.copilot/hooks/btk.json").contains("btk hook")
+    assert !adp_exists("$home/.copilot/hooks/btk.json")
     assert !adp_read_file("$home/.factory/hooks.json").contains("btk hook")
     assert !adp_read_file("$home/.cursor/hooks.json").contains("btk hook")
     assert !adp_read_file("$home/.config/devin/config.json").contains("btk hook")
@@ -1061,18 +1061,8 @@ test "permissions survive restrictive umask and mode drift is repaired" {
     assert adp_mode("$home/.claude/skills") == 0o755u32
     assert adp_mode("$home/.claude/skills/btk") == 0o755u32
 
-    let (cc, _, _) = adp_run_shell("chmod 644 $settings")
-    assert cc == 0u8
-    let (rc, rout, _) = adp_run_shell("$env $bin init --agent claude-code --json")
-    assert rc == 0u8
-    assert adp_is_valid_json(rout)
-    assert rout.contains("\"changed\":1")
-    assert adp_mode(settings) == 0o600u32
-    let (rrc, rrout, _) = adp_run_shell("$env $bin init --agent claude-code --json")
-    assert rrc == 0u8
-    assert rrout.contains("\"changed\":0")
-
-    // An existing 0644 settings file and its first backup both stay 0644.
+    // Tightening a 0644 file to 0600 after first init must NEVER be re-broadened back to 0644
+    // from `.btk.bak`, and a 000 backup must NEVER brick live config permissions.
     let home644 = tmp.join("home644")?
     let settings644 = "$home644/.claude/settings.json"
     std.sys.Fs.make_dir_all("$home644/.claude")?
@@ -1084,6 +1074,26 @@ test "permissions survive restrictive umask and mode drift is repaired" {
     assert ic644 == 0u8
     assert adp_mode(settings644) == 0o644u32
     assert adp_mode("$settings644.btk.bak") == 0o644u32
+
+    let (tight, _, _) = adp_run_shell("chmod 600 $settings644")
+    assert tight == 0u8
+    let (rt, rtout, _) = adp_run_shell("$env644 $bin init --agent claude-code --json")
+    assert rt == 0u8
+    assert rtout.contains("\"changed\":0")
+    assert adp_mode(settings644) == 0o600u32
+    assert adp_mode("$settings644.btk.bak") == 0o644u32
+
+    // Even when content changes (e.g. uninstall/re-init), the live 0600 mode wins over 0644 backup,
+    // and a 000 backup cannot alter the live file's mode.
+    let (zero_bak, _, _) = adp_run_shell("chmod 000 $settings644.btk.bak")
+    assert zero_bak == 0u8
+    let (ut, _, _) = adp_run_shell("$env644 $bin uninstall --agent claude-code --json")
+    assert ut == 0u8
+    assert adp_mode(settings644) == 0o600u32
+    let (it2, _, _) = adp_run_shell("$env644 $bin init --agent claude-code --json")
+    assert it2 == 0u8
+    assert adp_mode(settings644) == 0o600u32
+    let (_, _, _) = adp_run_shell("chmod 600 $settings644.btk.bak")
     }
 }
 
@@ -1143,6 +1153,94 @@ test "symlinked settings write their target and hardlinked settings fail closed"
     assert adp_read_file(hard) == original
     let (samec, _, _) = adp_run_shell("test $hard -ef $sibling")
     assert samec == 0u8
+
+    // Dry-run must also report hardlinks and dangling symlinks as errors with rc=1.
+    let (hdc, hdout, hderr) = adp_run_shell("$env2 $bin init --agent claude-code --dry-run --json")
+    assert hdc == 1u8
+    assert hdout.trim().is_empty()
+    assert adp_is_valid_json(hderr)
+    assert hderr.contains("hardlinked")
+
+    let home3 = tmp.join("home3")?
+    let dir3 = "$home3/.claude"
+    let (dc3, _, _) = adp_run_shell("mkdir -p $dir3 && ln -s nonexistent-target.json $dir3/settings.json")
+    assert dc3 == 0u8
+    let env3 = "HOME=$home3 XDG_CONFIG_HOME=$home3/.config XDG_DATA_HOME=$home3/.local/share CLAUDE_CONFIG_DIR=$dir3 PATH=$fake_bin:/usr/bin:/bin BTK_HOME=$home3/.btk"
+    let (drc, drout, drerr) = adp_run_shell("$env3 $bin init --agent claude-code --dry-run --json")
+    assert drc == 1u8
+    assert drout.trim().is_empty()
+    assert adp_is_valid_json(drerr)
+    assert drerr.contains("dangling")
+
+    // Symlinked instruction and skill files keep their symlinks on uninstall and clear BTK
+    // content from the resolved targets rather than unlinking the symlink.
+    let home4 = tmp.join("home4")?
+    let dir4 = "$home4/.claude"
+    let instr_target = "$dir4/real-claude.md"
+    let instr_link = "$dir4/CLAUDE.md"
+    let skill_target = "$dir4/real-skill.md"
+    let skill_link = "$dir4/skills/btk/SKILL.md"
+    let (s4, _, _) = adp_run_shell("mkdir -p $dir4/skills/btk && : > $instr_target && ln -s real-claude.md $instr_link && : > $skill_target && ln -s ../../real-skill.md $skill_link")
+    assert s4 == 0u8
+    let env4 = "HOME=$home4 XDG_CONFIG_HOME=$home4/.config XDG_DATA_HOME=$home4/.local/share CLAUDE_CONFIG_DIR=$dir4 PATH=$fake_bin:/usr/bin:/bin BTK_HOME=$home4/.btk"
+    let (i4, _, _) = adp_run_shell("$env4 $bin init --agent claude-code --json")
+    assert i4 == 0u8
+    assert adp_read_file(instr_target).contains("<!-- btk:begin -->")
+    assert adp_read_file(skill_target).contains("btk exec")
+
+    let (u4, _, _) = adp_run_shell("$env4 $bin uninstall --agent claude-code --json")
+    assert u4 == 0u8
+    let (il4, _, _) = adp_run_shell("test -L $instr_link")
+    assert il4 == 0u8
+    assert !adp_read_file(instr_target).contains("<!-- btk:begin -->")
+    let (sl4, _, _) = adp_run_shell("test -L $skill_link")
+    assert sl4 == 0u8
+    assert !adp_read_file(skill_target).contains("btk exec")
+    let (u4_again, u4_out, _) = adp_run_shell("$env4 $bin uninstall --agent claude-code --json")
+    assert u4_again == 0u8
+    assert u4_out.contains("\"changed\":0")
+
+    // Shared skill file (~/.agents/skills/btk/SKILL.md) survives uninstalling one harness while
+    // another sharing harness stays wired, and is removed once the last sharing harness leaves.
+    let home5 = tmp.join("home5")?
+    let (s5, _, _) = adp_run_shell("mkdir -p $home5")
+    assert s5 == 0u8
+    let env5 = "HOME=$home5 XDG_CONFIG_HOME=$home5/.config XDG_DATA_HOME=$home5/.local/share PATH=$fake_bin:/usr/bin:/bin BTK_HOME=$home5/.btk"
+    let (i5, _, _) = adp_run_shell("$env5 $bin init --agent amp --agent goose --agent openhands --json")
+    assert i5 == 0u8
+    let shared_skill = "$home5/.agents/skills/btk/SKILL.md"
+    assert adp_exists(shared_skill)
+    let (u5a, u5a_out, _) = adp_run_shell("$env5 $bin uninstall --agent amp --json")
+    assert u5a == 0u8
+    assert adp_exists(shared_skill)
+    assert u5a_out.contains("shared skill still used by")
+    let (u5b, _, _) = adp_run_shell("$env5 $bin uninstall --agent goose --agent openhands --json")
+    assert u5b == 0u8
+    assert !adp_exists(shared_skill)
+
+    // Copilot's BTK-owned `.copilot/hooks/btk.json` is deleted when only BTK hooks were in it,
+    // and preserved when user-defined hooks remain.
+    let home6 = tmp.join("home6")?
+    let copilot_file = "$home6/.copilot/hooks/btk.json"
+    let (s6, _, _) = adp_run_shell("mkdir -p $home6")
+    assert s6 == 0u8
+    let env6 = "HOME=$home6 XDG_CONFIG_HOME=$home6/.config XDG_DATA_HOME=$home6/.local/share COPILOT_HOME=$home6/.copilot PATH=$fake_bin:/usr/bin:/bin BTK_HOME=$home6/.btk"
+    let (ic6, _, _) = adp_run_shell("$env6 $bin init --agent copilot-cli --json")
+    assert ic6 == 0u8
+    assert adp_exists(copilot_file)
+    let (uc6, _, _) = adp_run_shell("$env6 $bin uninstall --agent copilot-cli --json")
+    assert uc6 == 0u8
+    assert !adp_exists(copilot_file)
+
+    std.sys.Fs.make_dir_all("$home6/.copilot/hooks")?
+    std.sys.write_text(copilot_file, "{\"version\":1,\"hooks\":{\"postToolUse\":[{\"type\":\"command\",\"bash\":\"echo user\"}]}}\n")?
+    let (ic6b, _, _) = adp_run_shell("$env6 $bin init --agent copilot-cli --json")
+    assert ic6b == 0u8
+    let (uc6b, _, _) = adp_run_shell("$env6 $bin uninstall --agent copilot-cli --json")
+    assert uc6b == 0u8
+    assert adp_exists(copilot_file)
+    assert adp_read_file(copilot_file).contains("echo user")
+    assert !adp_read_file(copilot_file).contains("btk hook")
     }
 }
 

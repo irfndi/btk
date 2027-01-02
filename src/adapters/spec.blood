@@ -811,6 +811,23 @@ fn raw_empty_object() -> std.json.Value {
     empty_object()
 }
 
+/// True when Copilot's BTK-owned hook file (`.copilot/hooks/btk.json`) has no remaining hooks
+/// or user keys after BTK entries are stripped (only empty or `{"version": ...}`).
+pub fn is_empty_copilot_hooks(text: str) -> bool {
+    match parse_text(text) {
+        .Ok(std.json.Value.Object { keys, .. }) => {
+            if keys.len() == 0u64 {
+                true
+            } else if keys.len() == 1u64 && keys[0u64] == "version" {
+                true
+            } else {
+                false
+            }
+        },
+        _ => false,
+    }
+}
+
 fn count_substring(text: str, needle: str) -> u64 {
     if needle.is_empty() {
         return 0u64
