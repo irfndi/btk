@@ -268,18 +268,23 @@ pub layer Gateway(cfg: btk.proxy.config.ProxyConfig): http.Exchange needs { std.
             "proxy".clone()
         }
         let harness = harness_of(pairs)
-        let out_bytes: Vec<u8> = if edit_result.edited {
-            std.bytes.of_str(edit_result.output)
-        } else {
-            let copy: Vec<u8> = Vec.with_capacity(original_bytes.len())
-            copy.push_bytes(original_bytes.view_of())
-            copy
-        }
         if cfg.budget > 0u64 {
             let used = session_used(state, session)
             if used >= cfg.budget {
                 return http.Outcome.Reply(budget_response(api))
             }
+        }
+        let edited = edit_result.edited
+        for raw in edit_result.recall {
+            if (btk.exec.store.save(raw) ?? "").is_empty() {
+                edited = false
+                break
+            }
+        }
+        let out_bytes: Vec<u8> = if edited {
+            std.bytes.of_str(edit_result.output)
+        } else {
+            move original_bytes
         }
         let url = upstream_url(cfg, api, route)
         let upstream = build_upstream_request(req, pairs, url, move out_bytes)
@@ -296,7 +301,7 @@ pub layer Gateway(cfg: btk.proxy.config.ProxyConfig): http.Exchange needs { std.
         std.sync.Mutex.with<GatewayState, ()>(state, |mut st: GatewayState| {
             st.flights.insert(meta.request_id, move entry)
         })
-        if edit_result.edited {
+        if edited {
             record_edit(session, harness, route, edit_result.tokens_before, edit_result.tokens_after)
         }
         http.Outcome.Pipe { upstream: move upstream, flight: http.FlightId.new(meta.request_id) }

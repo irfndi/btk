@@ -41,10 +41,26 @@ fn command_kind(payload: std.json.Value) -> btk.exec.classify.Kind {
     }
 }
 
-/// Use the exec shaping engine; it is fail-open, so output that would grow or overflow the
-/// budget comes back unchanged.
-fn shape_output(text: str, budget: u64, payload: std.json.Value) -> str {
-    btk.exec.shape.fail_open(command_kind(payload), text, budget)
+fn tool_key(payload: std.json.Value) -> str {
+    let name = field_str(payload.clone(), "tool_name") ?? field_str(payload.clone(), "toolName") ?? "tool"
+    let input = btk.adapters.get(payload.clone(), "tool_input") ?? btk.adapters.get(payload, "toolInput") ?? std.json.Value.Null
+    if field_str(input.clone(), "file_path") is .Some(value) { return "file:$value" }
+    if field_str(input.clone(), "path") is .Some(value) { return "file:$value" }
+    if field_str(input.clone(), "command") is .Some(cmd) { return "cmd:$cmd" }
+    let fp = btk.core.fingerprint.content(std.json.Value.encode(input))
+    "tool:$name:$fp"
+}
+
+fn shape_output(text: str, budget: u64, payload: std.json.Value, session: str) -> str
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let shaped = btk.exec.shape.fail_open(command_kind(payload.clone()), text, budget)
+    let effective = if session != "hook" && !session.is_empty() {
+        session
+    } else {
+        std.sys.Env.var("BTK_SESSION") ?? ""
+    }
+    if effective.is_empty() { return shaped }
+    btk.dedup.apply(effective, tool_key(payload), text, shaped)
 }
 
 fn field_str(v: std.json.Value, key: str) -> Option<str> {
@@ -108,7 +124,7 @@ fn claude_post_tool_use(payload: std.json.Value, harness: str, session: str) -> 
     let updated = match response.clone() {
         std.json.Value.Object { .. } => match field_str(response.clone(), "stdout") {
             .Some(original) => {
-                let shaped = shape_output(original.clone(), budget, payload.clone())
+                let shaped = shape_output(original.clone(), budget, payload.clone(), session)
                 if shaped == original {
                     return neutral()
                 }
@@ -118,7 +134,7 @@ fn claude_post_tool_use(payload: std.json.Value, harness: str, session: str) -> 
             .None => return neutral(),
         },
         std.json.Value.Str { value } => {
-            let shaped = shape_output(value.clone(), budget, payload.clone())
+            let shaped = shape_output(value.clone(), budget, payload.clone(), session)
             if shaped == value {
                 return neutral()
             }
@@ -144,7 +160,7 @@ fn replaced_result(payload: std.json.Value, harness: str, session: str, decision
         .Some(t) => t,
         .None => return neutral(),
     }
-    let shaped = shape_output(original.clone(), budget_bytes(), payload.clone())
+    let shaped = shape_output(original.clone(), budget_bytes(), payload.clone(), session)
     if shaped == original {
         return neutral()
     }
@@ -164,7 +180,7 @@ fn opencode_execute_after(payload: std.json.Value, harness: str, session: str) -
         .Some(t) => t,
         .None => return neutral(),
     }
-    let shaped = shape_output(original.clone(), budget_bytes(), payload.clone())
+    let shaped = shape_output(original.clone(), budget_bytes(), payload.clone(), session)
     if shaped == original {
         return neutral()
     }
@@ -281,7 +297,7 @@ fn copilot_post_tool_use(payload: std.json.Value, harness: str, session: str) ->
         .Some(t) => t,
         .None => return neutral(),
     }
-    let shaped = shape_output(original.clone(), budget_bytes(), payload.clone())
+    let shaped = shape_output(original.clone(), budget_bytes(), payload.clone(), session)
     if shaped == original {
         return neutral()
     }
@@ -310,7 +326,7 @@ fn grok_post_tool_use(payload: std.json.Value, harness: str, session: str) -> bt
         .Some(t) => t,
         .None => return neutral(),
     }
-    let shaped = shape_output(original.clone(), budget_bytes(), payload.clone())
+    let shaped = shape_output(original.clone(), budget_bytes(), payload.clone(), session)
     if shaped == original {
         return neutral()
     }
@@ -325,7 +341,7 @@ fn supports_memory_hooks(harness: str) -> bool {
 }
 
 fn handle(event: str, harness: str, payload: std.json.Value) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
-    let session = field_str(payload.clone(), "session_id") ?? "hook".clone()
+    let session = field_str(payload.clone(), "session_id") ?? field_str(payload.clone(), "sessionId") ?? "hook"
     if event == "PostToolUse" || event == "postToolUse" || event == "PostToolUseFailure" {
         if harness == "codex" {
             return replaced_result(payload, harness, session, "block".clone())
