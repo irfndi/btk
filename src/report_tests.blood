@@ -77,7 +77,8 @@ payload=json.loads(rec['body'])
 assert payload['labels']==['btk','bug'], payload
 assert payload['title'].startswith('btk report:'), payload
 body=payload['body']
-assert 'hook.error' in body and 'git status' in body and '0.0.1' in body, body
+version=subprocess.check_output([BIN,'version'], text=True).strip().split(' ',1)[1]
+assert 'hook.error' in body and 'git status' in body and '- version: '+version+'\\n' in body, body
 assert 'fingerprint' in body and 'environment' in body, body
 assert SECRET not in rec['body'] and SK not in rec['body'] and 'alice@example.com' not in rec['body'], rec['body']
 assert os.path.join(HOME_DIR,'project') not in rec['body'], rec['body']

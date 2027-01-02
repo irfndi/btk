@@ -1,0 +1,13 @@
+{
+  "name": "btk",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "changeset": "changeset",
+    "sync-version": "sh scripts/sync-version.sh",
+    "version-packages": "changeset version && sh scripts/sync-version.sh && npm install --package-lock-only --ignore-scripts"
+  },
+  "devDependencies": {
+    "@changesets/cli": "^3.2.0"
+  }
+}

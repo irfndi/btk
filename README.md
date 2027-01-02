@@ -46,13 +46,13 @@ prints `next: btk init` when it finishes.
 The `release` workflow builds all four targets natively on matching runners (no cross-compile
 linker needed), generates `SHA256SUMS`, smoke-tests the installer against the assembled assets and
 attaches the binaries, checksums, corpus and skill to the GitHub release. `workflow_dispatch` is a
-dry run that builds and verifies everything without creating a release. A real release is created
-only by pushing a version tag:
+dry run that builds and verifies everything without creating a release.
 
-```sh
-git tag -a v0.0.1 -m "btk 0.0.1"
-git push origin v0.0.1
-```
+For user-facing changes, add a [changeset](.changeset/README.md). Changesets opens a version PR;
+merging that PR updates the version and changelog but does not tag or publish a release. When
+ready, the owner pushes a `v*` tag on the release commit to trigger the release workflow. The
+tag must match the CLI version, starting with `v0.0.1`.
+The repository must allow GitHub Actions to create pull requests under **Settings → Actions → General**.
 
 ## How it works
 
@@ -176,9 +176,6 @@ non-wired tier-1 adapters, Windows, and live end-to-end sessions inside each ven
   runners (`ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-15`, `macos-15-intel`); Linux binaries are
   static musl (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`), macOS binaries are
   native.
-- **No release is cut yet.** Until the owner pushes a `v*` tag, the one-line installer builds from
-  source instead of downloading a binary. Use `workflow_dispatch` on the `release` workflow for a
-  dry run.
 - **Windows is out of scope for now**; WSL and Git Bash are the planned path.
 
 ## Build from source
