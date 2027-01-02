@@ -1,0 +1,51 @@
+namespace btk.tests
+
+test "filter packs keep shaping bounded, idempotent and never worse" (seed: u64, mut random: std.Tape) {
+    let kind = draw_kind(mut random)
+    let name = btk.exec.classify.name(kind)
+    let flag = if random.pick(2u64) == 0u64 { "true" } else { "false" }
+    let starts = if random.pick(2u64) == 0u64 { "progress:" } else { "Compiling " }
+    let ends = if random.pick(2u64) == 0u64 { " ... ok" } else { "END" }
+    let has = if random.pick(2u64) == 0u64 { "noise" } else { "é" }
+    let rules = "name = 'random'\nkinds = ['$name']\ndrop_blank = $flag\ndrop_prefixes = ['$starts']\ndrop_suffixes = ['$ends']\ndrop_contains = ['$has']\nkeep_contains = ['KEEP']"
+    let packs = btk.exec.packs.builtins()
+    packs.push(btk.exec.packs.parse(rules, "generated.toml")?)
+    let fragment = if random.pick(2u64) == 0u64 { random.utf8(1000u64) } else { random.ascii(1000u64) }
+    let input = if random.pick(4u64) == 0u64 { fragment.clone() } else {
+        "$starts noise é\n$starts KEEP\ntest kept ... ok\n$fragment\n$fragment\nprogress: fatal error\n"
+    }
+    let budget = random.uint_span(0u64, 2300u64)
+    let argv = draw_argv(mut random)
+    let shaped = btk.exec.shape.shape_with_packs(kind, argv, packs, input, budget)
+    assert shaped.len() <= budget
+    assert btk.exec.shape.shape_with_packs(kind, argv, packs, shaped, budget) == shaped
+    assert btk.exec.shape.shape_with_packs(kind, argv, packs, input, budget) == shaped
+    let open = btk.exec.shape.fail_open_with_packs(kind, argv, packs, input, budget)
+    assert open.len() <= input.len()
+    assert open == input || open.len() <= budget
+    assert btk.exec.shape.fail_open_with_packs(kind, argv, packs, open, budget) == open
+    assert btk.exec.shape.shape_with_packs(kind, argv, packs, "", budget).is_empty()
+}
+
+test "filter packs refuse malformed TOML and malformed rules" (seed: u64, mut random: std.Tape) {
+    let tail = random.utf8(400u64)
+    let path = "invalid.toml"
+    let bad = [
+        "name = ]\n$tail",
+        "name = 'fixture'\nenabled = 'no'\nkinds = ['test']",
+        "name = 'fixture'\nkinds = ['unknown']",
+        "name = 'fixture'\ncommands = [[]]",
+        "name = 'fixture'\nkinds = ['test']\ndrop_prefixes = ['noise', true]",
+        "name = 'fixture'\nkinds = ['test']\ndrop_contains = ['']",
+    ]
+    for i in 0..bad.len() {
+        let result: Result<btk.exec.packs.Pack, btk.exec.packs.PackError> = try btk.exec.packs.parse(bad[i], path)
+        match result {
+            .Err(.Malformed { path: got, msg }) => {
+                assert got == path
+                assert !msg.is_empty()
+            },
+            .Ok(_) => assert false,
+        }
+    }
+}

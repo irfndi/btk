@@ -18,6 +18,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Check version metadata
+        run: sh scripts/sync-version.sh --check
+
       - name: Install Blood
         run: |
           curl -fsSL https://blood-lang.org/install.sh -o /tmp/blood-install.sh
@@ -45,7 +52,8 @@ jobs:
       - name: Smoke
         run: |
           ./btk version
-          test "$(./btk version)" = "btk 0.0.1"
+          version="$(sed -n 's/^[[:blank:]]*version:[[:blank:]]*"\([^"]*\)".*$/\1/p' package.blood)"
+          test "$(./btk version)" = "btk $version"
           BTK_HOME="$RUNNER_TEMP/btk-home" ./btk ledger add --before 100 --after 40 --route "echo hi" --session smoke
           BTK_HOME="$RUNNER_TEMP/btk-home" ./btk gain --json | grep -q '"saved":60'
 

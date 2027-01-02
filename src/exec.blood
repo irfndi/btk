@@ -211,7 +211,8 @@ fn shape_stdout(
         .None => pointer_line(id.clone(), full.len()),
     }
     let reserve = if budget > pointer.len() + 1u64 { pointer.len() + 1u64 } else { 0u64 }
-    let shaped = btk.exec.shape.fail_open(kind, full, budget - reserve)
+    let packs = btk.exec.packs.load()
+    let shaped = btk.exec.shape.fail_open_with_packs(kind, argv, packs, full, budget - reserve)
     let session = std.sys.Env.var("BTK_SESSION") ?? ""
     let body = if session.is_empty() {
         shaped

@@ -84,3 +84,6 @@ jobs:
 
       - name: Model-check TLA+ specs
         run: verify/tla/check.sh /tmp/tla-blood/tla-blood
+
+      - name: Run BTK fuzz harnesses
+        run: blood test -k fuzz --seeds 0:32
