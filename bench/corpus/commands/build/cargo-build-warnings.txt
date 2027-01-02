@@ -1,0 +1,89 @@
+   Compiling request_queue v0.1.0 (/workspace/sample/rust)
+warning: unused variable: `config_0`
+  --> src/lib.rs:66:9
+   |
+66 |     let config_0 = 0;
+   |         ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_config_0`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `config_1`
+  --> src/lib.rs:67:9
+   |
+67 |     let config_1 = 1;
+   |         ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_config_1`
+
+warning: unused variable: `config_2`
+  --> src/lib.rs:68:9
+   |
+68 |     let config_2 = 2;
+   |         ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_config_2`
+
+warning: unused variable: `config_3`
+  --> src/lib.rs:69:9
+   |
+69 |     let config_3 = 3;
+   |         ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_config_3`
+
+warning: unused variable: `config_4`
+  --> src/lib.rs:70:9
+   |
+70 |     let config_4 = 4;
+   |         ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_config_4`
+
+warning: unused variable: `config_5`
+  --> src/lib.rs:71:9
+   |
+71 |     let config_5 = 5;
+   |         ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_config_5`
+
+warning: unused variable: `config_6`
+  --> src/lib.rs:72:9
+   |
+72 |     let config_6 = 6;
+   |         ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_config_6`
+
+warning: unused variable: `config_7`
+  --> src/lib.rs:73:9
+   |
+73 |     let config_7 = 7;
+   |         ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_config_7`
+
+warning: unused variable: `config_8`
+  --> src/lib.rs:74:9
+   |
+74 |     let config_8 = 8;
+   |         ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_config_8`
+
+warning: unused variable: `config_9`
+  --> src/lib.rs:75:9
+   |
+75 |     let config_9 = 9;
+   |         ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_config_9`
+
+warning: unused variable: `config_10`
+  --> src/lib.rs:76:9
+   |
+76 |     let config_10 = 10;
+   |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_config_10`
+
+warning: unused variable: `config_11`
+  --> src/lib.rs:77:9
+   |
+77 |     let config_11 = 11;
+   |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_config_11`
+
+warning: unused variable: `config_12`
+  --> src/lib.rs:78:9
+   |
+78 |     let config_12 = 12;
+   |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_config_12`
+
+warning: unused variable: `config_13`
+  --> src/lib.rs:79:9
+   |
+79 |     let config_13 = 13;
+   |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_config_13`
+
+warning: `request_queue` (lib) generated 14 warnings (run `cargo fix --lib -p request_queue` to apply 14 suggestions)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s

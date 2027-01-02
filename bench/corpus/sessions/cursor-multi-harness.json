@@ -1,0 +1,61 @@
+{
+  "harness": "cursor",
+  "task": "Resume the queue fix in Cursor and inspect service logs after a Claude Code handoff",
+  "usage_source": "simulated",
+  "turns": [
+    {
+      "provider_usage": {
+        "input_tokens": 11910,
+        "output_tokens": 491,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 7790
+      },
+      "tool_outputs": [
+        {
+          "fixture": "git-diff-multi",
+          "fresh_input": true
+        },
+        {
+          "fixture": "json-api-logs",
+          "fresh_input": true
+        }
+      ]
+    },
+    {
+      "provider_usage": {
+        "input_tokens": 7490,
+        "output_tokens": 592,
+        "cache_read_tokens": 9800,
+        "cache_write_tokens": 1000
+      },
+      "tool_outputs": [
+        {
+          "fixture": "git-diff-multi",
+          "fresh_input": false
+        },
+        {
+          "fixture": "docker-build",
+          "fresh_input": true
+        }
+      ]
+    },
+    {
+      "provider_usage": {
+        "input_tokens": 5686,
+        "output_tokens": 693,
+        "cache_read_tokens": 11700,
+        "cache_write_tokens": 550
+      },
+      "tool_outputs": [
+        {
+          "fixture": "git-diff-multi",
+          "fresh_input": false
+        },
+        {
+          "fixture": "ci-ansi-log",
+          "fresh_input": true
+        }
+      ]
+    }
+  ]
+}

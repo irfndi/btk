@@ -3,7 +3,7 @@ namespace btk.exec.shape
 /// The one contract of the shaping engine, checked by the property tests:
 ///
 /// * `shape(kind, text, budget).len() <= budget` — never more than the budget;
-/// * every line that is not a `[btk]` marker comes from the input, in order;
+/// * retained lines come from the input in order, after terminal normalization;
 /// * deterministic — same input, same output, on every machine;
 /// * `shape(kind, shape(kind, text, budget), budget) == shape(kind, text, budget)` — idempotent.
 ///
@@ -147,7 +147,7 @@ fn clean_lines(input: str) -> Vec<str> {
     out
 }
 
-/// Drop ECMA-48 CSI sequences (`ESC [ … final`): colour is noise to a token counter.
+/// Strip complete CSI and OSC controls without consuming text after a malformed escape.
 fn strip_ansi(s: str) -> str {
     let has_esc = false
     let i = 0u64
@@ -160,20 +160,39 @@ fn strip_ansi(s: str) -> str {
     let j = 0u64
     while j < s.len() {
         let b = s.byte(j)
-        if b == 27u8 && j + 1u64 < s.len() && s.byte(j + 1u64) == 91u8 {
-            j = j + 2u64
-            let done = false
-            while j < s.len() && !done {
-                let c = s.byte(j)
-                j = j + 1u64
-                if c >= 64u8 && c <= 126u8 { done = true }
+        if b == 27u8 {
+            if ansi_end(s, j) is .Some(next) {
+                j = next
+                continue
             }
-        } else {
-            out.push_byte(b)
-            j = j + 1u64
         }
+        out.push_byte(b)
+        j = j + 1u64
     }
     out.to_str() ?? s.clone()
+}
+
+fn ansi_end(s: str, start: u64) -> Option<u64> {
+    if start + 1u64 >= s.len() { return .None }
+    let kind = s.byte(start + 1u64)
+    let i = start + 2u64
+    if kind == 91u8 {
+        while i < s.len() {
+            let b = s.byte(i)
+            if b >= 64u8 && b <= 126u8 { return .Some(i + 1u64) }
+            if b < 32u8 || b > 63u8 { return .None }
+            i += 1u64
+        }
+    } else if kind == 93u8 {
+        while i < s.len() {
+            let b = s.byte(i)
+            if b == 7u8 { return .Some(i + 1u64) }
+            if b == 27u8 && i + 1u64 < s.len() && s.byte(i + 1u64) == 92u8 { return .Some(i + 2u64) }
+            if b < 32u8 { return .None }
+            i += 1u64
+        }
+    }
+    .None
 }
 
 /// Consecutive duplicate lines become one line with a count: lossless, and it is the single
@@ -229,7 +248,8 @@ fn filter_with_keeps(kind: btk.exec.classify.Kind, lines: Vec<str>, keep: Vec<bo
         .GitStatus => drop_where(lines, keep, git_status_noise),
         .GitDiff => git_diff(lines, keep, packed, context),
         .GitLog => git_log(lines, keep, packed),
-        .Test => drop_where(lines, keep, test_noise),
+        .Git => git_progress(lines, keep),
+        .Test => test_filter(lines, keep),
         .Build => drop_where(lines, keep, build_noise),
         .Lint => drop_where(lines, keep, lint_noise),
         .Search => drop_where(lines, keep, search_noise),
@@ -238,6 +258,48 @@ fn filter_with_keeps(kind: btk.exec.classify.Kind, lines: Vec<str>, keep: Vec<bo
         .Net => drop_where(lines, keep, net_noise),
         _ => keep_all(lines),
     }
+}
+
+fn git_progress(lines: Vec<str>, keep: Vec<bool>) -> Filtered {
+    let out = Vec.new<str>()
+    let dropped = 0u64
+    for i in 0u64..lines.len() {
+        let line = lines[i]
+        if is_kept(keep, i) {
+            out.push(line.clone())
+            continue
+        }
+        let updates = line.split("\r")
+        if updates.len() < 2u64 {
+            out.push(line.clone())
+            continue
+        }
+        let prefix = ""
+        for candidate in ["Counting objects:", "Compressing objects:", "Writing objects:", "remote: Resolving deltas:"] {
+            if updates[0u64].starts_with(candidate) {
+                prefix = candidate.clone()
+                break
+            }
+        }
+        let same = !prefix.is_empty()
+        if same {
+            for i in 0u64..updates.len() {
+                let update = updates[i].trim()
+                if !update.starts_with(prefix) || !update.contains("% (")
+                    || (i + 1u64 < updates.len() && !update.ends_with(")")
+                        && !(update.contains(" | ") && update.ends_with("/s"))) {
+                    same = false
+                }
+            }
+        }
+        if same {
+            out.push(updates[updates.len() - 1u64].clone())
+            dropped += updates.len() - 1u64
+        } else {
+            out.push(line.clone())
+        }
+    }
+    Filtered { lines: out, dropped }
 }
 
 fn drop_where(lines: Vec<str>, keep: Vec<bool>, noise: fn(str) -> bool) -> Filtered {
@@ -334,9 +396,29 @@ fn short_sha(line: str) -> str {
     if cut > 0u64 && rest.is_char_boundary(cut) { rest[0u64..cut].clone() } else { rest.clone() }
 }
 
+fn test_filter(lines: Vec<str>, keep: Vec<bool>) -> Filtered {
+    let out = Vec.new<str>()
+    let dropped = 0u64
+    let diagnostics = false
+    for i in 0u64..lines.len() {
+        let l = lines[i]
+        let t = l.trim()
+        if t == "failures:" || t.contains("_______") || t.contains("Failed Tests")
+            || t.contains(" ERRORS ") || t.starts_with("error:") {
+            diagnostics = true
+        }
+        if !diagnostics && !is_kept(keep, i) && test_noise(l) {
+            dropped += 1u64
+        } else {
+            out.push(l.clone())
+        }
+    }
+    Filtered { lines: out, dropped }
+}
+
 fn test_noise(l: str) -> bool {
     let t = l.trim()
-    if t.is_empty() { return false }
+    if t.is_empty() || t.contains(" FAILED ") || t.contains(" ERROR ") { return false }
     // cargo: `test a::b ... ok`
     if t.starts_with("test ") && (t.ends_with("... ok") || t.ends_with("... ignored")) { return true }
     if t.starts_with("Compiling ") || t.starts_with("Downloading ") || t.starts_with("Updating crates.io")
@@ -345,7 +427,7 @@ fn test_noise(l: str) -> bool {
     if t.starts_with("ok  ") || t.starts_with("ok\t") { return true }
     // jest / vitest: `✓ name (3 ms)`, `PASS src/a.test.ts`
     if t.starts_with("✓") || t.starts_with("√") || t.starts_with("PASS ") { return true }
-    if t.ends_with(" PASSED") || t.ends_with(" PASSED [") { return true }
+    if t.contains("::") && (t.ends_with(" PASSED") || (t.contains(" PASSED ") && t.ends_with("%]"))) { return true }
     // pytest progress dots, with or without the trailing `[100%]`
     if is_progress_dots(t) { return true }
     if is_progress_line(t) { return true }
@@ -358,7 +440,7 @@ fn is_progress_line(t: str) -> bool {
     if !t.contains("[") { return false }
     for i in 0..t.len() {
         let b = t.byte(i)
-        let ok = b == 46u8 || b == 70u8 || b == 115u8 || b == 120u8 || b == 69u8 || b == 32u8
+        let ok = b == 46u8 || b == 115u8 || b == 120u8 || b == 32u8
             || b == 91u8 || b == 93u8 || b == 37u8 || (b >= 48u8 && b <= 57u8)
         if !ok { return false }
     }
@@ -369,7 +451,7 @@ fn is_progress_dots(t: str) -> bool {
     if t.is_empty() { return false }
     for i in 0..t.len() {
         let b = t.byte(i)
-        let ok = b == 46u8 || b == 70u8 || b == 115u8 || b == 120u8 || b == 69u8
+        let ok = b == 46u8 || b == 115u8 || b == 120u8
         if !ok { return false }
     }
     true
@@ -513,5 +595,4 @@ fn marker_line(dropped: u64, total: u64, budget: u64) -> str {
     s.push(" bytes)")
     s
 }
-
 

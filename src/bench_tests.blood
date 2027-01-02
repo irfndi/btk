@@ -1,0 +1,108 @@
+namespace btk.tests
+
+test "benchmark shaping never expands random UTF-8 output" (seed: u64, mut random: std.Tape) {
+    let raw = random.utf8(6000u64)
+    for filter in ["git-status", "git-diff", "git-log", "git", "test", "listing", "search", "build", "docker", "generic"] {
+        assert btk.bench.shape_output(filter, raw).len() <= raw.len()
+        assert btk.bench.shape_output(filter, "") == ""
+    }
+    let short = "On branch main\n\n"
+    assert btk.bench.shape_output("git-status", short) == short
+}
+
+test "benchmark shaping folds rate redraws but preserves misleading pytest failures" {
+    let redraws = "Writing objects: 20% (2/10), 7 MiB | 1.23 MiB/s\rWriting objects: 80% (8/10), 22 MiB | 2.34 MiB/s\rWriting objects: 100% (10/10), 30 MiB | 3.45 MiB/s, done.\n"
+    let pushed = btk.bench.shape_output("git", redraws)
+    assert !pushed.contains("Writing objects: 20%")
+    assert !pushed.contains("Writing objects: 80%")
+    assert pushed.contains("Writing objects: 100% (10/10), 30 MiB | 3.45 MiB/s, done.")
+    let mixed = "test_queue.py::test_delivery[expected PASSED case] FAILED [ 25%]\ntest_queue.py::test_delivery[expected PASSED case] ERROR [ 50%]\ntest_queue.py::test_delivery[a long passing case] PASSED [ 75%]\ntest_queue.py::test_delivery[another long passing case] PASSED [100%]\n"
+    let shaped = btk.bench.shape_output("test", mixed)
+    assert shaped.contains("FAILED [ 25%]")
+    assert shaped.contains("ERROR [ 50%]")
+    assert !shaped.contains("a long passing case")
+}
+
+test "benchmark shapes captured cargo failures without dropping diagnostics" {
+    provide { std.sys.Host } {
+        let raw = std.sys.Fs.read_text("bench/corpus/commands/tests/cargo-test-fail.txt")?
+        let shaped = btk.bench.shape_output("test", raw)
+        assert shaped.len() < raw.len()
+        assert !shaped.contains("test tests::dispatch_queue_01 ... ok")
+        assert shaped.contains("orders with equal priority should remain FIFO")
+        assert shaped.contains("expired requests must not be dispatched")
+        assert shaped.contains("stack backtrace:")
+        assert shaped.contains("48 passed; 2 failed")
+        let pytest = std.sys.Fs.read_text("bench/corpus/commands/tests/pytest-mixed.txt")?
+        let mixed = btk.bench.shape_output("test", pytest)
+        assert mixed.contains("test_dispatch_order")
+        assert mixed.contains("test_windows_dispatch SKIPPED")
+        assert mixed.contains("AssertionError")
+        assert !mixed.contains("test_dispatch_01 PASSED")
+
+        let push = std.sys.Fs.read_text("bench/corpus/commands/git/git-push-verbose.txt")?
+        let progress = btk.bench.shape_output("git", push)
+        assert progress.len() < push.len() / 2u64
+        assert progress.contains("Writing objects: 100%")
+        assert progress.contains("main -> main")
+
+        let tty = std.sys.Fs.read_text("bench/corpus/commands/logs/ci-ansi-log.txt")?
+        let clean = btk.bench.shape_output("generic", tty)
+        assert clean.contains("Job succeeded")
+        for i in 0u64..clean.len() { assert clean.byte(i) != 27u8 }
+    }
+}
+
+@timeout(ms: 600000)
+test "e2e: btk bench reports pinned and live measurements plus separate session accounting" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-bench")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let bin = match exec_test_binary(tmp.path()) {
+            .Ok(found) => found,
+            .Err(_) => { assert false; return },
+        }
+        let md = spawn(btk_argv(bin, ["bench", "--corpus", "bench/corpus"]))?
+        assert exit_of(md) == 0u64
+        assert md.stdout.contains("| raw | rtk | tokf | btk |")
+        assert md.stdout.contains("never_expand: PASS; exit_code_preserved: PASS")
+        let json = spawn(btk_argv(bin, ["bench", "--json"]))?
+        assert exit_of(json) == 0u64
+        let report = std.json.decode<btk.bench.Report>(json.stdout)?
+        assert report.reference_mode == "pinned"
+        let path = "bench/corpus/commands/git"
+        let packs = btk.exec.packs.builtins()
+        let git_diff = std.sys.Fs.read_text("$path/git-diff-multi.txt")?
+        let packed_diff = btk.exec.shape.fail_open_with_packs(.GitDiff, ["git", "diff"], packs, git_diff, std.u64.MAX)
+        assert packed_diff.len() < btk.bench.shape_output("git-diff", git_diff).len()
+        let git_status = std.sys.Fs.read_text("$path/git-status-dirty.txt")?
+        let git_log = std.sys.Fs.read_text("$path/git-log-verbose.txt")?
+        let git_push = std.sys.Fs.read_text("$path/git-push-verbose.txt")?
+        let packed_status = btk.exec.shape.fail_open_with_packs(.GitStatus, ["git", "status"], packs, git_status, std.u64.MAX)
+        let packed_log = btk.exec.shape.fail_open_with_packs(.GitLog, ["git", "log"], packs, git_log, std.u64.MAX)
+        let packed_push = btk.exec.shape.fail_open_with_packs(.Git, ["git", "push"], packs, git_push, std.u64.MAX)
+        assert report.categories[0u64].tokens.btk == btk.ledger.estimate_tokens(packed_diff)
+            + btk.ledger.estimate_tokens(packed_status) + btk.ledger.estimate_tokens(packed_log)
+            + btk.ledger.estimate_tokens(packed_push)
+        let categories = Vec.new<str>()
+        for row in report.categories { categories.push(row.category.clone()) }
+        assert categories == ["git", "tests", "files", "build", "logs"]
+        assert report.overall.fixtures >= 17u64
+        assert report.overall.saved_pct_x10.btk > 0u64
+        assert report.overall.tokens.raw > report.overall.tokens.btk
+        assert report.overall.tokens.rtk > 0u64 && report.overall.tokens.tokf > 0u64
+        assert report.never_expand_violations == 0u64
+        assert report.exit_code_preserved_violations == 0u64
+        assert report.sessions.len() == 4u64
+        for session in report.sessions {
+            assert session.provider_usage.cache_read_tokens > 0u64
+            assert session.modeled_saved_pct_x10.btk > 0u64
+        }
+        let missing = spawn(btk_argv(bin, ["bench", "--corpus", tmp.path()]))?
+        assert exit_of(missing) == 1u64
+        assert missing.stderr.contains("cannot read")
+        let bad = spawn(btk_argv(bin, ["bench", "--corpus"]))?
+        assert exit_of(bad) == 2u64
+        assert bad.stderr.contains("--corpus requires a directory")
+    }
+}

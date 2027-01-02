@@ -1,0 +1,10 @@
+query-v2 test scope=workspace
+btk.tests.benchmark shaping never expands random UTF-8 output (depth 0, Direct) vm
+  pass cases=8
+btk.tests.shaping is idempotent on already-shaped output (depth 0, Direct) vm
+  pass cases=8
+btk.tests.shaping never exceeds the budget it was given (depth 0, Direct) vm
+  pass cases=8
+btk.tests.shaping random bytes never crashes and never grows past the input (depth 0, Direct) vm
+  pass cases=8
+ok listed=0 picked=4 executed=4 passed=4 failed=0 skipped=0 refused=0

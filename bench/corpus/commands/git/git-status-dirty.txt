@@ -1,0 +1,59 @@
+On branch main
+Changes to be committed:
+  (use "git restore --staged <file>..." to unstage)
+	modified:   services/analytics/components/handler_05.py
+	modified:   services/customers/components/handler_04.py
+	modified:   services/inventory/components/handler_01.py
+	modified:   services/orders/components/handler_00.py
+	modified:   services/payments/components/handler_02.py
+	modified:   services/shipping/components/handler_03.py
+
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   services/analytics/components/handler_11.py
+	modified:   services/analytics/components/handler_17.py
+	modified:   services/customers/components/handler_10.py
+	modified:   services/customers/components/handler_16.py
+	modified:   services/inventory/components/handler_07.py
+	modified:   services/inventory/components/handler_13.py
+	modified:   services/orders/components/handler_06.py
+	modified:   services/orders/components/handler_12.py
+	modified:   services/payments/components/handler_08.py
+	modified:   services/payments/components/handler_14.py
+	modified:   services/shipping/components/handler_09.py
+	modified:   services/shipping/components/handler_15.py
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	services/analytics/components/handler_00_retry.py
+	services/analytics/components/handler_01_retry.py
+	services/analytics/components/handler_02_retry.py
+	services/analytics/components/handler_03_retry.py
+	services/analytics/components/handler_04_retry.py
+	services/customers/components/handler_00_retry.py
+	services/customers/components/handler_01_retry.py
+	services/customers/components/handler_02_retry.py
+	services/customers/components/handler_03_retry.py
+	services/customers/components/handler_04_retry.py
+	services/inventory/components/handler_00_retry.py
+	services/inventory/components/handler_01_retry.py
+	services/inventory/components/handler_02_retry.py
+	services/inventory/components/handler_03_retry.py
+	services/inventory/components/handler_04_retry.py
+	services/orders/components/handler_00_retry.py
+	services/orders/components/handler_01_retry.py
+	services/orders/components/handler_02_retry.py
+	services/orders/components/handler_03_retry.py
+	services/orders/components/handler_04_retry.py
+	services/payments/components/handler_00_retry.py
+	services/payments/components/handler_01_retry.py
+	services/payments/components/handler_02_retry.py
+	services/payments/components/handler_03_retry.py
+	services/payments/components/handler_04_retry.py
+	services/shipping/components/handler_00_retry.py
+	services/shipping/components/handler_01_retry.py
+	services/shipping/components/handler_02_retry.py
+	services/shipping/components/handler_03_retry.py
+	services/shipping/components/handler_04_retry.py
+

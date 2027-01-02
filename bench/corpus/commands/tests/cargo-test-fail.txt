@@ -1,0 +1,116 @@
+   Compiling request_queue v0.1.0 (/workspace/sample/rust)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running unittests src/lib.rs (target/debug/build/request_queue/42dec7c06aef7d08/out/request_queue-42dec7c06aef7d08)
+
+running 50 tests
+test tests::dispatch_queue_00 ... ok
+test tests::dispatch_queue_01 ... ok
+test tests::dispatch_queue_02 ... ok
+test tests::dispatch_queue_03 ... ok
+test tests::dispatch_queue_04 ... ok
+test tests::dispatch_queue_05 ... ok
+test tests::dispatch_queue_06 ... ok
+test tests::dispatch_queue_07 ... ok
+test tests::dispatch_queue_08 ... ok
+test tests::dispatch_queue_09 ... ok
+test tests::dispatch_queue_10 ... ok
+test tests::dispatch_queue_11 ... ok
+test tests::dispatch_queue_12 ... ok
+test tests::dispatch_queue_13 ... ok
+test tests::dispatch_queue_14 ... ok
+test tests::dispatch_queue_15 ... ok
+test tests::dispatch_queue_16 ... ok
+test tests::dispatch_queue_17 ... ok
+test tests::dispatch_queue_18 ... ok
+test tests::dispatch_queue_19 ... ok
+test tests::dispatch_queue_20 ... ok
+test tests::dispatch_queue_21 ... ok
+test tests::dispatch_queue_22 ... ok
+test tests::dispatch_queue_23 ... ok
+test tests::dispatch_queue_24 ... ok
+test tests::dispatch_queue_25 ... ok
+test tests::dispatch_queue_26 ... ok
+test tests::dispatch_queue_27 ... ok
+test tests::dispatch_queue_28 ... ok
+test tests::dispatch_queue_29 ... ok
+test tests::dispatch_queue_30 ... ok
+test tests::dispatch_queue_31 ... ok
+test tests::dispatch_queue_32 ... ok
+test tests::dispatch_queue_33 ... ok
+test tests::dispatch_queue_34 ... ok
+test tests::dispatch_queue_35 ... ok
+test tests::dispatch_queue_36 ... ok
+test tests::dispatch_queue_37 ... ok
+test tests::dispatch_queue_38 ... ok
+test tests::dispatch_queue_39 ... ok
+test tests::dispatch_queue_40 ... ok
+test tests::dispatch_queue_41 ... ok
+test tests::dispatch_queue_42 ... ok
+test tests::dispatch_queue_43 ... ok
+test tests::dispatch_queue_44 ... ok
+test tests::dispatch_queue_45 ... ok
+test tests::dispatch_queue_46 ... ok
+test tests::dispatch_queue_47 ... ok
+test tests::keeps_fifo_for_equal_priority ... FAILED
+test tests::rejects_expired_orders ... FAILED
+
+failures:
+
+---- tests::keeps_fifo_for_equal_priority stdout ----
+
+thread 'tests::keeps_fifo_for_equal_priority' (11857) panicked at src/lib.rs:56:9:
+assertion `left == right` failed: orders with equal priority should remain FIFO
+  left: [1, 3, 2]
+ right: [1, 2, 3]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/panicking.rs:80:14
+   2: core::panicking::assert_failed_inner
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/panicking.rs:447:23
+   3: core::panicking::assert_failed::<[i32; 3], [i32; 3]>
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/panicking.rs:407:5
+   4: request_queue::tests::keeps_fifo_for_equal_priority
+             at ./src/lib.rs:56:9
+   5: request_queue::tests::keeps_fifo_for_equal_priority::{closure#0}
+             at ./src/lib.rs:55:39
+   6: <request_queue::tests::keeps_fifo_for_equal_priority::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- tests::rejects_expired_orders stdout ----
+
+thread 'tests::rejects_expired_orders' (11858) panicked at src/lib.rs:61:9:
+assertion `left == right` failed: expired requests must not be dispatched
+  left: 1
+ right: 0
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/panicking.rs:80:14
+   2: core::panicking::assert_failed_inner
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/panicking.rs:447:23
+   3: core::panicking::assert_failed::<usize, usize>
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/panicking.rs:407:5
+   4: request_queue::tests::rejects_expired_orders
+             at ./src/lib.rs:61:9
+   5: request_queue::tests::rejects_expired_orders::{closure#0}
+             at ./src/lib.rs:60:32
+   6: <request_queue::tests::rejects_expired_orders::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/ops/function.rs:250:5
+   7: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    tests::keeps_fifo_for_equal_priority
+    tests::rejects_expired_orders
+
+test result: FAILED. 48 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `--lib`
