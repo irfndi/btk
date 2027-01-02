@@ -1,6 +1,6 @@
 namespace btk.cli
 
-pub const VERSION: str = "0.0.1"
+pub const VERSION: str = "0.1.0"
 
 pub const USAGE: str = """
 usage: btk <command> [flags]
