@@ -2,8 +2,10 @@ name: release
 
 # Pushing a `v*` tag builds every supported target, verifies the binaries, creates the GitHub
 # release with the binaries, SHA256SUMS, corpus and skill, and runs the installer smoke test.
-# `workflow_dispatch` is a dry run: it builds and verifies the same assets and uploads them as
-# workflow artifacts without touching a release.
+# `workflow_dispatch` without inputs is a dry run: it builds and verifies the same assets and
+# uploads them as workflow artifacts without touching a release. Dispatching with `release_tag`
+# publishes a GitHub release for that existing `v*` tag, built from the tag's tree with the
+# workflow on the selected ref — the recovery path when a tag run failed before creating it.
 #
 # Linux binaries are dynamically linked against glibc and built on matching Ubuntu 24.04 runners.
 # Static musl is not built: the pinned crypto.awslc/tls.awslc packages publish no musl archive.
@@ -18,12 +20,17 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing v* tag to publish a release for (empty = dry run)"
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.release_tag || github.ref }}
   cancel-in-progress: false
 
 env:
@@ -59,6 +66,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
 
       - name: Cache Blood toolchain
         uses: actions/cache@v4
@@ -89,6 +98,8 @@ jobs:
           chmod 0755 "dist/${{ matrix.asset }}"
 
       - name: Verify binary
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
         run: |
           set -eu
           BIN="dist/${{ matrix.asset }}"
@@ -109,8 +120,8 @@ jobs:
               "btk "*) ;;
               *) echo "unexpected version output: $OUT" >&2; exit 1 ;;
             esac
-            if [ "$GITHUB_EVENT_NAME" = push ] && [ "$OUT" != "btk ${GITHUB_REF_NAME#v}" ]; then
-              echo "version output '$OUT' does not match release tag '$GITHUB_REF_NAME'" >&2
+            if [ -n "$RELEASE_TAG" ] && [ "$OUT" != "btk ${RELEASE_TAG#v}" ]; then
+              echo "version output '$OUT' does not match release tag '$RELEASE_TAG'" >&2
               exit 1
             fi
           fi
@@ -162,6 +173,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
 
       - name: Download build artifacts
         uses: actions/download-artifact@v4
@@ -197,7 +210,7 @@ jobs:
           env HOME="$HOME_DIR" XDG_CONFIG_HOME="$HOME_DIR/.config" XDG_DATA_HOME="$HOME_DIR/.local/share" "$BTK" gain --json
 
       - name: Upload dry-run bundle
-        if: github.event_name != 'push'
+        if: github.event_name != 'push' && inputs.release_tag == ''
         uses: actions/upload-artifact@v4
         with:
           name: btk-release-dry-run
@@ -205,12 +218,16 @@ jobs:
           if-no-files-found: error
 
       - name: Create GitHub release
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.release_tag != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           set -eu
-          TAG="$GITHUB_REF_NAME"
+          case "$TAG" in
+            v?*) ;;
+            *) echo "release_tag must be a v* tag, got '$TAG'" >&2; exit 1 ;;
+          esac
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
