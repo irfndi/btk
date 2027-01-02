@@ -99,6 +99,10 @@ enabled = true
 max_output_bytes = 65536
 ```
 
+`[exec] max_output_bytes` is the default stdout budget for `btk exec` (16000 when the key is not
+set); `--budget` overrides it, `0` disables the cap, and values below 256 are raised to 256 so
+the truncation marker and recall pointer always fit.
+
 Paths:
 
 | Setting | Default | With `BTK_HOME=/x` |

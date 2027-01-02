@@ -49,7 +49,9 @@ pub fn shape_with_packs(
         return out
     }
     if budget < 6u64 { return "" }
-    clamp_bytes("[btk] output truncated\n$out", budget)
+    let lines = clean_lines(out)
+    let marker = marker_line(lines.len(), lines.len(), budget)
+    if marker.len() <= budget { marker } else { "".clone() }
 }
 
 pub fn fail_open_with_packs(
@@ -420,16 +422,19 @@ fn joined_len(lines: Vec<str>) -> u64 {
     n
 }
 
-/// Head and tail over budget: keep what fits from both ends and say exactly how many lines went.
+/// Head and tail over budget: keep whole lines that fit from both ends, state exactly how many
+/// went, and never cut a line in half. The marker is emitted at every budget it fits in; when even
+/// the marker cannot fit, the answer is empty rather than a silent mid-line cut.
 fn cap(lines: Vec<str>, budget: u64) -> str {
     let total = joined_len(lines)
     if total <= budget { return std.text.join(lines, "\n") }
-    let reserve = 160u64
-    if budget <= reserve + 32u64 { return clamp_bytes(std.text.join(lines, "\n"), budget) }
-    let usable = budget - reserve
+    let k = lines.len()
+    let marker_upper = marker_line(k, k, budget)
+    let marker_len = marker_upper.len()
+    if budget < marker_len { return "".clone() }
+    let usable = budget - marker_len
     let head_cap = usable / 2u64
     let tail_cap = usable - head_cap
-    let k = lines.len()
     let head_n = 0u64
     let used = 0u64
     let go = true
@@ -448,10 +453,9 @@ fn cap(lines: Vec<str>, budget: u64) -> str {
     let dropped = k - head_n - tail_n
     let out = Vec.new<str>()
     for i in 0..head_n { out.push(lines[i].clone()) }
-    let marker = marker_line(dropped, k, budget)
-    out.push(marker)
+    out.push(marker_line(dropped, k, budget))
     for i in 0..tail_n { out.push(lines[k - tail_n + i].clone()) }
-    clamp_bytes(std.text.join(out, "\n"), budget)
+    std.text.join(out, "\n")
 }
 
 fn marker_line(dropped: u64, total: u64, budget: u64) -> str {
@@ -465,9 +469,4 @@ fn marker_line(dropped: u64, total: u64, budget: u64) -> str {
     s
 }
 
-fn clamp_bytes(s: str, budget: u64) -> str {
-    if s.len() <= budget { return s.clone() }
-    let i = budget
-    while i > 0u64 && !s.is_char_boundary(i) { i = i - 1u64 }
-    s[0u64..i].clone()
-}
+
