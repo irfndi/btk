@@ -1,0 +1,480 @@
+namespace btk.adapters
+
+/// One harness's verification result for `btk doctor --verify`.
+@derive(std.Json)
+pub struct VerifyEntry {
+    pub id: str,
+    pub wired: bool,
+    pub mode: str,
+    pub command: str,
+    pub plugin_path: str,
+    pub binary: str,
+    pub binary_ok: bool,
+    pub fail_open: str,
+    pub shaping: str,
+    pub permissions: str,
+    pub warnings: Vec<str>,
+    pub diagnostics: Vec<str>,
+    pub ok: bool,
+}
+
+/// The full verification report.
+@derive(std.Json)
+pub struct VerifyReport {
+    pub ok: bool,
+    pub harnesses: Vec<VerifyEntry>,
+    pub notes: Vec<str>,
+}
+
+fn v_perm_bits(mode: u16) -> u32 {
+    (mode & 0o777u16).to_u32()
+}
+
+fn v_octal_digit(m: u32, shift: u32) -> str {
+    let digits = "01234567"
+    let d = ((m / shift) % 8u32).to_u64()
+    digits[d..(d + 1u64)].clone()
+}
+
+fn v_octal(mode: u32) -> str {
+    let m = mode % 4096u32
+    let d3 = v_octal_digit(m, 512u32)
+    let d2 = v_octal_digit(m, 64u32)
+    let d1 = v_octal_digit(m, 8u32)
+    let d0 = v_octal_digit(m, 1u32)
+    "$d3$d2$d1$d0"
+}
+
+fn v_looks_executable(path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.lstat(path) catch { _ => return false }
+    if st.kind != std.sys.FileKind.File {
+        return false
+    }
+    (v_perm_bits(st.mode) & 0o111u32) != 0u32
+}
+
+fn v_resolve_program(program: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if program.contains("/") {
+        if v_looks_executable(program.clone()) {
+            return .Some(program.clone())
+        }
+        return .None
+    }
+    let path_raw = std.sys.Env.var("PATH") ?? "".clone()
+    for dir in std.path.split_paths(path_raw) {
+        if !dir.is_empty() {
+            let candidate = std.path.join(dir, program.clone())
+            if v_looks_executable(candidate.clone()) {
+                return .Some(candidate)
+            }
+        }
+    }
+    .None
+}
+
+fn v_program_of(command: str) -> str {
+    let tokens = std.text.split_whitespace(command)
+    if tokens.len() == 0u64 {
+        return "".clone()
+    }
+    let first = tokens[0u64].clone()
+    if first == "env" && tokens.len() > 1u64 {
+        return tokens[tokens.len() - 1u64].clone()
+    }
+    first
+}
+
+fn v_event_of(command: str) -> str {
+    let tokens = std.text.split_whitespace(command)
+    if tokens.len() >= 3u64 && tokens[0u64] == "btk" && tokens[1u64] == "hook" {
+        return tokens[2u64].clone()
+    }
+    if tokens.len() >= 4u64 && tokens[1u64] == "hook" {
+        return tokens[2u64].clone()
+    }
+    "".clone()
+}
+
+fn v_collect_commands(v: std.json.Value, harness: str, mut out: Vec<str>) {
+    match v {
+        std.json.Value.Str { value } => {
+            if value.contains("btk hook") && value.contains("--harness $harness") {
+                let seen = false
+                for existing in out {
+                    if existing == value {
+                        seen = true
+                    }
+                }
+                if !seen {
+                    out.push(value.clone())
+                }
+            }
+        },
+        std.json.Value.List { items } => for i in 0..items.len() {
+            v_collect_commands(items[i].clone(), harness.clone(), mut out)
+        },
+        std.json.Value.Object { keys, values } => for i in 0..keys.len() {
+            v_collect_commands(values[i].clone(), harness.clone(), mut out)
+        },
+        _ => (),
+    }
+}
+
+fn v_pick_shaping_command(commands: Vec<str>) -> Option<str> {
+    for cmd in commands.clone() {
+        let ev = v_event_of(cmd.clone())
+        if ev == "PostToolUse" || ev == "postToolUse" || ev == "AfterTool" || ev == "afterTool" || ev == "execute.after" {
+            return .Some(cmd.clone())
+        }
+    }
+    if commands.len() > 0u64 {
+        return .Some(commands[0u64].clone())
+    }
+    .None
+}
+
+fn v_long_text() -> str {
+    let b = std.bytes.Bytes.with_capacity(800u64)
+    for i in 0..800u64 {
+        if i % 2u64 == 0u64 {
+            b.push_byte(88u8)
+        } else {
+            b.push_byte(121u8)
+        }
+    }
+    b.to_str() catch { _ => "".clone() }
+}
+
+fn v_shape_payload(long: str) -> str {
+    "{\"session_id\":\"btk-verify\",\"tool_name\":\"mcp__btk_verify\",\"toolName\":\"shell\",\"tool_input\":{\"command\":\"echo hi\"},\"tool_response\":{\"stdout\":\"$long\",\"stderr\":\"\",\"interrupted\":false,\"isImage\":false},\"tool_response_text\":\"$long\",\"tool_result\":\"$long\",\"tool_output\":\"$long\",\"result\":\"$long\"}"
+}
+
+fn v_fail_open_payload() -> str {
+    "btk-verify malformed payload {\"secret\":\"sk-btkverify0123456789abcdef\""
+}
+
+fn v_run_hook(iso: str, input: str, command: str) -> (u8, str, str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let payload_path = std.path.join(iso.clone(), "payload.txt")
+    std.sys.Fs.write_atomic(payload_path.clone(), std.bytes.of_str(input)) catch { _ => () }
+    let cmd_q = std.os.shell_quote(command)
+    let iso_q = std.os.shell_quote(iso)
+    let in_q = std.os.shell_quote(payload_path)
+    let script = "if command -v timeout >/dev/null 2>&1; then BTK_HOME=$iso_q timeout 5 sh -c $cmd_q < $in_q; else BTK_HOME=$iso_q sh -c $cmd_q < $in_q; fi"
+    let output = std.sys.Process.run_status(std.sys.shell_command(script)) catch {
+        _ => return (255u8, "".clone(), "spawn failed".clone())
+    }
+    let code = match output.status {
+        std.sys.Exit.Code { code } => code,
+        _ => 254u8,
+    }
+    (code, output.stdout.clone(), output.stderr.clone())
+}
+
+fn v_valid_json_object(text: str) -> bool {
+    let parsed = match parse_text(text) {
+        .Ok(v) => v,
+        .Err(_) => return false,
+    }
+    std.json.Value.is_object(parsed)
+}
+
+fn v_iso_root() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let paths = btk.core.paths.resolve()
+    let now = btk.core.clock.now_ms()
+    let dir = std.path.join(paths.cache_dir, "verify-$now")
+    std.sys.Fs.make_dir_all(dir.clone()) catch { _ => () }
+    let cfg = "[exec]\nmax_output_bytes = 256\n"
+    let cfg_path = std.path.join(dir.clone(), "config.toml")
+    std.sys.Fs.write_atomic(cfg_path, std.bytes.of_str(cfg)) catch { _ => () }
+    dir
+}
+
+fn v_entry_empty(id: str) -> VerifyEntry {
+    VerifyEntry {
+        id: id.clone(),
+        wired: false,
+        mode: "".clone(),
+        command: "".clone(),
+        plugin_path: "".clone(),
+        binary: "".clone(),
+        binary_ok: false,
+        fail_open: "skip".clone(),
+        shaping: "skip".clone(),
+        permissions: "n/a".clone(),
+        warnings: Vec.new(),
+        diagnostics: Vec.new(),
+        ok: true,
+    }
+}
+
+fn v_stat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    let res: Result<std.sys.Stat, std.sys.IoError> = try { std.sys.Fs.lstat(path)? }
+    match res {
+        .Ok(s) => .Some(s),
+        .Err(_) => .None,
+    }
+}
+
+/// Verify every detected and wired harness: hook command / plugin path exists, the btk binary
+/// resolves and is executable, settings permissions are safe, and the configured hook command
+/// handles a malformed payload fail-open and a shaping round-trip with an isolated BTK_HOME.
+pub fn run_verify() -> VerifyReport needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let entries = btk.adapters.load(.None)
+    let detections = btk.adapters.detect(entries)
+    let iso = v_iso_root()
+    let long = v_long_text()
+    let out_entries: Vec<VerifyEntry> = Vec.new()
+    let notes: Vec<str> = Vec.new()
+
+    for detection in detections {
+        if !detection.detected {
+            continue
+        }
+        let spec = match btk.adapters.spec_for(detection.id.clone()) {
+            .Some(s) => s,
+            .None => {
+                notes.push("${detection.id}: detected, but no adapter spec".clone())
+                continue
+            },
+        }
+        let entry = v_entry_empty(spec.id.clone())
+        let warnings: Vec<str> = Vec.new()
+        let diagnostics: Vec<str> = Vec.new()
+
+        // Hook-configured harnesses: find BTK hook commands in the live settings file.
+        let commands: Vec<str> = Vec.new()
+        if !spec.settings.is_empty() {
+            match read_existing_text(spec.settings.clone()) {
+                .Ok(found) => {
+                    if found is .Some(existing) {
+                        match parse_text(existing.clone()) {
+                            .Ok(root) => {
+                                v_collect_commands(root, spec.id.clone(), mut commands)
+                                if commands.len() > 0u64 {
+                                    entry.wired = true
+                                    entry.mode = "hooks".clone()
+                                }
+                            },
+                            .Err(_) => {
+                                if existing.contains("btk hook") {
+                                    entry.wired = true
+                                    entry.mode = "hooks".clone()
+                                    diagnostics.push("settings file is not valid JSON; cannot parse hook commands")
+                                }
+                            },
+                        }
+                        if entry.wired && commands.len() == 0u64 {
+                            diagnostics.push("settings file is not valid JSON; cannot parse hook commands")
+                        }
+                    }
+                },
+                .Err(msg) => {
+                    entry.wired = true
+                    entry.mode = "hooks".clone()
+                    diagnostics.push(msg)
+                },
+            }
+        }
+
+        // Plugin harnesses: plugin file present with BTK's marker (plus manifest for openclaw).
+        if !spec.plugin.is_empty() {
+            let plugin_exists = std.sys.Fs.exists(spec.plugin.clone()) catch { _ => false }
+            if plugin_exists {
+                let content = std.sys.Fs.read_text(spec.plugin.clone()) catch { _ => "".clone() }
+                if content.contains("btk:begin") || content.contains("btk hook") {
+                    if !entry.wired {
+                        entry.wired = true
+                        entry.mode = "plugin".clone()
+                        entry.plugin_path = spec.plugin.clone()
+                    }
+                }
+            }
+            if entry.wired && entry.mode == "plugin" {
+                if spec.id == "openclaw" {
+                    let dir = std.path.parent(spec.plugin.clone()) catch { _ => spec.plugin.clone() }
+                    let manifest = std.path.join(dir, "openclaw.plugin.json")
+                    if !(std.sys.Fs.exists(manifest.clone()) catch { _ => false }) {
+                        diagnostics.push("openclaw plugin manifest missing: $manifest")
+                    }
+                }
+            }
+        }
+
+        // Rules-only wiring: instruction block marker or skill file.
+        if !entry.wired {
+            let instruction_ok = match read_existing_text(spec.instruction.clone()) {
+                .Ok(.Some(text)) => if text.contains(MARKER_BEGIN) { true } else { false },
+                _ => false,
+            }
+            let skill_ok = std.sys.Fs.exists(spec.skill.clone()) catch { _ => false }
+            if instruction_ok || skill_ok {
+                entry.wired = true
+                entry.mode = if instruction_ok { "rules".clone() } else { "skill".clone() }
+            }
+        }
+
+        if !entry.wired {
+            continue
+        }
+
+        // Permissions: warn when a settings/config file is group/world readable.
+        if !spec.settings.is_empty() {
+            let st = v_stat(spec.settings.clone())
+            match st {
+                .Some(s) => {
+                    let mode = v_perm_bits(s.mode)
+                    if (mode & 0o077u32) != 0u32 {
+                        entry.permissions = "warn".clone()
+                        warnings.push("settings file ${spec.settings} is ${v_octal(mode)} (group/other readable); expect 0600 — run chmod 600 ${spec.settings}".clone())
+                    } else {
+                        entry.permissions = "ok".clone()
+                    }
+                },
+                .None => entry.permissions = "missing".clone(),
+            }
+        } else if !spec.plugin.is_empty() && entry.mode == "plugin" {
+            entry.permissions = "ok".clone()
+        }
+
+        let command = "".clone()
+        let binary = "".clone()
+        let binary_ok = false
+        if entry.mode == "hooks" {
+            match v_pick_shaping_command(commands.clone()) {
+                .Some(cmd) => {
+                    command = cmd.clone()
+                    entry.command = cmd.clone()
+                    let program = v_program_of(cmd.clone())
+                    match v_resolve_program(program.clone()) {
+                        .Some(found) => {
+                            binary = found.clone()
+                            binary_ok = true
+                        },
+                        .None => {
+                            diagnostics.push("configured hook command '$cmd' does not resolve to a runnable btk binary")
+                        },
+                    }
+                },
+                .None => {
+                    diagnostics.push("settings file has no BTK hook command for --harness ${spec.id}")
+                },
+            }
+        } else if entry.mode == "plugin" {
+            let event = btk.adapters.plugin_event_for(spec.id.clone())
+            match v_resolve_program("btk".clone()) {
+                .Some(found) => {
+                    binary = found.clone()
+                    binary_ok = true
+                    entry.plugin_path = spec.plugin.clone()
+                    command = "$binary hook $event --harness ${spec.id}".clone()
+                    entry.command = command.clone()
+                },
+                .None => {
+                    diagnostics.push("plugin ${spec.plugin} invokes `btk`, but no executable btk binary is on PATH")
+                },
+            }
+        }
+        entry.binary = binary.clone()
+        entry.binary_ok = binary_ok
+
+        if binary_ok {
+            let payload_bad = v_fail_open_payload()
+            let (code1, out1, _err1) = v_run_hook(iso.clone(), payload_bad.clone(), command.clone())
+            if code1 != 0u8 {
+                entry.fail_open = "fail".clone()
+                diagnostics.push("fail-open probe exited $code1 (expected 0)")
+            } else if out1.contains("sk-btkverify") {
+                entry.fail_open = "fail".clone()
+                diagnostics.push("fail-open probe echoed the probe secret")
+            } else if !v_valid_json_object(out1.clone()) {
+                entry.fail_open = "fail".clone()
+                diagnostics.push("fail-open probe returned non-JSON output")
+            } else {
+                entry.fail_open = "pass".clone()
+            }
+
+            let payload_shape = v_shape_payload(long.clone())
+            let (code2, out2, _err2) = v_run_hook(iso.clone(), payload_shape, command.clone())
+            if code2 != 0u8 {
+                entry.shaping = "fail".clone()
+                diagnostics.push("shaping probe exited $code2 (expected 0)")
+            } else if !v_valid_json_object(out2.clone()) {
+                entry.shaping = "fail".clone()
+                diagnostics.push("shaping probe returned non-JSON output")
+            } else if out2.contains(long.clone()) {
+                entry.shaping = "fail".clone()
+                diagnostics.push("shaping probe returned the unbounded synthetic payload")
+            } else if out2.trim() == "{}" {
+                entry.shaping = "neutral".clone()
+            } else {
+                entry.shaping = "pass".clone()
+            }
+        } else {
+            entry.fail_open = "skip".clone()
+            entry.shaping = "skip".clone()
+        }
+
+        // Rules-only or skill-only wiring still passes if their artifact exists; diagnostics above
+        // already explain missing pieces.
+        if entry.mode == "rules" {
+            entry.fail_open = "skip".clone()
+            entry.shaping = "skip".clone()
+        }
+
+        entry.ok = diagnostics.len() == 0u64
+            && entry.fail_open != "fail".clone()
+            && entry.shaping != "fail".clone()
+        // Assign collected warnings into the entry.
+        entry.warnings = warnings.clone()
+        for w in warnings.clone() {
+            diagnostics.push("warning: $w")
+        }
+        entry.diagnostics = diagnostics
+        // Keep ok false if a warning-only check had no hard failure? Warnings stay warnings.
+        out_entries.push(entry)
+    }
+
+    if out_entries.len() == 0u64 {
+        notes.push("no detected harness is wired with BTK yet — run `btk init`".clone())
+    }
+
+    std.sys.Fs.remove_tree(iso) catch { _ => () }
+
+    let all_ok = true
+    for e in out_entries {
+        if !e.ok {
+            all_ok = false
+        }
+    }
+    VerifyReport { ok: all_ok, harnesses: out_entries.clone(), notes: notes.clone() }
+}
+
+pub fn render_verify_human(report: VerifyReport) -> str {
+    let out = "verify:\n".clone()
+    for entry in report.harnesses {
+        let head = if entry.ok { "PASS" } else { "FAIL" }
+        out = "${out}  [$head] ${entry.id}  mode=${entry.mode}\n"
+        if !entry.command.is_empty() {
+            out = "${out}        command: ${entry.command}\n"
+        }
+        if !entry.plugin_path.is_empty() {
+            out = "${out}        plugin: ${entry.plugin_path}\n"
+        }
+        if entry.binary_ok {
+            out = "${out}        binary: ${entry.binary} (executable)\n"
+        }
+        out = "${out}        fail-open: ${entry.fail_open}  shaping: ${entry.shaping}  permissions: ${entry.permissions}\n"
+        for w in entry.warnings {
+            out = "${out}        warning: $w\n"
+        }
+        for d in entry.diagnostics {
+            if !d.starts_with("warning: ") {
+                out = "${out}        diagnostic: $d\n"
+            }
+        }
+    }
+    for note in report.notes {
+        out = "${out}  note: $note\n"
+    }
+    out
+}

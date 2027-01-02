@@ -4772,8 +4772,8 @@ capabilities:
   - src/adapters/spec.blood
   - src/adapters/install.blood
   - src/adapters_tests.blood
-  notes: 'opencode, Kilo Code and Cline SDK TS plugins shipped; Amp, Pi/OMP, Hermes and OpenClaw remain rules-only or unsupported.'
-  status: in-progress
+  notes: 'opencode, Kilo Code, Cline SDK, Pi/Oh My Pi, Hermes and OpenClaw plugins ship; Amp remains rules-only.'
+  status: implemented
   harness_support:
     opencode:
       support: full
@@ -4797,19 +4797,19 @@ capabilities:
       source: https://github.com/kilo-org/kilocode plugins docs
     pi:
       support: full
-      mechanism: TS extension tool_call (rtk adapter evidence)
-      confidence: likely
-      source: rtk-ai/rtk hooks/README.md + src/hooks/constants.rs (cloned 2027-01-01)
+      mechanism: TypeScript extension tool_result -> btk hook execute.after
+      confidence: verified
+      source: https://docs.pi.dev/latest/extensions
     hermes:
       support: full
-      mechanism: Python plugin pre_tool_call (rtk adapter evidence)
+      mechanism: Python plugin pre_tool_call mutates args['command']
       confidence: likely
       source: rtk-ai/rtk hooks/README.md + src/hooks/constants.rs (cloned 2027-01-01)
     openclaw:
       support: full
-      mechanism: openclaw plugin (rtk adapter evidence)
-      confidence: likely
-      source: rtk-ai/rtk hooks/README.md + src/hooks/constants.rs (cloned 2027-01-01)
+      mechanism: native plugin tool_result_persist -> btk hook execute.after
+      confidence: verified
+      source: https://docs.openclaw.ai/plugins/hooks + https://docs.openclaw.ai/plugins/manifest
 - id: adapters.rules_only
   layer: adapters
   promise: 'Rules-file fallback for harnesses without shell hooks: instruction block tells the agent to prefer btk commands.'
@@ -6057,12 +6057,16 @@ capabilities:
       source: research/harnesses.md
 - id: init.verify
   layer: install
-  promise: '`btk doctor` verifies hooks fire and fail open on the live harness.'
+  promise: '`btk doctor --verify` checks wired hooks/plugins, resolves the binary and permissions, and exercises fail-open and shaping round-trips.'
   evidence:
   - e2e
+  - integration
   evidence_refs:
-  notes: '`btk doctor` does not exercise hooks against a live harness.'
-  status: planned
+  - src/core/doctor.blood
+  - src/adapters/verify.blood
+  - src/adapters_tests.blood
+  notes: '`btk doctor --verify [--json]` executes each wired harness hook command with a synthetic malformed payload and shaping payload under an isolated BTK_HOME; warns when settings are group/world readable.'
+  status: implemented
   harness_support:
     claude-code:
       support: full

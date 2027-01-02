@@ -431,7 +431,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `adapters.cline` | adapters | Adapter for Cline CLI/SDK: file hooks and TS plugin hooks, OpenAI-compatible base URL, rules, MCP, task history. | e2e | in-progress | 1 |
 | `adapters.copilot` | adapters | Adapter for GitHub Copilot CLI and VS Code Copilot Chat hooks (including .claude cross-tool hooks). | e2e | in-progress | 2 |
 | `adapters.factory_droid` | adapters | Adapter for Factory Droid: hooks.json, customModels baseUrl, AGENTS.md, MCP, sessions. | e2e | in-progress | 1 |
-| `adapters.plugin_harnesses` | adapters | Adapters for plugin-based harnesses (opencode, Kilo Code, Amp, Cline SDK, Pi/OMP, Hermes, OpenClaw). | integration, e2e | in-progress | 7 |
+| `adapters.plugin_harnesses` | adapters | Adapters for plugin-based harnesses (opencode, Kilo Code, Amp, Cline SDK, Pi/OMP, Hermes, OpenClaw). | integration, e2e | implemented | 7 |
 | `adapters.rules_only` | adapters | Rules-file fallback for harnesses without shell hooks: instruction block tells the agent to prefer btk commands. | integration, e2e | implemented | 5 |
 | `adapters.mcp_register` | adapters | Register the BTK MCP server/skill in each harness's MCP config without clobbering existing servers. | integration, e2e | planned | 21 |
 | `adapters.skill_file` | adapters | Install the BTK skill/instruction file so the agent knows the btk commands and recall tool. | integration, e2e | implemented | 23 |
@@ -454,7 +454,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `init.detect` | install | `btk init` detects installed harnesses by binary, config dir and env, and proposes the exact wiring. | integration, e2e | implemented | 31 |
 | `init.dry_run` | install | `btk init --dry-run` shows every planned file change without writing. | integration | implemented | all |
 | `init.idempotent_uninstall` | install | Re-running init is idempotent and `btk uninstall` restores the previous config. | integration, e2e | implemented | 31 |
-| `init.verify` | install | `btk doctor` verifies hooks fire and fail open on the live harness. | e2e | planned | 24 |
+| `init.verify` | install | `btk doctor --verify` checks wired hooks/plugins, resolves the binary and permissions, and exercises fail-open and shaping round-trips. | e2e, integration | implemented | 24 |
 | `verify.ledger_conservation` | verify | Lean: tokens_before >= tokens_after and ledger sum equals reported saved. | lean | implemented | all |
 | `verify.compressor_budget` | verify | Lean+Fuzz: every compressor is deterministic and never exceeds its output budget. | lean, fuzz | implemented | all |
 | `verify.cache_prefix_preservation` | verify | Lean: cache-safe transforms preserve the provider cache prefix and breakpoints. | lean | implemented | all |
