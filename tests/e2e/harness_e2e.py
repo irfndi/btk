@@ -153,6 +153,15 @@ def check_log_modes(btk, fixture, env):
             "BTK changed git log's error exit or stderr")
     print("ok: git log --stat, --numstat, --name-only, --name-status preserve all filenames", flush=True)
 
+    cmd = ["git", "log", "-1"]
+    plain = run([btk, "exec", "--", *cmd], fixture, env).stdout
+    for suppress in ("--no-patch", "-s"):
+        suppressed = run([btk, "exec", "--", *cmd, "--stat", suppress], fixture, env).stdout
+        restored = run([btk, "exec", "--", *cmd, suppress, "--stat"], fixture, env).stdout
+        require(suppressed == plain and FILES[-1] in restored,
+                f"BTK did not honor the order of --stat and {suppress}")
+    print("ok: git log file-stat shaping honors --no-patch and -s option order", flush=True)
+
     filters = Path(env["XDG_CONFIG_HOME"]) / "btk" / "filters"
     filters.mkdir(parents=True)
     pack = filters / "git-log.toml"

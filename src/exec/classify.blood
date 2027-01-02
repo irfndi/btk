@@ -159,15 +159,18 @@ fn any_flag(argv: [str], start: u64, word: str) -> bool {
 }
 
 fn git_log_kind(argv: [str], start: u64) -> Kind {
+    let kind = .GitLog
     for i in start..argv.len() {
         let arg = argv[i]
         if arg == "--" { break }
-        if arg == "--stat" || arg.starts_with("--stat=") || arg == "--numstat"
+        if arg == "-s" || arg == "--no-patch" {
+            kind = .GitLog
+        } else if arg == "--stat" || arg.starts_with("--stat=") || arg == "--numstat"
             || arg == "--name-only" || arg == "--name-status" {
-            return .GitLogFiles
+            kind = .GitLogFiles
         }
     }
-    .GitLog
+    kind
 }
 
 fn git_kind(argv: [str], at: u64) -> Kind {
