@@ -3,8 +3,9 @@
 #
 # Builds a fake release from a local `btk` binary, runs the installer against a temporary HOME via
 # BTK_RELEASE_BASE, and checks `btk version`, `btk doctor`, `btk gain --json` and that `btk init`
-# finds the installed corpus. It also proves the installer fails closed on a checksum mismatch and
-# (when the Blood toolchain is available) falls back to a source build when no release asset exists.
+# finds the installed corpus. It also proves the installer fails closed on a checksum mismatch,
+# missing SHA256SUMS, missing asset entry and missing pinned release asset, and (when the Blood
+# toolchain is available) falls back to a source build when no release asset exists.
 #
 # Usage: sh scripts/smoke-install.sh [path-to-btk-binary]
 set -eu
@@ -17,12 +18,34 @@ trap 'rm -rf "$WORK"' EXIT
 say() { printf '%s\n' "$*"; }
 fail() { printf 'smoke-install: %s\n' "$*" >&2; exit 1; }
 
+is_glibc() {
+    if command -v getconf >/dev/null 2>&1 && getconf GNU_LIBC_VERSION >/dev/null 2>&1; then
+        return 0
+    fi
+    if command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi 'gnu libc'; then
+        return 0
+    fi
+    return 1
+}
+
 platform() {
-    case "$(uname -sm)" in
-        "Linux x86_64") printf '%s\n' "linux-x86_64" ;;
-        "Linux aarch64") printf '%s\n' "linux-arm64" ;;
-        "Darwin x86_64") printf '%s\n' "macos-x86_64" ;;
-        "Darwin arm64") printf '%s\n' "macos-arm64" ;;
+    case "$(uname -s)" in
+        Linux)
+            case "$(uname -m)" in
+                x86_64|amd64) arch=x86_64 ;;
+                aarch64|arm64) arch=arm64 ;;
+                *) return 1 ;;
+            esac
+            is_glibc || return 2
+            printf '%s\n' "linux-$arch-glibc"
+            ;;
+        Darwin)
+            case "$(uname -m)" in
+                x86_64) printf '%s\n' "macos-x86_64" ;;
+                arm64) printf '%s\n' "macos-arm64" ;;
+                *) return 1 ;;
+            esac
+            ;;
         *) return 1 ;;
     esac
 }
@@ -49,7 +72,7 @@ if [ -z "$BIN" ]; then
 fi
 [ -x "$BIN" ] || fail "binary not executable: $BIN"
 
-PLATFORM="$(platform)" || fail "unsupported platform: $(uname -sm)"
+PLATFORM="$(platform)" || fail "unsupported platform for smoke test: $(uname -sm)"
 ASSET="btk-$PLATFORM"
 REL="$WORK/release"
 mkdir -p "$REL"
@@ -75,6 +98,23 @@ run_install() {
         BTK_DATA_DIR="$data" \
         BTK_RELEASE_BASE="$base" \
         sh "$ROOT/scripts/install.sh"
+}
+
+expect_fail() {
+    label="$1"
+    base="$2"
+    dest="$3"
+    data="$4"
+    pattern="$5"
+    if run_install "$base" "$dest" "$data" > "$WORK/fail.log" 2>&1; then
+        fail "installer accepted invalid release: $label"
+    fi
+    grep -q "$pattern" "$WORK/fail.log" || {
+        cat "$WORK/fail.log" >&2
+        fail "installer failure for $label did not report: $pattern"
+    }
+    [ ! -e "$dest/btk" ] || fail "installer installed a binary for $label"
+    say "ok: installer fails closed ($label)"
 }
 
 if ! run_install "file://$REL" "$HOME_DIR/.local/bin" "$DATA" > "$WORK/install.log" 2>&1; then
@@ -118,19 +158,39 @@ TAMPERED="$WORK/tampered"
 cp -R "$REL" "$TAMPERED"
 awk '{ if ($2 ~ /^btk-/) print "0000000000000000000000000000000000000000000000000000000000000000  " $2; else print }' \
     "$REL/SHA256SUMS" > "$TAMPERED/SHA256SUMS"
-if run_install "file://$TAMPERED" "$HOME_DIR/fail-bin" "$HOME_DIR/fail-data" > "$WORK/tamper.log" 2>&1; then
-    fail "installer accepted a mismatched checksum"
+expect_fail "checksum mismatch" "file://$TAMPERED" "$HOME_DIR/fail-bin" "$HOME_DIR/fail-data" "checksum mismatch"
+
+NOSUMS="$WORK/no-sums"
+cp -R "$REL" "$NOSUMS"
+rm "$NOSUMS/SHA256SUMS"
+expect_fail "missing SHA256SUMS" "file://$NOSUMS" "$HOME_DIR/nosums-bin" "$HOME_DIR/nosums-data" "no SHA256SUMS"
+
+NOENTRY="$WORK/no-entry"
+cp -R "$REL" "$NOENTRY"
+awk -v name="$ASSET" '$2 != name' "$REL/SHA256SUMS" > "$NOENTRY/SHA256SUMS"
+expect_fail "missing asset entry" "file://$NOENTRY" "$HOME_DIR/noentry-bin" "$HOME_DIR/noentry-data" \
+    "has no entry for $ASSET"
+
+EMPTY="$WORK/empty-release"
+mkdir -p "$EMPTY"
+if env HOME="$HOME_DIR" \
+    XDG_CONFIG_HOME="$HOME_DIR/.config" \
+    XDG_DATA_HOME="$HOME_DIR/.local/share" \
+    BTK_INSTALL_DIR="$HOME_DIR/pinned-bin" \
+    BTK_DATA_DIR="$HOME_DIR/pinned-data" \
+    BTK_VERSION="v0.0.0" \
+    BTK_RELEASE_BASE="file://$EMPTY" \
+    sh "$ROOT/scripts/install.sh" > "$WORK/pinned.log" 2>&1; then
+    fail "installer fell back to source for a pinned missing release"
 fi
-grep -q 'checksum mismatch' "$WORK/tamper.log" || {
-    cat "$WORK/tamper.log" >&2
-    fail "installer did not report a checksum mismatch"
+grep -q "no release asset $ASSET for v0.0.0" "$WORK/pinned.log" || {
+    cat "$WORK/pinned.log" >&2
+    fail "pinned missing release did not report the missing asset"
 }
-[ ! -e "$HOME_DIR/fail-bin/btk" ] || fail "installer installed a binary despite the mismatch"
-say "ok: installer fails closed on a checksum mismatch"
+[ ! -e "$HOME_DIR/pinned-bin/btk" ] || fail "installer installed a binary for a pinned missing release"
+say "ok: pinned missing release fails without a source fallback"
 
 if command -v blood >/dev/null 2>&1 || [ -x "$HOME/.blood/bin/blood" ]; then
-    EMPTY="$WORK/empty-release"
-    mkdir -p "$EMPTY"
     FALLBACK_HOME="$WORK/fallback-home"
     mkdir -p "$FALLBACK_HOME"
     if ! env HOME="$FALLBACK_HOME" \
@@ -145,8 +205,13 @@ if command -v blood >/dev/null 2>&1 || [ -x "$HOME/.blood/bin/blood" ]; then
         cat "$WORK/fallback.log" >&2
         fail "installer source fallback failed"
     fi
+    grep -q 'built btk from source' "$WORK/fallback.log" || {
+        cat "$WORK/fallback.log" >&2
+        fail "source fallback did not report how the binary was built"
+    }
     [ -x "$FALLBACK_HOME/.local/bin/btk" ] || fail "source fallback did not install a binary"
     [ -f "$FALLBACK_HOME/.local/share/btk/capabilities.yaml" ] || fail "source fallback did not install the corpus"
+    [ -f "$FALLBACK_HOME/.local/share/btk/skills/btk/SKILL.md" ] || fail "source fallback did not install the skill"
     env HOME="$FALLBACK_HOME" XDG_CONFIG_HOME="$FALLBACK_HOME/.config" XDG_DATA_HOME="$FALLBACK_HOME/.local/share" \
         "$FALLBACK_HOME/.local/bin/btk" version >/dev/null
     say "ok: installer falls back to building from source when no release asset exists"

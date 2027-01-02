@@ -21,10 +21,10 @@ curl -fsSL https://raw.githubusercontent.com/irfndi/btk/main/scripts/install.sh 
 btk init
 ```
 
-The installer detects Linux x86_64/aarch64 or macOS arm64/x86_64, downloads the matching release
-asset (`btk-linux-x86_64`, `btk-linux-arm64`, `btk-macos-arm64`, `btk-macos-x86_64`), verifies its
-SHA-256 against the release's `SHA256SUMS` and **fails closed** on a missing or mismatched
-checksum, then installs:
+The installer detects Linux x86_64/aarch64 (glibc) or macOS arm64/x86_64, downloads the matching
+release asset (`btk-linux-x86_64-glibc`, `btk-linux-arm64-glibc`, `btk-macos-arm64`,
+`btk-macos-x86_64`), verifies its SHA-256 against the release's `SHA256SUMS` and **fails closed**
+on a missing or mismatched checksum, then installs:
 
 | What | Default location | Override |
 |---|---|---|
@@ -36,17 +36,27 @@ checksum, then installs:
 detected harnesses. Pin a release with `BTK_VERSION=v0.0.1`, or point at a mirror with
 `BTK_RELEASE_BASE`. If no release asset exists for the platform (including before the first
 release is published), the installer falls back to building from source with Blood — that path
-needs `git`, the Blood toolchain and Clang 16+.
+needs `git`, Blood 0.0.30 and Clang 16+ (see [Build from source](#build-from-source)).
+
+The prebuilt Linux binaries are dynamically linked against glibc and built natively on Ubuntu
+24.04, so they need a glibc as new as Ubuntu 24.04's (use Ubuntu 24.04+ or an equivalent distro).
+musl distributions such as Alpine are not supported yet: the pinned `crypto.awslc`/`tls.awslc`
+packages publish no musl archive, so neither the release assets nor the source fallback target
+musl.
 
 If `~/.local/bin` is not on your `PATH`, add it or run `~/.local/bin/btk init`. The installer
 prints `next: btk init` when it finishes.
 
 ### Releasing (owner)
 
-The `release` workflow builds all four targets natively on matching runners (no cross-compile
-linker needed), generates `SHA256SUMS`, smoke-tests the installer against the assembled assets and
-attaches the binaries, checksums, corpus and skill to the GitHub release. `workflow_dispatch` is a
-dry run that builds and verifies everything without creating a release.
+The `release` workflow builds all four targets natively on matching runners (`ubuntu-24.04`,
+`ubuntu-24.04-arm`, `macos-15`, `macos-15-intel`; no cross-compile linker needed), with Linux
+binaries dynamically linked against glibc rather than static musl. It generates `SHA256SUMS`,
+smoke-tests the installer against the assembled assets and attaches the binaries, checksums,
+corpus and skill to the GitHub release. `workflow_dispatch` is a dry run that builds and verifies
+everything and uploads the assembled bundle as a workflow artifact without creating a release.
+Release tags are built from the tagged commit; the repository default branch must be `main` so
+normal clones and the Actions UI see the current tree.
 
 For user-facing changes, add a [changeset](.changeset/README.md). Changesets opens a version PR;
 merging that PR updates the version and changelog but does not tag or publish a release. When
@@ -166,7 +176,7 @@ Skill: `<harness skill path>`
 | Corpus | `src/corpus_tests.blood` (validation, coverage gate on evidence artefacts, deterministic matrix and `docs/capabilities.md`, malformed-corpus reporting) |
 | Replay corpus | `src/replay_e2e_tests.blood` (recorded hook payloads under `tests/fixtures/replay/` through `btk hook`, command output fixtures through `btk exec` and `--recall`) |
 | Formal invariants | `verify/lean` (accounting conservation, shaping budget/exit/subseq, cache prefix, memory merge; CI rejects `sorryAx`) and `verify/tla` (ledger crash recovery, proxy cache state machine, report at-most-once, concurrent store writers), run by `.github/workflows/verify.yml` |
-| Installer and release assets | `scripts/smoke-install.sh` (fake release in a temp HOME: `version`, `doctor`, `gain --json`, `init` corpus lookup, checksum-mismatch fail-closed, source fallback) and `.github/workflows/release.yml` (native builds, static check on Linux, SHA256SUMS verification, assembled-release smoke test) |
+| Installer and release assets | `scripts/smoke-install.sh` (fake release in a temp HOME: `version`, `doctor`, `gain --json`, `init` corpus lookup, checksum-mismatch/missing-checksum/unlisted-entry fail-closed, pinned missing asset, source fallback) and `.github/workflows/release.yml` (native glibc/macOS builds, dynamic glibc check on Linux, SHA256SUMS verification, assembled-release smoke test) |
 
 Not yet proven: live HTTPS calls to real model providers, live end-to-end sessions inside each
 vendor harness, Windows, and the still-planned parts of the corpus (PreToolUse command rewrites,
@@ -184,9 +194,12 @@ MCP registration, proxy base-URL wiring, `btk doctor` live hook verification, le
   and nine rules/skill-only fallbacks. The rest of the corpus is detection-only, and the corpus
   records the confidence of every per-harness mechanism claim.
 - **Cross-compilation needs a host linker.** Release builds therefore run natively on matching
-  runners (`ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-15`, `macos-15-intel`); Linux binaries are
-  static musl (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`), macOS binaries are
-  native.
+  runners (`ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-15`, `macos-15-intel`). Linux release
+  binaries are dynamically linked against glibc (`linux-x64`/`linux-arm64`), not static musl:
+  `crypto.awslc` and `tls.awslc` declare prebuilt AWS-LC archives only for `linux-x64`,
+  `linux-arm64`, macOS, Windows, iOS and Android, so `--target x86_64-unknown-linux-musl` fails
+  with `package 'crypto.awslc' declares no prebuilt native archive for target` until upstream
+  publishes a musl archive. macOS binaries are native.
 - **Windows is out of scope for now**; WSL and Git Bash are the planned path.
 
 ## Build from source
@@ -194,12 +207,15 @@ MCP registration, proxy base-URL wiring, `btk doctor` live hook verification, le
 ```sh
 curl -fsSL https://blood-lang.org/install.sh | sh   # Blood toolchain, 0.0.30 (pinned in package.blood)
 export PATH="$HOME/.blood/bin:$PATH"
+sudo apt-get update && sudo apt-get install -y git clang   # Debian/Ubuntu; clang 16+
 blood check && blood test && blood build -o ./btk
 ./btk version
 ```
 
-Blood needs Clang 16+ (Clang 18+ on Linux arm64 and non-Windows arm64 macOS) and glibc 2.27+ on
-Linux for dynamic builds.
+Blood needs Clang 16+ (Clang 18+ on Linux arm64 and non-Windows arm64 macOS). Linux builds link
+glibc dynamically; the prebuilt release assets are built on Ubuntu 24.04, so older glibc systems
+should build from source. musl is currently unsupported because the pinned AWS-LC packages ship no
+musl archive.
 
 ## Documentation
 

@@ -4,12 +4,16 @@
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/irfndi/btk/main/scripts/install.sh | sh
 #
-# Detects the OS/arch, downloads the matching release asset from GitHub, verifies it against the
-# release's SHA256SUMS (failing closed on a missing or mismatched checksum), and falls back to
-# building from source with the Blood toolchain when no release asset exists for this platform.
-# Installs `btk` into $BTK_INSTALL_DIR (default ~/.local/bin), the capability corpus into
-# $BTK_DATA_DIR/capabilities.yaml and the skill into $BTK_DATA_DIR/skills/btk/SKILL.md, then
-# prints `btk init` as the next step.
+# Detects the OS/arch (and requires glibc on Linux), downloads the matching release asset from
+# GitHub, verifies it against the release's SHA256SUMS (failing closed on a missing or mismatched
+# checksum), and falls back to building from source with the Blood toolchain when no release asset
+# exists for this platform. Installs `btk` into $BTK_INSTALL_DIR (default ~/.local/bin), the
+# capability corpus into $BTK_DATA_DIR/capabilities.yaml and the skill into
+# $BTK_DATA_DIR/skills/btk/SKILL.md, then prints `btk init` as the next step.
+#
+# Linux release assets are dynamically linked against glibc and built on Ubuntu 24.04. musl
+# distributions (Alpine) are not supported yet because the pinned crypto.awslc/tls.awslc packages
+# publish no musl archive.
 #
 # Overrides:
 #   BTK_REPO         GitHub owner/repo (default irfndi/btk)
@@ -30,16 +34,64 @@ DATA_DIR="${BTK_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/btk}"
 BLOOD_HOME="${BLOOD_HOME:-$HOME/.blood}"
 
 say() { printf '%s\n' "$*"; }
-die() { printf 'btk-install: %s\n' "$*" >&2; exit 1; }
+error() {
+    printf 'btk-install: %s\n' "$1" >&2
+    shift
+    for line in "$@"; do
+        printf '  %s\n' "$line" >&2
+    done
+}
+die() {
+    error "$@"
+    exit 1
+}
+
+is_glibc() {
+    if command -v getconf >/dev/null 2>&1 && getconf GNU_LIBC_VERSION >/dev/null 2>&1; then
+        return 0
+    fi
+    if command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi 'gnu libc'; then
+        return 0
+    fi
+    return 1
+}
 
 platform() {
-    case "$(uname -sm)" in
-        "Linux x86_64") printf '%s\n' "linux-x86_64" ;;
-        "Linux aarch64") printf '%s\n' "linux-arm64" ;;
-        "Darwin x86_64") printf '%s\n' "macos-x86_64" ;;
-        "Darwin arm64") printf '%s\n' "macos-arm64" ;;
+    case "$(uname -s)" in
+        Linux)
+            case "$(uname -m)" in
+                x86_64|amd64) arch=x86_64 ;;
+                aarch64|arm64) arch=arm64 ;;
+                *) return 1 ;;
+            esac
+            is_glibc || return 2
+            printf '%s\n' "linux-$arch-glibc"
+            ;;
+        Darwin)
+            case "$(uname -m)" in
+                x86_64) printf '%s\n' "macos-x86_64" ;;
+                arm64) printf '%s\n' "macos-arm64" ;;
+                *) return 1 ;;
+            esac
+            ;;
         *) return 1 ;;
     esac
+}
+
+clang_hint() {
+    if [ "$(uname -s)" = "Darwin" ]; then
+        printf '%s\n' "install Clang 16+ with: xcode-select --install"
+    elif command -v apt-get >/dev/null 2>&1; then
+        printf '%s\n' "install Clang 16+ with: sudo apt-get update && sudo apt-get install -y clang"
+    elif command -v dnf >/dev/null 2>&1; then
+        printf '%s\n' "install Clang 16+ with: sudo dnf install -y clang"
+    elif command -v yum >/dev/null 2>&1; then
+        printf '%s\n' "install Clang 16+ with: sudo yum install -y clang"
+    elif command -v pacman >/dev/null 2>&1; then
+        printf '%s\n' "install Clang 16+ with: sudo pacman -S --needed clang"
+    else
+        printf '%s\n' "install Clang 16+ with your system package manager"
+    fi
 }
 
 sha256_of() {
@@ -78,6 +130,10 @@ install_files() {
     mkdir -p "$INSTALL_DIR"
     cp "$bin_src" "$INSTALL_DIR/btk"
     chmod 0755 "$INSTALL_DIR/btk"
+    if ! "$INSTALL_DIR/btk" version >/dev/null 2>&1; then
+        die "installed $INSTALL_DIR/btk but it failed to run on this system" \
+            "prebuilt Linux binaries require glibc (built on Ubuntu 24.04); on older glibc or musl, build from source with Blood and Clang"
+    fi
     if [ -n "$corpus_src" ] && [ -f "$corpus_src" ]; then
         mkdir -p "$DATA_DIR"
         cp "$corpus_src" "$DATA_DIR/capabilities.yaml"
@@ -96,9 +152,18 @@ install_files() {
     say "next: btk init"
 }
 
-command -v curl >/dev/null 2>&1 || die "curl is required"
+if PLATFORM="$(platform)"; then
+    :
+else
+    PLATFORM_RC=$?
+    if [ "$PLATFORM_RC" -eq 2 ]; then
+        die "unsupported Linux libc for $(uname -m): prebuilt btk binaries require glibc; musl is not supported" \
+            "the pinned crypto.awslc/tls.awslc packages publish no musl archive" \
+            "use a glibc-based distribution (Ubuntu 24.04+, Debian, Fedora)"
+    fi
+    die "unsupported platform: $(uname -sm)"
+fi
 
-PLATFORM="$(platform)" || die "unsupported platform: $(uname -sm)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -112,8 +177,13 @@ fi
 
 ASSET="btk-$PLATFORM"
 
+HAVE_CURL=0
+if command -v curl >/dev/null 2>&1; then
+    HAVE_CURL=1
+fi
+
 # 1. Prebuilt release binary for this platform, verified against the release checksums.
-if fetch "$BASE/$ASSET" "$TMP/btk" && [ -s "$TMP/btk" ]; then
+if [ "$HAVE_CURL" -eq 1 ] && fetch "$BASE/$ASSET" "$TMP/btk" && [ -s "$TMP/btk" ]; then
     if ! fetch "$BASE/SHA256SUMS" "$TMP/SHA256SUMS" || [ ! -s "$TMP/SHA256SUMS" ]; then
         die "release $VERSION has $ASSET but no SHA256SUMS; refusing to install unverified bytes"
     fi
@@ -140,22 +210,48 @@ if fetch "$BASE/$ASSET" "$TMP/btk" && [ -s "$TMP/btk" ]; then
 fi
 
 if [ "$VERSION" != "latest" ]; then
+    if [ "$HAVE_CURL" -eq 0 ]; then
+        die "curl is required to download release $VERSION"
+    fi
     die "no release asset $ASSET for $VERSION"
 fi
 
+if [ "$HAVE_CURL" -eq 0 ]; then
+    say "note: curl not found; skipping prebuilt release download"
+fi
+
 # 2. No release binary: build from source with Blood.
-say "no published release binary for $PLATFORM; building from source"
+say "no release binary available for $PLATFORM; building from source"
+if [ -n "${BTK_SOURCE_DIR:-}" ] && [ ! -d "$BTK_SOURCE_DIR" ]; then
+    die "BTK_SOURCE_DIR is not a directory: $BTK_SOURCE_DIR"
+fi
 if ! command -v blood >/dev/null 2>&1 && [ -x "$BLOOD_HOME/bin/blood" ]; then
     PATH="$BLOOD_HOME/bin:$PATH"
     export PATH
 fi
-command -v blood >/dev/null 2>&1 || die "Blood is missing: curl -fsSL https://blood-lang.org/install.sh | sh"
-command -v clang >/dev/null 2>&1 || die "Clang 16+ is required to build btk"
+MISSING=0
+if ! command -v blood >/dev/null 2>&1; then
+    MISSING=1
+    error "Blood is required to build btk from source, but 'blood' was not found" \
+        "install Blood 0.0.30 (pinned in package.blood): curl -fsSL https://blood-lang.org/install.sh | sh" \
+        "then add it to PATH: export PATH=\"$BLOOD_HOME/bin:\$PATH\""
+fi
+if ! command -v clang >/dev/null 2>&1 && [ -z "${BLOOD_CC:-}" ]; then
+    MISSING=1
+    error "Clang 16+ is required to build btk from source, but 'clang' was not found" \
+        "$(clang_hint)" \
+        "alternatively set BLOOD_CC to a Clang 16+ driver"
+fi
+if [ -z "${BTK_SOURCE_DIR:-}" ] && ! command -v git >/dev/null 2>&1; then
+    MISSING=1
+    error "git is required to clone $REPO for a source build, but 'git' was not found" \
+        "install git with your package manager, or set BTK_SOURCE_DIR to an existing checkout"
+fi
+[ "$MISSING" -eq 0 ] || exit 1
 
 if [ -n "${BTK_SOURCE_DIR:-}" ]; then
     SRC="$BTK_SOURCE_DIR"
 else
-    command -v git >/dev/null 2>&1 || die "git is required to build from source"
     SRC="$TMP/btk-src"
     SOURCE_URL="${BTK_SOURCE_URL:-https://github.com/$REPO.git}"
     SOURCE_REF="${BTK_SOURCE_REF:-}"
@@ -166,8 +262,13 @@ else
     if [ -n "$SOURCE_REF" ]; then
         set -- --branch "$SOURCE_REF"
     fi
-    git clone --depth 1 "$@" -- "$SOURCE_URL" "$SRC" >/dev/null 2>&1 || die "clone of $REPO failed"
+    if ! git clone --depth 1 "$@" -- "$SOURCE_URL" "$SRC" >/dev/null 2>&1; then
+        die "clone of $REPO failed" \
+            "check network access or set BTK_SOURCE_DIR to an existing checkout"
+    fi
 fi
+[ -f "$SRC/package.blood" ] || die "source checkout not found at $SRC (missing package.blood)"
 ( cd "$SRC" && blood build -o "$TMP/btk-bin" ) || die "blood build failed"
+[ -x "$TMP/btk-bin" ] || die "blood build did not produce an executable binary"
 say "built btk from source (no release checksum to verify)"
 install_files "$TMP/btk-bin" "$SRC/corpus/capabilities.yaml" "$SRC/skills/btk/SKILL.md"
