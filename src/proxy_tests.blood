@@ -237,13 +237,14 @@ test "OpenAI preserves an explicit breakpoint inside tool history" {
 
 test "dedupe and prune markers are one line and only edit after the boundary" {
     let dup = proxy_repeat(67u8, 200u64)
-    let body = "{\"model\":\"m\",\"messages\":[{\"role\":\"tool\",\"content\":\"x\"},{\"role\":\"tool\",\"content\":\"$dup\"},{\"role\":\"tool\",\"content\":\"$dup\"}]}"
+    let old = proxy_repeat(68u8, 200u64)
+    let body = "{\"model\":\"m\",\"messages\":[{\"role\":\"tool\",\"content\":\"$old\"},{\"role\":\"tool\",\"content\":\"$dup\"},{\"role\":\"tool\",\"content\":\"$dup\"}]}"
     let cfg = btk.proxy.editor.EditConfig {
         enabled: true,
         prune: true,
         dedupe: true,
         cap: true,
-        window_messages: 1u64,
+        window_messages: 2u64,
         max_tool_result_bytes: 4096u64,
         trim_head_bytes: 512u64,
         trim_tail_bytes: 128u64,
@@ -252,7 +253,7 @@ test "dedupe and prune markers are one line and only edit after the boundary" {
     let result = btk.proxy.editor.edit_request(body, "openai", cfg)
     assert result.edited
     assert result.output.contains("[btk pruned tool result:")
-    assert result.output.contains("[btk duplicate tool result:")
+    assert result.output.contains("[btk dedup: unchanged")
     assert proxy_json_valid(result.output)
 }
 

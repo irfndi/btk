@@ -34,6 +34,7 @@ pub struct EditResult {
     pub tokens_before: u64,
     pub tokens_after: u64,
     pub parsed: bool,
+    pub recall: Vec<str>,
 }
 
 struct Unit {
@@ -49,6 +50,7 @@ struct Repl {
     pub start: u64,
     pub end: u64,
     pub text: str,
+    pub recall: Option<str>,
 }
 
 fn compare_replacements(a: Repl, b: Repl) -> std.Ordering {
@@ -273,7 +275,7 @@ fn try_breakpoint(body: str, doc: btk.proxy.json.Doc, idx: u32, boundary: u64, m
         ",\"cache_control\":{\"type\":\"ephemeral\"}"
     }
     let pos = nd.end - 1u64
-    repls.push(Repl { start: pos, end: pos, text: text.clone() })
+    repls.push(Repl { start: pos, end: pos, text: text.clone(), recall: .None })
     true
 }
 
@@ -305,10 +307,6 @@ fn add_breakpoints(body: str, doc: btk.proxy.json.Doc, root: u32, boundary: u64,
         }
     }
     added
-}
-
-fn dedupe_marker(len: u64) -> str {
-    "[btk duplicate tool result: $len bytes]"
 }
 
 fn prune_marker(len: u64) -> str {
@@ -352,6 +350,7 @@ fn fallback_result(body: str, api: str, maybe_session: str) -> EditResult {
         tokens_before: tokens,
         tokens_after: tokens,
         parsed: false,
+        recall: Vec.new(),
     }
 }
 
@@ -390,10 +389,9 @@ fn edit_doc(body: str, api: str, cfg: EditConfig, doc: btk.proxy.json.Doc) -> Ed
     let repls: Vec<Repl> = Vec.new()
     let last_end = 0u64
     for unit in units {
-        let fp = btk.core.fingerprint.content(unit.text)
-        let duplicate = seen.contains(fp)
-        seen.push(fp)
+        let duplicate = seen.contains(unit.text)
         if unit.content_start < boundary {
+            seen.push(unit.text.clone())
             continue
         }
         if unit.content_start < last_end {
@@ -401,10 +399,12 @@ fn edit_doc(body: str, api: str, cfg: EditConfig, doc: btk.proxy.json.Doc) -> Ed
         }
         let original_len = unit.text.len()
         let replacement: Option<str> = .None
+        let raw: Option<str> = .None
         if cfg.dedupe && duplicate {
-            let marker = dedupe_marker(original_len)
-            if marker.len() < original_len {
-                replacement = .Some(marker)
+            let reference = btk.dedup.unchanged_ref(original_len, btk.exec.store.id_of(unit.text))
+            if reference.len() < original_len {
+                replacement = .Some(reference)
+                raw = .Some(unit.text.clone())
             }
         }
         if replacement is .None {
@@ -419,8 +419,10 @@ fn edit_doc(body: str, api: str, cfg: EditConfig, doc: btk.proxy.json.Doc) -> Ed
         }
         if replacement is .Some(new_text) {
             let encoded = std.json.encode(new_text)
-            repls.push(Repl { start: unit.content_start, end: unit.content_end, text: encoded })
+            repls.push(Repl { start: unit.content_start, end: unit.content_end, text: encoded, recall: raw })
             last_end = unit.content_end
+        } else {
+            seen.push(unit.text.clone())
         }
     }
     let added = if api == "anthropic" && cfg.cache_breakpoints && cfg.max_cache_breakpoints > 0u64 {
@@ -433,6 +435,7 @@ fn edit_doc(body: str, api: str, cfg: EditConfig, doc: btk.proxy.json.Doc) -> Ed
     }
     repls.sort_by { a, b => compare_replacements(a, b) }
     let parts: Vec<str> = Vec.new()
+    let recall: Vec<str> = Vec.new()
     let cursor = 0u64
     for r in repls {
         if r.start < boundary || r.start < cursor {
@@ -441,6 +444,7 @@ fn edit_doc(body: str, api: str, cfg: EditConfig, doc: btk.proxy.json.Doc) -> Ed
         let seg = body[cursor..r.start]
         parts.push(seg.clone())
         parts.push(r.text.clone())
+        if r.recall is .Some(raw) { recall.push(raw.clone()) }
         cursor = r.end
     }
     let tail = body[cursor..body.len()]
@@ -450,6 +454,7 @@ fn edit_doc(body: str, api: str, cfg: EditConfig, doc: btk.proxy.json.Doc) -> Ed
         return result
     }
     result.output = output
+    result.recall = recall
     result.edited = true
     result.tokens_after = btk.core.tokens.estimate(result.output)
     result.edits = repls.len()

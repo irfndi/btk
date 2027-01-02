@@ -103,6 +103,11 @@ fn parse(args: [str]) -> Opts {
     o
 }
 
+pub fn requests_raw_output(args: [str]) -> bool {
+    let opts = parse(args)
+    opts.raw || opts.recall is .Some(_)
+}
+
 fn out(text: str) -> btk.cli.Reply {
     btk.cli.Reply { text: text.clone(), code: 0u8 }
 }
@@ -245,23 +250,40 @@ fn shape_stdout(
     let reserve = if no_cap { 0u64 } else { pointer.len() + 2u64 }
     let inner = if budget > reserve { budget - reserve } else { 0u64 }
     let packs = btk.exec.packs.load()
-    let body = btk.exec.shape.fail_open_with_packs(kind, argv, packs, full, inner)
-    if body == full { return body }
+    let shaped = btk.exec.shape.fail_open_with_packs(kind, argv, packs, full, inner)
+    let session = std.sys.Env.var("BTK_SESSION") ?? ""
+    let body = if session.is_empty() {
+        shaped
+    } else {
+        let key = "cmd:".clone()
+        for arg in argv.clone() {
+            std.text.push_u64(mut key, arg.len())
+            key.push(":")
+            key.push(arg)
+        }
+        btk.dedup.apply(session, key, full, shaped)
+    }
+    let output = if body == shaped && body != full && body.contains(btk.exec.shape.CAP_MARKER) {
+        let joined = "$body\n$pointer\n"
+        if joined.len() <= budget && joined.len() <= full.len() {
+            let _ = btk.exec.store.save(full) ?? ""
+            joined
+        } else {
+            body
+        }
+    } else {
+        body
+    }
+    if output == full { return output }
 
     // Accounting conservation lives in the ledger: it clamps `after` to `before` and derives
     // `saved`, so no caller can record an inconsistent row. A failed write stays fail-open.
     let before = btk.core.tokens.estimate(full)
-    let after = btk.core.tokens.estimate(body)
+    let after = btk.core.tokens.estimate(output)
     let harness = std.sys.Env.var("BTK_HARNESS") ?? "cli"
-    let session = std.sys.Env.var("BTK_SESSION") ?? ""
     let _ = btk.ledger.record(harness, session, "exec", btk.exec.classify.name(kind), before, after)
 
-    // Only a cut answer needs a pointer: without one the command can simply be re-run.
-    if !body.contains(btk.exec.shape.CAP_MARKER) { return body }
-    let _ = btk.exec.store.save(full) ?? ""
-
-    let joined = "$body\n$pointer\n"
-    if joined.len() <= budget && joined.len() <= full.len() { joined } else { body }
+    output
 }
 
 /// The byte cap from `[exec] max_output_bytes`, or the built-in 16000 when the config file does

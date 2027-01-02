@@ -1,0 +1,95 @@
+namespace btk.dedup.store
+
+const CREATE_SEEN: str = "CREATE TABLE IF NOT EXISTS seen (session TEXT NOT NULL, key TEXT NOT NULL, fingerprint TEXT NOT NULL, recall_id TEXT NOT NULL, text TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (session, key))"
+const CREATE_FP_INDEX: str = "CREATE INDEX IF NOT EXISTS seen_session_fp ON seen(session, fingerprint)"
+const BY_KEY: str = "SELECT session, key, fingerprint, recall_id, text, ts FROM seen WHERE session = ? AND key = ?"
+const BY_FP: str = "SELECT session, key, fingerprint, recall_id, text, ts FROM seen WHERE session = ? AND fingerprint = ? ORDER BY ts DESC LIMIT 1"
+const UPSERT: str = "INSERT OR REPLACE INTO seen (session, key, fingerprint, recall_id, text, ts) VALUES (?, ?, ?, ?, ?, ?)"
+
+pub struct Entry {
+    pub session: str,
+    pub key: str,
+    pub fingerprint: str,
+    pub recall_id: str,
+    pub text: str,
+    pub ts: i64,
+}
+
+pub fn default_path() -> str needs { std.sys.Env } {
+    std.path.join(btk.core.paths.resolve().cache_dir, "dedup.db")
+}
+
+fn ensure_parent(path: str) needs { std.sys.Fs } {
+    let parent: Option<str> = try std.path.parent(path)
+    if parent is .Some(dir) {
+        std.sys.Fs.make_dir_all(dir) catch { _ => () }
+    }
+}
+
+fn text_val(s: str) -> bsqlite.OwnedVal {
+    bsqlite.OwnedVal.Text(std.bytes.of_str(s))
+}
+
+fn text_cell(v: bsqlite.OwnedVal) -> str {
+    match v.as_str() {
+        .Some(s) => s.clone(),
+        .None => "",
+    }
+}
+
+fn lookup(session: str, value: str, sql: str) -> Option<Entry> needs { std.sys.Fs, std.sys.Env } {
+    let path = default_path()
+    if !(std.sys.Fs.exists(path) ?? false) { return .None }
+    let db = bsqlite.Database.open(path) catch { _ => return .None }
+    defer bsqlite.Database.close(move db)
+    let params: Vec<bsqlite.OwnedVal> = [text_val(session), text_val(value)]
+    let rows = db.query_params(sql, params.view_of()) catch { _ => return .None }
+    match rows.get(0u64) {
+        .Some(row) => .Some(Entry {
+            session: text_cell(row.vals[0u64]),
+            key: text_cell(row.vals[1u64]),
+            fingerprint: text_cell(row.vals[2u64]),
+            recall_id: text_cell(row.vals[3u64]),
+            text: text_cell(row.vals[4u64]),
+            ts: row.vals[5u64].as_i64() ?? 0i64,
+        }),
+        .None => .None,
+    }
+}
+
+pub fn lookup_by_key(session: str, key: str) -> Option<Entry> needs { std.sys.Fs, std.sys.Env } {
+    lookup(session, key, BY_KEY)
+}
+
+pub fn lookup_by_fp(session: str, fingerprint: str) -> Option<Entry> needs { std.sys.Fs, std.sys.Env } {
+    lookup(session, fingerprint, BY_FP)
+}
+
+fn record_at(path: str, entry: Entry) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer bsqlite.Database.close(move db)
+    let _table: bsqlite.Outcome = db.exec(CREATE_SEEN)?
+    let _index: bsqlite.Outcome = db.exec(CREATE_FP_INDEX)?
+    let params: Vec<bsqlite.OwnedVal> = [
+        text_val(entry.session),
+        text_val(entry.key),
+        text_val(entry.fingerprint),
+        text_val(entry.recall_id),
+        text_val(entry.text),
+        bsqlite.OwnedVal.Int(entry.ts),
+    ]
+    let _changed: i64 = db.exec_params(UPSERT, params.view_of())?
+}
+
+pub fn record(entry: Entry) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let path = default_path()
+    ensure_parent(path)
+    record_at(path, entry) catch {
+        bsqlite.Error.Corrupt | bsqlite.Error.InvalidHeader | bsqlite.Error.Truncated => {
+            let stamp = btk.core.clock.now_secs()
+            std.sys.Fs.rename(path, "$path.corrupt-$stamp") catch { _ => return }
+            record_at(path, entry) catch { _ => () }
+        },
+        _ => (),
+    }
+}

@@ -1,0 +1,113 @@
+namespace btk.dedup
+
+pub enum DedupOutcome {
+    Pass(str),
+    Reference(str),
+}
+
+pub fn unchanged_ref(bytes: u64, recall_id: str) -> str {
+    "[btk dedup: unchanged ($bytes bytes) — btk exec --recall $recall_id]"
+}
+
+struct Hunk {
+    body: str,
+    added: u64,
+    removed: u64,
+}
+
+fn line_hunk(prev: str, curr: str) -> Option<Hunk> {
+    if prev == curr || curr.is_empty() { return .None }
+    let old: Vec<str> = Vec.new()
+    let new: Vec<str> = Vec.new()
+    for line in prev.split("\n") { old.push(line.clone()) }
+    for line in curr.split("\n") { new.push(line.clone()) }
+    let start = 0u64
+    while start < old.len() && start < new.len() && old[start] == new[start] {
+        start += 1u64
+    }
+    let old_end = old.len()
+    let new_end = new.len()
+    while old_end > start && new_end > start && old[old_end - 1u64] == new[new_end - 1u64] {
+        old_end -= 1u64
+        new_end -= 1u64
+    }
+    let removed = old_end - start
+    let added = new_end - start
+    let line = start + 1u64
+    let body = "@@ -$line,$removed +$line,$added @@".clone()
+    if body.len() >= curr.len() { return .None }
+    for i in start..old_end {
+        let value = old[i]
+        if value.len() + 2u64 >= curr.len() - body.len() { return .None }
+        body.push("\n-$value")
+    }
+    for i in start..new_end {
+        let value = new[i]
+        if value.len() + 2u64 >= curr.len() - body.len() { return .None }
+        body.push("\n+$value")
+    }
+    .Some(Hunk { body, added, removed })
+}
+
+pub fn compact_diff(prev: str, curr: str) -> Option<str> {
+    if line_hunk(prev, curr) is .Some(hunk) { .Some(hunk.body) } else { .None }
+}
+
+pub fn diff_ref(prev: str, curr: str, bytes: u64, recall_id: str) -> Option<str> {
+    let hunk = line_hunk(prev, curr) ?? return .None
+    let out = "[btk dedup: diff vs prior ($bytes bytes, +${hunk.added}/-${hunk.removed} lines) — btk exec --recall $recall_id]\n${hunk.body}"
+    if out.len() < curr.len() { .Some(out) } else { .None }
+}
+
+pub fn dedup_against(prev_by_key: Option<str>, prev_by_fp_id: Option<str>, curr: str, recall_id: str) -> DedupOutcome {
+    let same = match prev_by_key {
+        .Some(prev) => {
+            if prev != curr {
+                if diff_ref(prev, curr, curr.len(), recall_id) is .Some(diff) {
+                    return .Reference(diff)
+                }
+                return .Pass(curr.clone())
+            }
+            true
+        },
+        .None => prev_by_fp_id is .Some(_),
+    }
+    if same {
+        let reference = unchanged_ref(curr.len(), recall_id)
+        if reference.len() < curr.len() { return .Reference(reference) }
+    }
+    .Pass(curr.clone())
+}
+
+pub fn apply(session: str, key: str, raw_full: str, shaped: str) -> str
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if session.is_empty() || shaped.is_empty() { return shaped.clone() }
+    let fp = btk.core.fingerprint.content(shaped)
+    let recall_id = btk.exec.store.id_of(raw_full)
+    let prior: Option<btk.dedup.store.Entry> = if key.is_empty() { .None } else { btk.dedup.store.lookup_by_key(session, key) }
+    let prev_by_fp_id: Option<str> = if prior is .None {
+        match btk.dedup.store.lookup_by_fp(session, fp) {
+            .Some(entry) => if entry.text == shaped && entry.recall_id == recall_id { .Some(entry.recall_id) } else { .None },
+            .None => .None,
+        }
+    } else {
+        .None
+    }
+    let prev_by_key: Option<str> = match prior {
+        .Some(entry) => if entry.text != shaped || entry.recall_id == recall_id { .Some(entry.text) } else { .None },
+        .None => .None,
+    }
+    let outcome = dedup_against(prev_by_key, prev_by_fp_id, shaped, recall_id)
+    let storage_key = if key.is_empty() { "fp:$fp:$recall_id" } else { key.clone() }
+    btk.dedup.store.record(btk.dedup.store.Entry {
+        session: session.clone(), key: storage_key, fingerprint: fp, recall_id: recall_id.clone(),
+        text: shaped.clone(), ts: btk.core.clock.now_secs(),
+    })
+    if outcome is .Reference(text) {
+        if !raw_full.is_empty() && text.len() < raw_full.len() {
+            let saved = btk.exec.store.save(raw_full) ?? return shaped.clone()
+            if saved == recall_id { return text }
+        }
+    }
+    shaped.clone()
+}

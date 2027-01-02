@@ -81,6 +81,158 @@ fn fixtures() -> Vec<Fixture> {
     out
 }
 
+const DEDUP_E2E: str = """
+import json, os, pathlib, subprocess, sys
+
+binary, home = sys.argv[1:]
+root = pathlib.Path(home)
+env = dict(os.environ, BTK_HOME=home, BTK_SESSION='session-a')
+
+def btk(*args, data=None, **environ):
+    result = subprocess.run([binary, *args], input=data, env=dict(env, **environ),
+                            capture_output=True, text=True, timeout=10, check=True)
+    assert not result.stderr, result.stderr
+    return result.stdout
+
+def recall(marker, expected):
+    ident = marker.split('--recall ', 1)[1].split(']', 1)[0]
+    assert btk('exec', '--recall', ident) == expected
+
+def hook_result(payload):
+    content = payload['tool_response']
+    response = json.loads(btk('hook', 'PostToolUse', '--harness', 'claude-code', data=json.dumps(payload)))
+    return response.get('hookSpecificOutput', {}).get('updatedToolOutput', content)
+
+def hook(path, content, **fields):
+    return hook_result(dict(tool_name='Read', tool_input={'file_path': path}, tool_response=content, **fields))
+
+file = root / 'input'
+alias = root / 'alias'
+stable = '\\n'.join(f'stable line {i} with enough context for dedup' for i in range(20))
+before, after = stable + '\\nold signal\\n' + stable, stable + '\\nupdated signal\\n' + stable
+file.write_text(before)
+alias.write_text(before)
+cmd = ('exec', '--', 'cat', str(file))
+first = btk(*cmd)
+assert first == before, first
+same = btk(*cmd)
+assert same.startswith('[btk dedup: unchanged') and len(same) < len(before), same
+recall(same, before)
+ident = same.split('--recall ', 1)[1][:-1]
+recalled = btk('exec', '--recall', ident)
+assert recalled == before
+assert hook_result(dict(tool_name='Bash', tool_input={'command': f'btk exec --recall {ident}'},
+                        tool_response=recalled, session_id='session-a')) == before
+raw = btk('exec', '--raw', '--', 'cat', str(file))
+assert hook_result(dict(tool_name='Bash', tool_input={'command': f'btk exec --raw -- cat {file}'},
+                        tool_response=raw, session_id='session-a')) == before
+across_keys = btk('exec', '--', 'cat', str(alias))
+assert across_keys.startswith('[btk dedup: unchanged'), across_keys
+assert btk(*cmd, BTK_SESSION='session-b') == before
+assert btk(*cmd, BTK_SESSION='') == before
+assert btk('exec', '--raw', *cmd[1:]) == before
+file.write_text(after)
+diff = btk(*cmd)
+assert diff.startswith('[btk dedup: diff') and len(diff) < len(after), diff
+assert '-old signal' in diff and '+updated signal' in diff, diff
+recall(diff, after)
+
+assert hook('file', before, session_id='claude') == before
+diff = hook('file', after, session_id='claude')
+assert diff.startswith('[btk dedup: diff'), diff
+recall(diff, after)
+assert hook('file', after, session_id='other') == after
+assert hook('unrelated', '', session_id='claude') == ''
+assert hook('env-fallback', after).startswith('[btk dedup: unchanged')
+
+preview_file = root / 'preview'
+preview_cmd = ('exec', '--', 'cat', str(preview_file))
+ansi_before = before.replace('old signal', '\\x1b[31mold signal\\x1b[0m')
+ansi_after = before.replace('old signal', '\\x1b[32mold signal\\x1b[0m')
+preview_file.write_text(ansi_before)
+assert btk(*preview_cmd, BTK_SESSION='preview') == before
+preview_file.write_text(ansi_after)
+assert btk(*preview_cmd, BTK_SESSION='preview') == before
+preview_alias = root / 'preview-alias'
+preview_alias.write_text(ansi_after)
+assert btk('exec', '--', 'cat', str(preview_alias), BTK_SESSION='preview-cross-key') == before
+preview_file.write_text(ansi_before)
+assert btk(*preview_cmd, BTK_SESSION='preview-cross-key') == before
+preview_file.write_text(ansi_after)
+marker = btk(*preview_cmd, BTK_SESSION='preview')
+assert marker.startswith('[btk dedup: unchanged')
+recall(marker, ansi_after)
+
+def ranged(content, offset, limit):
+    return hook_result(dict(tool_name='Read', tool_input={'file_path': 'file', 'offset': offset, 'limit': limit},
+                            tool_response=content, session_id='ranged'))
+
+assert ranged(before, 0, 10) == before
+assert ranged(after, 10, 10) == after
+assert ranged(after, 10, 10).startswith('[btk dedup: unchanged')
+assert ranged(after, 0, 10).startswith('[btk dedup: diff')
+
+def anonymous(content):
+    return hook_result(dict(tool_response=content, session_id='anonymous'))
+
+assert anonymous(before) == before
+assert anonymous(after) == after
+assert anonymous(before).startswith('[btk dedup: unchanged')
+
+script = 'import sys; print(sys.argv[1]); print("|".join(sys.argv[2:]), end="")'
+argv_cmd = ('exec', '--', 'python3', '-c', script, stable)
+assert btk(*argv_cmd, 'a b', 'c', BTK_SESSION='argv') == stable + '\\na b|c'
+assert btk(*argv_cmd, 'a', 'b c', BTK_SESSION='argv') == stable + '\\na|b c'
+assert btk(*argv_cmd, 'a', 'b c', BTK_SESSION='argv').startswith('[btk dedup: unchanged')
+
+for entry in (root / 'recall').iterdir():
+    entry.unlink()
+(root / 'recall').rmdir()
+(root / 'recall').touch()
+assert btk(*cmd) == after
+(root / 'recall').unlink()
+db = root / 'cache' / 'dedup.db'
+db.write_bytes(b'not a database' * 100)
+assert btk(*cmd) == after
+assert list(db.parent.glob('dedup.db.corrupt-*'))
+assert btk(*cmd).startswith('[btk dedup: unchanged')
+"""
+
+@timeout(ms: 600000)
+test "e2e: exec and hooks dedup shortens repeats and changes with raw recall" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-dedup-e2e")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let bin = match exec_test_binary(tmp.path()) {
+            .Ok(path) => path,
+            .Err(_) => {
+                assert false
+                return
+            },
+        }
+        let driver = tmp.join("driver.py")?
+        std.sys.write_text(driver.clone(), DEDUP_E2E)?
+        let result = spawn(["python3", driver, bin, tmp.path().clone()])?
+        assert result.stderr == ""
+        assert exit_of(result) == 0u64
+    }
+}
+
+test "fuzz: session dedup decision never grows arbitrary text" (seed: u64, mut random: std.Tape) {
+    let prefix = random.utf8(200u64)
+    let suffix = random.utf8(200u64)
+    let curr = "$prefix\n${random.utf8(32u64)}\n$suffix"
+    let other = "$prefix\n${random.utf8(32u64)}\n$suffix"
+    let prior = if random.pick(2u64) == 0u64 { curr.clone() } else { other }
+    match btk.dedup.dedup_against(.Some(prior), .None, curr.clone(), "0123456789ab") {
+        .Pass(value) => assert value == curr,
+        .Reference(value) => {
+            assert value.len() < curr.len()
+            assert value.contains("--recall 0123456789ab]")
+        },
+    }
+}
+
 fn packed_exec(bin: str, dir: str, env: Vec<str>, kind: str, program: str, input: str) -> std.sys.Output
     needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command(bin)
