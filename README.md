@@ -103,12 +103,12 @@ binary with temporary homes and realistic configs/hook payloads.
 | `btk doctor [--json]` | check version, config, ledger path and `BTK_HOME` | shipped |
 | `btk gain [--since <span\|ts>] [--harness <h>] [--json]` | tokens saved per command and per session | shipped |
 | `btk exec [--raw] [--tee <file>] [--budget <bytes>] [--kind <name>] [--recall <id>] [--timeout <ms>] -- <command...>` | run a command through transparent output shaping | shipped |
-| `btk proxy [--port <p>] [--upstream anthropic=<url>] [--upstream openai=<url>] [--budget <n>] [--profile <name>] [--status]` | loopback HTTP gateway for Anthropic/OpenAI traffic | shipped (loopback HTTP only; see caveats) |
+| `btk proxy [--port <p>] [--upstream anthropic=<url>] [--upstream openai=<url>] [--budget <n>] [--profile <name>] [--status]` | loopback HTTP gateway for Anthropic/OpenAI traffic | shipped |
 | `btk memory <add\|search\|list\|export\|prune\|ingest\|merge>` | local harness-agnostic memory store | shipped |
 | `btk context [--budget <n>] [--harness <h>] [--session <s>] [--json]` / `context checkpoint\|handoff\|resume` | assemble budgeted context; checkpoint and resume sessions | shipped |
 | `btk init [--agent <id>]... [--all] [--dry-run] [--json]` / `btk uninstall ...` | detect installed harnesses and wire/remove BTK | shipped (4 adapters) |
 | `btk hook <event> [--harness <h>]` | harness hook entry point (fail-open JSON on stdin/stdout) | shipped |
-| `btk report` | opt-in, redacted, deduped defect report | **planned** — not wired into the CLI yet; `btk report` currently returns "unknown command" |
+| `btk report [--dry-run] [--json] [--yes] [--repo <owner/repo>] [--labels a,b]` | opt-in, redacted, deduped defect report | shipped (disabled by default; `--dry-run` never sends) |
 | `btk corpus validate\|coverage\|gen [--check] [--file <p>]` | validate corpus, check coverage, regenerate the compatibility matrix | shipped |
 | `btk ledger add\|path` | internal utility used by tests and layers | shipped |
 
@@ -153,23 +153,24 @@ Skill: `<harness skill path>`
 | Ledger and gain reporting | `src/ledger_tests.blood` (conservation property, real-binary integration, corrupt-ledger recovery) |
 | Exec shaping | `src/exec_tests.blood` (budget, idempotence, random bytes, classification properties) and `src/exec_e2e_tests.blood` (recorded fixtures through the built binary) |
 | Proxy cache safety and streaming | `src/proxy_tests.blood` (cache boundary, valid JSON, dedupe/prune markers, profiles) and `src/proxy_e2e_tests.blood` (SSE streaming, pass-through, suffix-only edits) |
+| Reporting | `src/report_tests.blood` (dry-run, redaction, dedupe, opt-in guard, rate limit) |
 | Memory and context | `src/memory_tests.blood` (merge laws, random ingest, redaction, budget cap, ingest/search/export/prune e2e, checkpoint/resume, cross-store merge) |
 | Adapters, init, hooks | `src/adapters_tests.blood` (claude-code, codex, gemini-cli, opencode init/idempotency/uninstall; hook rewriting; fail-open on garbage payloads; lifecycle memory injection) |
 | Corpus | `src/corpus_tests.blood` (validation, coverage, deterministic matrix, malformed-corpus reporting) |
 | Formal invariants | `verify/lean` (accounting conservation, shaping budget/exit/subseq, cache prefix, memory merge; CI rejects `sorryAx`) and `verify/tla` (ledger crash recovery, proxy cache state machine, report at-most-once, concurrent store writers), run by `.github/workflows/verify.yml` |
 | Installer and release assets | `scripts/smoke-install.sh` (fake release in a temp HOME: `version`, `doctor`, `gain --json`, `init` corpus lookup, checksum-mismatch fail-closed, source fallback) and `.github/workflows/release.yml` (native builds, static check on Linux, SHA256SUMS verification, assembled-release smoke test) |
 
-Not yet proven: the reporting layer (`btk report` is planned), HTTPS upstream proxying, the four
-non-wired tier-1 adapters, Windows, and live end-to-end sessions inside each vendor harness.
+Not yet proven: the four non-wired tier-1 adapters, Windows, and live end-to-end sessions inside
+each vendor harness.
 
 ## Caveats
 
 - **Blood is pre-alpha** (`0.0.30`, pinned). Language and package APIs can change; upgrade with
   `blood rewrite --to X.Y.Z` and expect churn in packages such as `http`.
 - **Unaudited crypto and TLS.** Blood's `std.crypto` (including SHA-256, used for fingerprints,
-  dedupe keys and checksums) is unaudited and is not a security boundary. The proxy on `main`
-  runs with `tls.Disabled`: it binds loopback only and its upstream must be plain HTTP. HTTPS
-  upstreams need `tls.awslc` (FFI) and are deferred to a follow-up.
+  dedupe keys and checksums) is unaudited and is not a security boundary. The proxy binds loopback
+  only and its local listener is plain HTTP; upstreams support HTTPS through `tls.awslc` (FFI), which
+  is also early and unaudited.
 - **Harness support is uneven.** Only Claude Code, Codex CLI, Gemini CLI and opencode have
   adapters and tests on `main`; the rest of the corpus is detection-only.
 - **Cross-compilation needs a host linker.** Release builds therefore run natively on matching
