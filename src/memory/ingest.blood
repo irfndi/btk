@@ -436,6 +436,165 @@ fn handle_content(
     }
 }
 
+/// Join a JSON string array (e.g. a shell argv) into one command line.
+fn join_command_args(cursor: std.json.Cursor) -> str {
+    let out = std.bytes.Bytes.new()
+    let arr = cursor
+    loop (i: u64 = 0) {
+        if i >= 64u64 {
+            break
+        }
+        let nxt = arr.next_elem() catch { _ => break }
+        match nxt {
+            .Some(elem) => match cursor_kind(elem) {
+                .Some(std.json.Kind.Str) => {
+                    let s = elem.as_str() catch { _ => continue(i + 1u64) }
+                    if !out.is_empty() {
+                        out.push_byte(32u8)
+                    }
+                    out.push_str(s)
+                },
+                _ => (),
+            },
+            .None => break,
+        }
+        continue(i + 1u64)
+    }
+    try { out.to_str()? } catch { _ => "".clone() }
+}
+
+/// Emit the shell command inside a Codex `function_call` arguments JSON string
+/// (`{"cmd": "..."}`, `{"command": "..."}` or `{"command": ["bash", "-lc", "..."]}`).
+fn emit_function_args(mut items: Vec<Item>, ts: i64, tool: str, args: str, session: str, harness: str) {
+    let trimmed = args.trim()
+    if trimmed.is_empty() {
+        return
+    }
+    let bytes: [u8] = trimmed
+    let c = std.json.Cursor.new(bytes)
+    match cursor_kind(c) {
+        .Some(std.json.Kind.Object) => (),
+        _ => {
+            emit_command(mut items, ts, tool, trimmed, session, harness)
+            return
+        },
+    }
+    let emitted = false
+    match c_str(c, "cmd") {
+        .Some(cmd) => {
+            emit_command(mut items, ts, tool.clone(), cmd, session, harness)
+            emitted = true
+        },
+        .None => (),
+    }
+    if !emitted {
+        match c_str(c, "command") {
+            .Some(cmd) => {
+                emit_command(mut items, ts, tool.clone(), cmd, session, harness)
+                emitted = true
+            },
+            .None => (),
+        }
+    }
+    if !emitted {
+        match c_field(c, "command") {
+            .Some(arr) => match cursor_kind(arr) {
+                .Some(std.json.Kind.Array) => {
+                    let joined = join_command_args(arr)
+                    if !joined.is_empty() {
+                        emit_command(mut items, ts, tool.clone(), joined, session, harness)
+                    }
+                },
+                _ => (),
+            },
+            .None => (),
+        }
+    }
+    for key in ["file_path", "path", "filePath", "filename", "workdir"] {
+        match c_str(c, key) {
+            .Some(fp) => {
+                if fp.contains("/") {
+                    push_item(mut items, ts, "observation", fp, "path", session, harness)
+                }
+            },
+            .None => (),
+        }
+    }
+}
+
+/// A Codex `function_call_output` is either plain text or a JSON envelope
+/// (`{"output": "...", "metadata": {...}}`); unwrap the envelope when present.
+fn unwrap_output_text(raw: str) -> str {
+    let trimmed = raw.trim()
+    if !trimmed.starts_with("{") {
+        return trimmed.clone()
+    }
+    let bytes: [u8] = trimmed
+    let c = std.json.Cursor.new(bytes)
+    match cursor_kind(c) {
+        .Some(std.json.Kind.Object) => (),
+        _ => return trimmed.clone(),
+    }
+    match c_str(c, "output") {
+        .Some(inner) => inner.clone(),
+        .None => trimmed.clone(),
+    }
+}
+
+/// Unwrap one Codex rollout `payload` object (0.180.0 `response_item` envelopes):
+/// supported message and shell-call records are ingested, every other event is ignored.
+fn handle_rollout_payload(
+    payload: std.json.Cursor,
+    ts: i64,
+    session: str,
+    harness: str,
+    mut items: Vec<Item>,
+) {
+    let ptype = match c_str(payload, "type") {
+        .Some(t) => t.trim().clone(),
+        .None => "".clone(),
+    }
+    if ptype == "message" {
+        let role = match c_str(payload, "role") {
+            .Some(r) => r.trim().clone(),
+            .None => "".clone(),
+        }
+        match c_field(payload, "content") {
+            .Some(cc) => handle_content(cc, ts, role, session, harness, mut items),
+            .None => (),
+        }
+        return
+    }
+    if ptype == "function_call" {
+        let tool = match c_str(payload, "name") {
+            .Some(n) => n.clone(),
+            .None => "tool".clone(),
+        }
+        match c_str(payload, "arguments") {
+            .Some(args) => emit_function_args(mut items, ts, tool, args, session, harness),
+            .None => (),
+        }
+        return
+    }
+    if ptype == "function_call_output" {
+        match c_str(payload, "output") {
+            .Some(out) => {
+                let text = unwrap_output_text(out)
+                if text.is_empty() {
+                    return
+                }
+                if looks_error(text) {
+                    push_item(mut items, ts, "observation", text, "error", session, harness)
+                } else {
+                    emit_paths(mut items, text, ts, session, harness)
+                }
+            },
+            .None => (),
+        }
+        return
+    }
+}
+
 /// Parse one JSONL line into durable items. Returns false when the line is not valid JSON.
 pub fn parse_jsonl_line(
     line: str,
@@ -498,6 +657,13 @@ pub fn parse_jsonl_line(
     }
     match c_str(c, "command") {
         .Some(cmd) => emit_command(mut items, ts, top_type, cmd, session, harness),
+        .None => (),
+    }
+    match c_field(c, "payload") {
+        .Some(payload) => match cursor_kind(payload) {
+            .Some(std.json.Kind.Object) => handle_rollout_payload(payload, ts, session, harness, mut items),
+            _ => (),
+        },
         .None => (),
     }
     true
