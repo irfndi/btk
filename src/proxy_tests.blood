@@ -220,7 +220,7 @@ test "OpenAI implicit shaping keeps exactly the same history after appending too
         assert result.output.starts_with(previous)
         previous = result.output[0u64..result.output.len() - 2u64].clone()
     }
-    assert previous.contains("[btk duplicate tool result:")
+    assert previous.contains("[btk dedup: unchanged")
 }
 
 test "OpenAI preserves an explicit breakpoint inside tool history" {

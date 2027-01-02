@@ -346,7 +346,7 @@ pub layer Gateway(cfg: btk.proxy.config.ProxyConfig): http.Exchange needs { std.
         } else if resolution.routed {
             std.bytes.of_str(resolution.body)
         } else {
-            let copy: Vec<u8> = Vec::with_capacity(original_bytes.len())
+            let copy: Vec<u8> = Vec.with_capacity(original_bytes.len())
             copy.push_bytes(original_bytes.view_of())
             copy
         }
