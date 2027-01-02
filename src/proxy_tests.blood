@@ -201,6 +201,40 @@ test "cache-safe tool shaping keeps source text when line capping emits only a m
     assert shaped.output.contains("[btk trimmed tool result:")
 }
 
+test "OpenAI implicit shaping keeps exactly the same history after appending tool messages" (seed: u64, mut random: std.Tape) {
+    let a = proxy_repeat(65u8, random.uint_span(5000u64, 6000u64))
+    let b = proxy_repeat(66u8, random.uint_span(5000u64, 6000u64))
+    let turns: Vec<str> = Vec.new()
+    let cfg = btk.proxy.editor.EditConfig { window_messages: 1u64 }
+    let previous = "".clone()
+    for text in [a.clone(), b.clone(), a, b] {
+        turns.push(text.clone())
+        let raw = proxy_openai_body(turns)
+        let result = btk.proxy.editor.edit_request(raw, "openai", cfg)
+        assert result.edited
+        assert proxy_json_valid(result.output)
+        assert result.output.contains("[btk trimmed tool result:")
+        assert !result.output.contains("[btk pruned tool result:")
+        assert result.boundary > 0u64
+        assert result.output[0u64..result.boundary] == raw[0u64..result.boundary]
+        assert result.output.starts_with(previous)
+        previous = result.output[0u64..result.output.len() - 2u64].clone()
+    }
+    assert previous.contains("[btk duplicate tool result:")
+}
+
+test "OpenAI preserves an explicit breakpoint inside tool history" {
+    let old = proxy_repeat(65u8, 5000u64)
+    let new = proxy_repeat(66u8, 5000u64)
+    let prefix = "{\"messages\":[{\"role\":\"tool\",\"content\":\"$old\",\"prompt_cache_breakpoint\":true}"
+    let raw = "$prefix,{\"role\":\"tool\",\"content\":\"$new\"}]}"
+    let result = btk.proxy.editor.edit_request(raw, "openai", btk.proxy.editor.default_config())
+    assert result.boundary == prefix.len()
+    assert result.output.starts_with(prefix)
+    assert result.output.contains("[btk trimmed tool result:")
+    assert result.edits == 1u64
+}
+
 test "dedupe and prune markers are one line and only edit after the boundary" {
     let dup = proxy_repeat(67u8, 200u64)
     let body = "{\"model\":\"m\",\"messages\":[{\"role\":\"tool\",\"content\":\"x\"},{\"role\":\"tool\",\"content\":\"$dup\"},{\"role\":\"tool\",\"content\":\"$dup\"}]}"

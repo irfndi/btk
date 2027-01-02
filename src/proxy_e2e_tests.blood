@@ -115,7 +115,7 @@ try:
     st,resp=request('POST','/v1/chat/completions',oai_req,{'x-test-id':'oai-edit'})
     assert st==200
     got2=json.loads(open(os.path.join(DIR,'req_oai-edit.bin'),'rb').read())
-    assert got2['messages'][1]['content']==old2
+    assert '[btk trimmed tool result:' in got2['messages'][1]['content']
     assert '[btk trimmed tool result:' in got2['messages'][2]['content']
     t1=sse_test('/v1/messages',{"model":"m","stream":True,"messages":[],"metadata":{"user_id":"sess-sse"}},'sse-anthropic',b'event: message_start')
     assert b'message_stop' in t1 and b'output_tokens' in t1

@@ -167,37 +167,11 @@ fn message_count(src: str, doc: btk.proxy.json.Doc, root: u32) -> u64 {
     n
 }
 
-fn last_message_start(src: str, doc: btk.proxy.json.Doc, root: u32) -> Option<u64> {
-    let Some(messages) = btk.proxy.json.field(src, doc, root, "messages") else { return .None }
-    if btk.proxy.json.kind_of(doc, messages) != btk.proxy.json.K_ARRAY {
-        return .None
-    }
-    let last = btk.proxy.json.NONE
-    let cur = btk.proxy.json.first_item(doc, messages)
-    while cur != btk.proxy.json.NONE {
-        last = cur
-        cur = btk.proxy.json.next_sibling(doc, cur)
-    }
-    if last == btk.proxy.json.NONE {
-        return .None
-    }
-    .Some(btk.proxy.json.span_start(doc, last))
-}
-
-fn boundary_of(src: str, doc: btk.proxy.json.Doc, root: u32, api: str, cfg: EditConfig) -> u64 {
+fn explicit_boundary(src: str, doc: btk.proxy.json.Doc, root: u32, api: str) -> u64 {
     if api == "anthropic" {
         return btk.proxy.json.find_marked_end(src, doc, root, "cache_control", 0u64)
     }
-    let explicit = btk.proxy.json.find_marked_end(src, doc, root, "prompt_cache_breakpoint", 0u64)
-    if explicit > 0u64 {
-        return explicit
-    }
-    if cfg.openai_implicit_safe {
-        if last_message_start(src, doc, root) is .Some(pos) {
-            return pos
-        }
-    }
-    0u64
+    btk.proxy.json.find_marked_end(src, doc, root, "prompt_cache_breakpoint", 0u64)
 }
 
 fn utf8_head(s: str, want: u64) -> u64 {
@@ -389,18 +363,28 @@ fn edit_doc(body: str, api: str, cfg: EditConfig, doc: btk.proxy.json.Doc) -> Ed
     }
     result.parsed = true
     result.session = session_of(body, doc, root)
-    let boundary = boundary_of(body, doc, root, api, cfg)
+    let explicit = explicit_boundary(body, doc, root, api)
+    let implicit = api != "anthropic" && cfg.openai_implicit_safe && explicit == 0u64
+    let units: Vec<Unit> = Vec.new()
+    if cfg.enabled {
+        if api == "anthropic" {
+            collect_anthropic(body, doc, root, mut units)
+        } else {
+            collect_openai(body, doc, root, mut units)
+        }
+    }
+    let boundary = if implicit {
+        if units.is_empty() { body.len() } else { units[0u64].content_start }
+    } else {
+        explicit
+    }
     result.boundary = boundary
     if !cfg.enabled {
         return result
     }
-    let units: Vec<Unit> = Vec.new()
-    if api == "anthropic" {
-        collect_anthropic(body, doc, root, mut units)
-    } else {
-        collect_openai(body, doc, root, mut units)
-    }
-    let total = message_count(body, doc, root)
+    // Implicit caching matches previously forwarded prompts, so old tool results cannot age out.
+    let prune = cfg.prune && !implicit
+    let total = if prune { message_count(body, doc, root) } else { 0u64 }
     let window_start = if total > cfg.window_messages { total - cfg.window_messages } else { 0u64 }
     let seen: Vec<str> = Vec.new()
     let repls: Vec<Repl> = Vec.new()
@@ -424,7 +408,7 @@ fn edit_doc(body: str, api: str, cfg: EditConfig, doc: btk.proxy.json.Doc) -> Ed
             }
         }
         if replacement is .None {
-            if cfg.prune && unit.msg_index < window_start {
+            if prune && unit.msg_index < window_start {
                 let marker = prune_marker(original_len)
                 if marker.len() < original_len {
                     replacement = .Some(marker)

@@ -51,23 +51,33 @@ test "fuzz exec: byte budgets on empty, control-heavy and large output" (seed: u
 test "fuzz proxy: growing cache prefix and malformed requests" (seed: u64, mut random: std.Tape) {
     let initial = "{\"model\":\"m\",\"messages\":[{\"role\":\"system\",\"content\":\"cache\"},"
     let prefix = initial.clone()
+    let forwarded = initial.clone()
+    let boundary = initial.len()
+    let budget = 0u64
     for i in 0..FUZZ_STEPS {
-        if i % 8u64 == 0u64 { prefix = initial.clone() }
+        let header = "{\"role\":\"tool\",\"tool_call_id\":\"id$i\",\"content\":"
+        if i % 8u64 == 0u64 {
+            prefix = initial.clone()
+            forwarded = initial.clone()
+            boundary = initial.len() + header.len()
+            budget = random.uint_span(8u64, 32u64)
+        }
         let noise = random.utf8(96u64)
         let tool_text = std.json.encode("$noise abcdefghijklmnopqrstuvwxyz 0123456789 abcdefghijklmnopqrstuvwxyz 0123456789 abcdefghijklmnopqrstuvwxyz")
-        let message = "{\"role\":\"tool\",\"tool_call_id\":\"id$i\",\"content\":$tool_text}"
+        let message = "$header$tool_text}"
         let body = "$prefix$message]}"
         let cfg = btk.proxy.editor.EditConfig {
             prune: false,
             dedupe: false,
-            max_tool_result_bytes: random.uint_span(8u64, 32u64),
+            max_tool_result_bytes: budget,
             trim_head_bytes: 4u64,
             trim_tail_bytes: 4u64,
         }
         let result = btk.proxy.editor.edit_request(body, "openai", cfg)
         assert result.parsed && result.edited
-        assert result.boundary == prefix.len()
-        assert result.output.starts_with(prefix)
+        assert result.boundary == boundary
+        assert result.output[0u64..boundary] == body[0u64..boundary]
+        assert result.output.starts_with(forwarded)
         assert btk.proxy.json.parse(result.output).is_some()
         let malformed = match i % 3u64 {
             0u64 => "".clone(),
@@ -79,6 +89,8 @@ test "fuzz proxy: growing cache prefix and malformed requests" (seed: u64, mut r
         if i % 3u64 != 2u64 { assert !bypass.parsed }
         prefix.push(message)
         prefix.push(",")
+        forwarded = result.output[0u64..result.output.len() - 2u64].clone()
+        forwarded.push(",")
     }
 }
 
