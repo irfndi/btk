@@ -16,8 +16,10 @@ pub const USAGE: str = """
 usage: btk report [--dry-run] [--json] [--yes] [--repo <owner/repo>] [--labels a,b]
 
 Packages one defect report from BTK's own recent failure state, redacts it locally, dedupes it
-by fingerprint and enforces a daily cap. Nothing is filed unless `[report] enabled = true` in
-the config and you pass --yes (or confirm interactively).
+by fingerprint and enforces a daily cap. A recent failure signal is required: a ledger event
+whose kind or route names an error/fail, or `$$BTK_HOME/last_hook_failure.txt`. Successful
+commands alone report nothing. Nothing is filed unless `[report] enabled = true` in the config
+and you pass --yes (or confirm interactively).
 
 flags:
   --dry-run            print exactly what would be filed and send nothing
@@ -135,6 +137,9 @@ fn view_reply_text(view: ReportView) -> btk.cli.Reply {
         let text = "btk report (dry run, nothing is sent)\nrepo: ${view.repo}\nfingerprint: ${view.fingerprint}\nlabels: $labels\n\ntitle: ${view.title}\n\n${view.body}"
         return reply_out(text, 0u8)
     }
+    if view.status == "nothing_to_report" {
+        return reply_out("btk report: nothing to report (no recent failure signal)\n", 0u8)
+    }
     if view.status == "duplicate" {
         return reply_out("btk report: skipped duplicate fingerprint ${view.fingerprint} (at-most-once)\n", 0u8)
     }
@@ -212,7 +217,22 @@ pub fn run(args: [str]) -> btk.cli.Reply needs {
     }
     let now = btk.core.clock.now_secs()
     let home = btk.core.paths.home_dir()
-    let failure = btk.report.failure.collect(now)
+    let failure = match btk.report.failure.collect(now) {
+        .Some(f) => f,
+        .None => {
+            let view = ReportView {
+                status: "nothing_to_report".clone(),
+                dry_run: opts.dry_run,
+                fingerprint: "".clone(),
+                repo: repo.clone(),
+                title: "".clone(),
+                body: "".clone(),
+                labels: labels.clone(),
+                url: "".clone(),
+            }
+            return view_reply(view, opts.json)
+        },
+    }
     let fingerprint = btk.report.failure.fingerprint(failure)
     let payload = btk.report.render.payload(failure, fingerprint, btk.cli.VERSION.clone(), labels, home)
     let payload_json = std.json.encode(payload)
