@@ -301,11 +301,12 @@ test "codex rollout payload unwraps messages, shell calls and outputs" {
     let line_out = r#"{"timestamp":"2027-01-02T01:27:24.500Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_1","output":"{\"output\": \"Error: failed to read src/main.blood\", \"metadata\": {\"exit_code\": 1}}"}}"#
     let line_argv = r#"{"timestamp":"2027-01-02T01:27:25.000Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\": [\"bash\", \"-lc\", \"git diff --stat\"]}","call_id":"call_2"}}"#
     let line_msg = r#"{"timestamp":"2027-01-02T01:27:26.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"We decided to keep rollout ingest harness-agnostic."}]}}"#
+    let line_fail = r#"{"timestamp":"2027-01-02T01:27:26.500Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_3","output":"Chunk ID: abc\nWall time: 0.01 seconds\nProcess exited with code 1\nOutput:\nbash: missing.txt: No such file or directory"}}"#
     let line_event = r#"{"timestamp":"2027-01-02T01:27:27.000Z","type":"event_msg","payload":{"type":"token_count","info":{}}}"#
-    let text = "$line_call\n$line_out\n$line_argv\n$line_msg\n$line_event\n"
+    let text = "$line_call\n$line_out\n$line_argv\n$line_msg\n$line_fail\n$line_event\n"
     let items = Vec.new()
     let (lines, malformed) = btk.memory.parse_jsonl_text(text, "codex", "sess", mut items)
-    assert lines == 5u64
+    assert lines == 6u64
     assert malformed == 0u64
     let joined = std.bytes.Bytes.new()
     for i in 0..items.len() {
@@ -317,12 +318,19 @@ test "codex rollout payload unwraps messages, shell calls and outputs" {
         joined.push_str("\n")
     }
     let all = try { joined.to_str()? } catch { _ => "".clone() }
+    let fail_is_error = false
+    for i in 0..items.len() {
+        if items[i].text.contains("No such file or directory") && items[i].tags == "error" {
+            fail_is_error = true
+        }
+    }
     assert all.contains("exec_command: git status --short")
     assert all.contains("shell: git diff --stat") || all.contains("bash -lc git diff --stat")
     assert all.contains("Error: failed to read src/main.blood")
     assert all.contains("decision")
     assert all.contains("We decided to keep rollout ingest harness-agnostic")
     assert all.contains("/home/user/project")
+    assert fail_is_error
 }
 
 test "codex rollout e2e: real redacted fixture ingests and searches" {
@@ -337,7 +345,7 @@ test "codex rollout e2e: real redacted fixture ingests and searches" {
             return
         },
     }
-    let fixture = "tests/fixtures/memory/codex-rollout.jsonl"
+    let fixture = "tests/fixtures/memory/rollout-2027-01-02T01-27-22-01a2d402-2f2e-7411-9796-02b86e01f71e.jsonl"
     let (ic, iout, _) = run_shell("BTK_HOME=$home $bin memory ingest --path $fixture --harness codex")
     assert ic == 0u8
     assert iout.contains("1 file(s)")

@@ -586,11 +586,12 @@ fn handle_rollout_payload(
     if ptype == "function_call_output" {
         match c_str(payload, "output") {
             .Some(out) => {
+                let failed = output_failed(out)
                 let text = unwrap_output_text(out)
                 if text.is_empty() {
                     return
                 }
-                if looks_error(text) {
+                if failed {
                     push_item(mut items, ts, "observation", text, "error", session, harness)
                 } else {
                     emit_paths(mut items, text, ts, session, harness)
@@ -1117,6 +1118,26 @@ fn known_harnesses() -> Vec<str> {
     v.push("crush".clone())
     v.push("cline".clone())
     v
+}
+
+/// Codex rollout files are `rollout-<timestamp>-<session-uuid>.jsonl`; use the session UUID
+/// (not the whole stem) as the session so `context --session <codex-id>` finds the records.
+fn codex_session_from_file(path: str) -> str {
+    let stem = file_stem(path)
+    let bytes: [u8] = stem
+    if stem.starts_with("rollout-") && bytes.len > 44u64 {
+        let start = bytes.len - 36u64
+        let dashes = 0u64
+        for i in start..bytes.len {
+            if bytes[i] == 45u8 {
+                dashes += 1u64
+            }
+        }
+        if bytes[start - 1u64] == 45u8 && dashes == 4u64 {
+            return stem[start..bytes.len].clone()
+        }
+    }
+    stem.clone()
 }
 
 fn collect_items_from_files(
