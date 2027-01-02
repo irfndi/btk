@@ -91,7 +91,61 @@ fn opencode_config_dir() -> str needs { std.sys.Env } {
 }
 
 fn agents_skill() -> str needs { std.sys.Env } {
-    under(home_dir(), ["..".clone(), ".agents".clone(), "btk".clone(), "SKILL.md".clone()])
+    under(home_dir(), [".agents".clone(), "skills".clone(), "btk".clone(), "SKILL.md".clone()])
+}
+
+fn is_executable_file(path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { _ => return false }
+    st.kind == std.sys.FileKind.File && (st.mode & 0o111u16) != 0u16
+}
+
+fn usable_btk_path(path: str) -> Option<str> needs { std.sys.Fs } {
+    if path.is_empty() {
+        return .None
+    }
+    let candidate = if std.path.is_abs(path.clone()) {
+        path.clone()
+    } else {
+        std.path.resolve(path.clone()) catch { _ => return .None }
+    }
+    if is_executable_file(candidate.clone()) {
+        .Some(candidate)
+    } else {
+        .None
+    }
+}
+
+/// Resolve a runnable btk executable for generated hooks and plugins. Prefers `btk` on PATH, then
+/// the installer's `~/.local/bin/btk`, then the currently running binary when invoked as `btk`.
+pub fn resolve_btk_binary() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    match std.sys.which("btk".clone(), std.sys.WhichMode.BinaryOnly) {
+        .Some(found) => match usable_btk_path(found) {
+            .Some(path) => return .Some(path),
+            .None => (),
+        },
+        .None => (),
+    }
+    let local = under(home_dir(), [".local".clone(), "bin".clone(), "btk".clone()])
+    match usable_btk_path(local) {
+        .Some(path) => return .Some(path),
+        .None => (),
+    }
+    match std.os.argv0_bytes() {
+        .Some(raw) => {
+            let raw_path = raw.to_str() catch { _ => "".clone() }
+            if raw_path.contains("/") {
+                let name = std.path.file_name(raw_path.clone()) catch { _ => "".clone() }
+                if name == "btk" || name == "btk.exe" {
+                    match usable_btk_path(raw_path) {
+                        .Some(path) => return .Some(path),
+                        .None => (),
+                    }
+                }
+            }
+        },
+        .None => (),
+    }
+    .None
 }
 
 fn events_of(names: Vec<str>) -> Vec<str> {
@@ -353,8 +407,37 @@ pub fn spec_for(id: str) -> Option<AdapterSpec> needs { std.sys.Env } {
     }
 }
 
-fn handler(event_name: str, harness: str, style: HookStyle) -> std.json.Value {
-    let command = "btk hook $event_name --harness $harness"
+fn shell_safe_byte(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8)
+        || b == 47u8 || b == 46u8 || b == 95u8 || b == 45u8 || b == 43u8 || b == 58u8
+        || b == 64u8 || b == 44u8 || b == 61u8
+}
+
+fn shell_quote_path(path: str) -> str {
+    if path.is_empty() {
+        return "''".clone()
+    }
+    let bytes: [u8] = path
+    let safe = true
+    for i in 0..bytes.len() {
+        if !shell_safe_byte(bytes[i]) {
+            safe = false
+        }
+    }
+    if safe {
+        path.clone()
+    } else {
+        let escaped = path.replace("'", "'\\''")
+        "'$escaped'".clone()
+    }
+}
+
+fn hook_command(event_name: str, harness: str, btk_bin: str) -> str {
+    "${shell_quote_path(btk_bin)} hook $event_name --harness $harness"
+}
+
+fn handler(event_name: str, harness: str, style: HookStyle, btk_bin: str) -> std.json.Value {
+    let command = hook_command(event_name, harness, btk_bin)
     if style == HookStyle.Gemini {
         let keys = Vec.new()
         let vals = Vec.new()
@@ -380,7 +463,7 @@ fn handler(event_name: str, harness: str, style: HookStyle) -> std.json.Value {
     }
 }
 
-fn hook_group(event_name: str, harness: str, style: HookStyle) -> std.json.Value {
+fn hook_group(event_name: str, harness: str, style: HookStyle, btk_bin: str) -> std.json.Value {
     let keys = Vec.new()
     let vals = Vec.new()
     keys.push("matcher".clone())
@@ -390,25 +473,25 @@ fn hook_group(event_name: str, harness: str, style: HookStyle) -> std.json.Value
         vals.push(bool_value(false))
     }
     let handlers = Vec.new()
-    handlers.push(handler(event_name, harness, style))
+    handlers.push(handler(event_name, harness, style, btk_bin))
     keys.push("hooks".clone())
     vals.push(list_value(handlers))
     object_value(keys, vals)
 }
 
-fn flat_entry(event_name: str, harness: str) -> std.json.Value {
+fn flat_entry(event_name: str, harness: str, btk_bin: str) -> std.json.Value {
     let keys = Vec.new()
     let vals = Vec.new()
     keys.push("matcher".clone())
     vals.push(str_value("*".clone()))
     keys.push("command".clone())
-    vals.push(str_value("btk hook $event_name --harness $harness"))
+    vals.push(str_value(hook_command(event_name, harness, btk_bin)))
     object_value(keys, vals)
 }
 
 fn handler_is_btk(handler: std.json.Value, harness: str) -> bool {
     match get_str(handler, "command") {
-        .Some(cmd) => cmd.contains("btk hook") && cmd.contains("--harness $harness"),
+        .Some(cmd) => cmd.contains("btk") && cmd.contains(" hook ") && cmd.contains("--harness $harness"),
         .None => false,
     }
 }
@@ -464,6 +547,10 @@ fn with_version(root: std.json.Value, style: HookStyle) -> std.json.Value {
 /// Merge BTK's hook entries into an existing config document. Existing user hooks are preserved;
 /// re-running replaces BTK's own entries instead of duplicating them.
 pub fn patch_hooks_text(existing: str, spec: AdapterSpec) -> Result<str, str> {
+    patch_hooks_text_with(existing, spec, "btk".clone())
+}
+
+pub fn patch_hooks_text_with(existing: str, spec: AdapterSpec, btk_bin: str) -> Result<str, str> {
     let parsed = parse_text(existing)
     let root = match parsed {
         .Ok(v) => v,
@@ -482,9 +569,9 @@ pub fn patch_hooks_text(existing: str, spec: AdapterSpec) -> Result<str, str> {
             }
         }
         if spec.style == HookStyle.CursorFlat {
-            kept.push(flat_entry(ev.clone(), spec.id.clone()))
+            kept.push(flat_entry(ev.clone(), spec.id.clone(), btk_bin.clone()))
         } else {
-            kept.push(hook_group(ev.clone(), spec.id.clone(), spec.style))
+            kept.push(hook_group(ev.clone(), spec.id.clone(), spec.style, btk_bin.clone()))
         }
         updated_hooks = put(updated_hooks, ev.clone(), list_value(kept))
     }
@@ -584,11 +671,25 @@ fn raw_empty_object() -> std.json.Value {
     empty_object()
 }
 
+fn plugin_with_btk(template: str, btk_bin: str) -> str {
+    let literal = std.json.encode(btk_bin)
+    let with_const = template.replace(
+        "import { execFileSync } from \"node:child_process\"\n",
+        "import { execFileSync } from \"node:child_process\"\n\nconst BTK_BIN = $literal\n",
+    )
+    with_const.replace("execFileSync(\"btk\",", "execFileSync(BTK_BIN,")
+}
+
 /// The TypeScript plugin opencode loads from its plugins directory. It shapes tool output,
 /// injects memory context, and bridges model requests through the BTK request-hook bridge.
 /// Every BTK call is wrapped and fail-open: a missing binary or malformed reply leaves the
 /// harness's own behaviour untouched.
 pub fn plugin_source() -> str {
+    plugin_source_with("btk".clone())
+}
+
+pub fn plugin_source_with(btk_bin: str) -> str {
+    plugin_with_btk(
     """
 // btk:begin — managed by `btk init`, removed by `btk uninstall`
 import { execFileSync } from "node:child_process"
@@ -710,12 +811,19 @@ export default async function Btk() {
   }
 }
 // btk:end
-"""
+""",
+        btk_bin,
+    )
 }
 
 /// Kilo Code plugin (TS, `@kilocode/plugin` hook names per research/harnesses.md). Path and
 /// plugin API are marked unverified in the corpus.
 pub fn kilo_plugin_source() -> str {
+    kilo_plugin_source_with("btk".clone())
+}
+
+pub fn kilo_plugin_source_with(btk_bin: str) -> str {
+    plugin_with_btk(
     """
 // btk:begin — managed by `btk init`, removed by `btk uninstall`
 import { Plugin } from "@kilocode/plugin"
@@ -750,7 +858,9 @@ export default Plugin.define({
   },
 })
 // btk:end
-"""
+""",
+        btk_bin,
+    )
 }
 
 /// The Cline SDK plugin installed at ~/.cline/plugins/btk.ts. Cline's beforeModel hook can
@@ -758,6 +868,11 @@ export default Plugin.define({
 /// through the hook bridge, and maps edited tool results back. Missing BTK or any error returns
 /// undefined so Cline sends the original request unchanged.
 pub fn cline_plugin_source() -> str {
+    cline_plugin_source_with("btk".clone())
+}
+
+pub fn cline_plugin_source_with(btk_bin: str) -> str {
+    plugin_with_btk(
     """
 // btk:begin — managed by `btk init`, removed by `btk uninstall`
 import { execFileSync } from "node:child_process"
@@ -870,16 +985,22 @@ const plugin: AgentPlugin = {
 export { plugin }
 export default plugin
 // btk:end
-"""
+""",
+        btk_bin,
+    )
 }
 
 pub fn plugin_source_for(id: str) -> str {
+    plugin_source_for_with(id, "btk".clone())
+}
+
+pub fn plugin_source_for_with(id: str, btk_bin: str) -> str {
     if id == "kilo-code" {
-        kilo_plugin_source()
+        kilo_plugin_source_with(btk_bin)
     } else if id == "cline" {
-        cline_plugin_source()
+        cline_plugin_source_with(btk_bin)
     } else {
-        plugin_source()
+        plugin_source_with(btk_bin)
     }
 }
 

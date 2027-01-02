@@ -13,6 +13,15 @@ pub struct FileOp {
 pub struct PlannedWrite {
     pub op: FileOp,
     pub content: str,
+    pub mode: u32 = 0o644u32,
+}
+
+fn settings_preview(detail: str) -> str {
+    "JSON settings: $detail (content omitted)".clone()
+}
+
+fn default_mode(kind: str) -> u32 {
+    if kind == "hooks" { 0o600u32 } else { 0o644u32 }
 }
 
 fn action_for(path: str, content: str) -> str needs { std.sys.Fs } {
@@ -24,15 +33,21 @@ fn action_for(path: str, content: str) -> str needs { std.sys.Fs } {
 
 fn planned(harness: str, path: str, kind: str, content: str, detail: str) -> PlannedWrite needs { std.sys.Fs } {
     let action = action_for(path.clone(), content.clone())
+    let preview_text = if kind == "hooks" {
+        settings_preview(detail.clone())
+    } else {
+        preview(content.clone())
+    }
     PlannedWrite {
         op: FileOp {
             harness: harness.clone(),
             path: path.clone(),
             action: action,
             detail: detail.clone(),
-            preview: preview(content.clone()),
+            preview: preview_text,
         },
         content: content.clone(),
+        mode: default_mode(kind.clone()),
     }
 }
 
@@ -46,6 +61,7 @@ fn error_op(harness: str, path: str, msg: str) -> PlannedWrite {
             preview: "".clone(),
         },
         content: "".clone(),
+        mode: 0u32,
     }
 }
 
@@ -57,11 +73,21 @@ fn events_detail(events: Vec<str>) -> str {
     out
 }
 
-/// Compute every file change `btk init` would make for one harness.
-pub fn plan_install(spec: AdapterSpec, mut plan: Vec<PlannedWrite>) needs { std.sys.Fs } {
+/// Compute every file change `btk init` would make for one harness, resolving the binary used in
+/// generated hooks and plugins from the current environment.
+pub fn plan_install(spec: AdapterSpec, mut plan: Vec<PlannedWrite>) needs { std.sys.Env, std.sys.Fs } {
+    let btk = resolve_btk_binary()
+    plan_install_with(spec, btk, mut plan)
+}
+
+pub fn plan_install_with(spec: AdapterSpec, btk_bin: Option<str>, mut plan: Vec<PlannedWrite>) needs { std.sys.Fs } {
+    let btk = match btk_bin {
+        .Some(path) => path,
+        .None => "btk".clone(),
+    }
     if !spec.settings.is_empty() {
         let existing = read_optional(spec.settings.clone()) ?? "".clone()
-        match patch_hooks_text(existing, spec.clone()) {
+        match patch_hooks_text_with(existing, spec.clone(), btk.clone()) {
             .Ok(text) => plan.push(planned(spec.id.clone(), spec.settings.clone(), "hooks".clone(), text, events_detail(spec.events.clone()))),
             .Err(msg) => plan.push(error_op(spec.id.clone(), spec.settings.clone(), msg)),
         }
@@ -74,7 +100,7 @@ pub fn plan_install(spec: AdapterSpec, mut plan: Vec<PlannedWrite>) needs { std.
     }
     plan.push(planned(spec.id.clone(), spec.skill.clone(), "skill".clone(), SKILL_MD.clone(), "agent skill".clone()))
     if !spec.plugin.is_empty() {
-        plan.push(planned(spec.id.clone(), spec.plugin.clone(), "plugin".clone(), plugin_source_for(spec.id.clone()), "harness tool-result plugin".clone()))
+        plan.push(planned(spec.id.clone(), spec.plugin.clone(), "plugin".clone(), plugin_source_for_with(spec.id.clone(), btk.clone()), "harness tool-result plugin".clone()))
     }
 }
 
@@ -86,13 +112,15 @@ pub fn plan_uninstall(spec: AdapterSpec, mut plan: Vec<PlannedWrite>) needs { st
             .None => plan.push(PlannedWrite {
                 op: FileOp { harness: spec.id.clone(), path: spec.settings.clone(), action: "missing".clone(), detail: "hooks file not present".clone(), preview: "".clone() },
                 content: "".clone(),
+                mode: 0u32,
             }),
             .Some(existing) => match unpatch_hooks_text(existing.clone(), spec.clone()) {
                 .Ok(text) => {
                     let action = if text == existing { "unchanged".clone() } else { "update".clone() }
                     plan.push(PlannedWrite {
-                        op: FileOp { harness: spec.id.clone(), path: spec.settings.clone(), action: action, detail: "remove BTK hook entries".clone(), preview: preview(text.clone()) },
+                        op: FileOp { harness: spec.id.clone(), path: spec.settings.clone(), action: action, detail: "remove BTK hook entries".clone(), preview: settings_preview("remove BTK hook entries".clone()) },
                         content: text,
+                        mode: 0o600u32,
                     })
                 },
                 .Err(msg) => plan.push(error_op(spec.id.clone(), spec.settings.clone(), msg)),
@@ -103,6 +131,7 @@ pub fn plan_uninstall(spec: AdapterSpec, mut plan: Vec<PlannedWrite>) needs { st
         .None => plan.push(PlannedWrite {
             op: FileOp { harness: spec.id.clone(), path: spec.instruction.clone(), action: "missing".clone(), detail: "instruction file not present".clone(), preview: "".clone() },
             content: "".clone(),
+            mode: 0u32,
         }),
         .Some(existing) => match marker_remove(existing.clone()) {
             .Ok(text) => {
@@ -110,16 +139,19 @@ pub fn plan_uninstall(spec: AdapterSpec, mut plan: Vec<PlannedWrite>) needs { st
                     plan.push(PlannedWrite {
                         op: FileOp { harness: spec.id.clone(), path: spec.instruction.clone(), action: "unchanged".clone(), detail: "no BTK block".clone(), preview: "".clone() },
                         content: text,
+                        mode: 0o644u32,
                     })
                 } else if text.trim().is_empty() {
                     plan.push(PlannedWrite {
                         op: FileOp { harness: spec.id.clone(), path: spec.instruction.clone(), action: "remove".clone(), detail: "only the BTK block was left".clone(), preview: "".clone() },
                         content: text,
+                        mode: 0u32,
                     })
                 } else {
                     plan.push(PlannedWrite {
                         op: FileOp { harness: spec.id.clone(), path: spec.instruction.clone(), action: "update".clone(), detail: "strip BTK block".clone(), preview: preview(text.clone()) },
                         content: text,
+                        mode: 0o644u32,
                     })
                 }
             },
@@ -136,6 +168,7 @@ pub fn plan_uninstall(spec: AdapterSpec, mut plan: Vec<PlannedWrite>) needs { st
             preview: "".clone(),
         },
         content: "".clone(),
+        mode: 0u32,
     })
     if !spec.plugin.is_empty() {
         let plugin_present = std.sys.Fs.exists(spec.plugin.clone()) catch { _ => false }
@@ -148,25 +181,61 @@ pub fn plan_uninstall(spec: AdapterSpec, mut plan: Vec<PlannedWrite>) needs { st
                 preview: "".clone(),
             },
             content: "".clone(),
+            mode: 0u32,
         })
     }
 }
 
+@derive(Eq)
+pub struct ApplyFailure {
+    pub index: u64,
+    pub path: str,
+    pub message: str,
+}
+
+pub struct ApplyReport {
+    pub changed: u64,
+    pub failures: Vec<ApplyFailure>,
+}
+
 /// Apply a plan, writing backups before modifying existing files. Returns the number of changed
-/// paths. Every failure is reported through the op result, never a crash.
-pub fn apply_plan(plan: Vec<PlannedWrite>) -> u64 needs { std.sys.Fs } {
+/// paths and every failure with the index of the plan entry that failed.
+pub fn apply_plan_report(plan: Vec<PlannedWrite>) -> ApplyReport needs { std.sys.Fs } {
     let changed = 0u64
+    let failures: Vec<ApplyFailure> = Vec.new()
+    let index = 0u64
     for item in plan {
         let action = item.op.action.clone()
+        let path = item.op.path.clone()
         if action == "create" || action == "update" {
-            match write_backup(item.op.path.clone(), item.content.clone()) {
+            let result = write_backup_mode(path.clone(), item.content.clone(), item.mode)
+            match result {
                 .Ok(true) => changed += 1u64,
-                _ => (),
+                .Ok(false) => (),
+                .Err(msg) => {
+                    let message = msg.clone()
+                    let failed_path = path.clone()
+                    failures.push(ApplyFailure { index: index, path: failed_path, message: message })
+                },
             }
         } else if action == "remove" {
-            remove_file_quiet(item.op.path.clone())
-            changed += 1u64
+            let result = remove_file_checked(path.clone())
+            match result {
+                .Ok(true) => changed += 1u64,
+                .Ok(false) => (),
+                .Err(msg) => {
+                    let message = msg.clone()
+                    let failed_path = path.clone()
+                    failures.push(ApplyFailure { index: index, path: failed_path, message: message })
+                },
+            }
         }
+        index += 1u64
     }
-    changed
+    ApplyReport { changed: changed, failures: failures }
+}
+
+/// Compatibility wrapper returning only the number of changed paths.
+pub fn apply_plan(plan: Vec<PlannedWrite>) -> u64 needs { std.sys.Fs } {
+    apply_plan_report(plan).changed
 }

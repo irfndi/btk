@@ -23,9 +23,41 @@ fn path_present(path: str) -> bool needs { std.sys.Fs } {
     std.sys.Fs.exists(path) catch { _ => false }
 }
 
+fn existing_mode(path: str) -> Option<u32> needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { _ => return .None }
+    .Some((st.mode & 0o777u16).to_u32())
+}
+
+fn write_atomic_with_mode(path: str, content: str, create_mode: u32, exact_mode: Option<u32>) -> Result<(), str> needs { std.sys.Fs } {
+    // Existing files are created owner-only first so their content is never briefly more open than
+    // intended, then set to the exact previous mode after the atomic rename. New files keep the
+    // caller's requested create mode subject to the process umask.
+    let af = std.sys.AtomicFile.create(path, create_mode) catch { _ => return .Err("could not write $path") }
+    af.write_all(std.bytes.of_str(content)) catch {
+        _ => {
+            af.abort()
+            return .Err("could not write $path")
+        }
+    }
+    af.commit() catch { _ => return .Err("could not write $path") }
+    match exact_mode {
+        .Some(mode) => {
+            let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read) catch { _ => return .Err("could not set permissions on $path") }
+            let chmod: Result<(), std.sys.IoError> = try { std.sys.set_file_mode(fd, mode)? }
+            std.sys.Fs.close_quiet(fd)
+            match chmod {
+                .Ok(_) => .Ok(()),
+                .Err(_) => .Err("could not set permissions on $path"),
+            }
+        },
+        .None => .Ok(()),
+    }
+}
+
 /// Write `content` to `path` unless it already holds exactly that. The first modification of an
-/// existing file keeps a `.btk.bak` sibling (never overwritten on later runs).
-pub fn write_backup(path: str, content: str) -> Result<bool, str> needs { std.sys.Fs } {
+/// existing file keeps a `.btk.bak` sibling (never overwritten on later runs), and replacing an
+/// existing file preserves its permission bits. New files use `new_mode`.
+pub fn write_backup_mode(path: str, content: str, new_mode: u32) -> Result<bool, str> needs { std.sys.Fs } {
     let existing = read_optional(path)
     let same = match existing.clone() {
         .Some(e) => e == content,
@@ -34,26 +66,51 @@ pub fn write_backup(path: str, content: str) -> Result<bool, str> needs { std.sy
     if same {
         return .Ok(false)
     }
-    match existing {
-        .Some(_) => {
-            let backup = "$path.btk.bak"
-            if !path_present(backup) {
-                std.sys.Fs.copy_file(path, backup) catch { _ => 0u64 }
+    let existing_perms = existing_mode(path)
+    let had_existing = path_present(path)
+    if had_existing {
+        let backup = "$path.btk.bak"
+        if !path_present(backup) {
+            let copied: Result<u64, std.sys.IoError> = try { std.sys.Fs.copy_file(path, backup)? }
+            match copied {
+                .Ok(_) => (),
+                .Err(_) => return .Err("could not back up $path"),
             }
-        },
-        .None => (),
+        }
     }
     ensure_parent(path)
-    let written: Result<(), std.sys.IoError> = try { std.sys.Fs.write_atomic(path, content)? }
-    match written {
+    let result = match existing_perms {
+        .Some(perms) => write_atomic_with_mode(path, content, 0o600u32, .Some(perms)),
+        .None => write_atomic_with_mode(path, content, new_mode, .None),
+    }
+    match result {
         .Ok(_) => .Ok(true),
-        .Err(_) => .Err("could not write $path"),
+        .Err(msg) => .Err(msg),
+    }
+}
+
+/// Write `content` to `path` unless it already holds exactly that, keeping a backup and preserving
+/// the existing file mode. New files default to 0644.
+pub fn write_backup(path: str, content: str) -> Result<bool, str> needs { std.sys.Fs } {
+    write_backup_mode(path, content, 0o644u32)
+}
+
+pub fn remove_file_checked(path: str) -> Result<bool, str> needs { std.sys.Fs } {
+    let present = std.sys.Fs.exists(path) catch { _ => return .Err("could not check $path") }
+    if !present {
+        return .Ok(false)
+    }
+    let removed: Result<(), std.sys.IoError> = try { std.sys.Fs.remove(path)? }
+    match removed {
+        .Ok(_) => .Ok(true),
+        .Err(_) => .Err("could not remove $path"),
     }
 }
 
 pub fn remove_file_quiet(path: str) needs { std.sys.Fs } {
-    if path_present(path) {
-        std.sys.Fs.remove(path) catch { _ => () }
+    match remove_file_checked(path) {
+        .Ok(_) => (),
+        .Err(_) => (),
     }
 }
 
