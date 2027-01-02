@@ -102,6 +102,16 @@ fn program_index(argv: [str]) -> u64 {
     argv.len()
 }
 
+pub fn command_starts_with(argv: [str], prefix: [str]) -> bool {
+    let at = program_index(argv)
+    if prefix.is_empty() || prefix.len() > argv.len() - at { return false }
+    if base_name(argv[at]) != prefix[0u64] { return false }
+    for i in 1..prefix.len() {
+        if argv[at + i] != prefix[i] { return false }
+    }
+    true
+}
+
 fn nth(argv: [str], idx: u64) -> Option<str> {
     if idx < argv.len() { .Some(argv[idx].clone()) } else { .None }
 }

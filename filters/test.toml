@@ -1,0 +1,5 @@
+name = "test"
+kinds = ["test"]
+drop_blank = true
+drop_prefixes = ['Finished `test` profile ', "RUN  v", "Start at  ", "Duration  "]
+keep_prefixes = ["test result:", "Test Files", "Tests  ", "--- FAIL:", "short test summary info"]

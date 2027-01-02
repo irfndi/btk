@@ -59,6 +59,7 @@ git push origin v0.0.1
 - **`exec`** runs a shell command, classifies its output (tests, builds, lint, git, search,
   listing, docker, net, generic) and prints the same signal with fewer tokens. The child's exit
   code, stderr and signal are preserved; cut output keeps a recall id (`btk exec --recall <id>`).
+  Customize the extra shaping rules with [TOML filter packs](filters/).
 - **`proxy`** is a loopback-only HTTP gateway for Anthropic Messages and OpenAI Chat
   Completions. It edits only the cache-safe suffix after the cache boundary (dedupe, prune, cap
   tool results) and streams pass-through responses unchanged.
