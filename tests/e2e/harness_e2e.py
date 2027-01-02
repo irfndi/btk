@@ -14,7 +14,7 @@ from mock_llm import FINAL, Handler, Server
 
 ROOT = Path(__file__).resolve().parents[2]
 HARNESSES = {"claude": "claude-code", "opencode": "opencode", "codex": "codex"}
-FILES = tuple(f"report-{i:02}.md" for i in range(1, 25)) + ("    report-25.md",)
+FILES = tuple(f"report-{i:02}.md" for i in range(1, 24)) + ("commit deadbeef", "    report-25.md")
 TASKS = {
     "status": ("Inspect git status to identify uncommitted files.", ("git", "status"), (FILES[0],)),
     "history": ("Inspect the last 25 commits, including the files changed in each.",
@@ -136,6 +136,25 @@ def check_log_modes(btk, fixture, env):
     require((raw.returncode, raw.stderr) == (shaped.returncode, shaped.stderr) and raw.returncode != 0,
             "BTK changed git log's error exit or stderr")
     print("ok: git log --stat, --numstat, --name-only, --name-status preserve all filenames", flush=True)
+
+    filters = Path(env["XDG_CONFIG_HOME"]) / "btk" / "filters"
+    filters.mkdir(parents=True)
+    pack = filters / "git-log.toml"
+    pack.write_text('name = "git-log"\nkinds = ["git-log"]\n'
+                    'drop_blank = true\ndrop_contains = ["report-"]\n'
+                    'keep_contains = ["expected output"]\n')
+    cmd = ("git", "log", "-n", "25", "--stat")
+    raw = run(cmd, fixture, env).stdout
+    packed = run([btk, "exec", "--", *cmd], fixture, env).stdout
+    pack.write_text('name = "git-log"\nenabled = false\n')
+    builtin = run([btk, "exec", "--", *cmd], fixture, env).stdout
+    pack.unlink()
+    require("expected output" in packed and "expected output" not in builtin,
+            "git-log pack did not affect the file-stat log")
+    for label, shaped in (("custom pack", packed), ("built-in", builtin)):
+        require(all(name in shaped for name in FILES) and len(shaped) < len(raw),
+                f"{label} did not compact git log while preserving every filename")
+    print("ok: built-in and custom git-log pack shaping preserve file-stat rows", flush=True)
 
 
 @contextmanager

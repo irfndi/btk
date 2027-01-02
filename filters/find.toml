@@ -1,0 +1,4 @@
+name = "find"
+kinds = ["listing"]
+commands = [["find"], ["fd"], ["fdfind"]]
+drop_blank = true

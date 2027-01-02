@@ -1,0 +1,4 @@
+name = "net"
+kinds = ["net"]
+drop_prefixes = ["* ALPN:", "* schannel: disabled automatic use of client certificate"]
+keep_contains = ["alert", "HTTP/"]

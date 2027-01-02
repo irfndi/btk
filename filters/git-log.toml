@@ -1,0 +1,3 @@
+name = "git-log"
+kinds = ["git-log"]
+drop_blank = true

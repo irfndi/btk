@@ -29,15 +29,111 @@ fn already_shaped(lines: Vec<str>) -> bool {
 /// The engine refuses its own answer: anything that is not a bounded, marker-tagged refinement of
 /// the input comes back as the input. This is the fail-open seam the run pipeline calls.
 pub fn fail_open(kind: btk.exec.classify.Kind, input: str, budget: u64) -> str {
-    let out = if kind == .GitLogFiles {
-        shape(kind, input, std.num.max(budget, input.len()))
-    } else {
-        shape(kind, input, budget)
+    let out = shape(kind, input, shaping_budget(kind, input, budget))
+    accept_candidate(kind, input, move out, budget)
+}
+
+pub fn shape_with_packs(
+    kind: btk.exec.classify.Kind, argv: [str], packs: Vec<btk.exec.packs.Pack>,
+    input: str, budget: u64,
+) -> str {
+    if sealed(input) && input.len() <= budget { return input.clone() }
+    let active = Vec.new<u64>()
+    for i in 0..packs.len() {
+        if btk.exec.packs.matches(packs[i], kind, argv) { active.push(i) }
     }
-    if out.len() > budget { return input.clone() }
-    if out.len() > input.len() { return input.clone() }
-    if kind == .GitLogFiles && out.contains(CAP_MARKER) { return input.clone() }
+    let out = pack_candidate(kind, packs, active, input, budget)
+    if out == input || sealed(out) || pack_candidate(kind, packs, active, out, budget) == out {
+        return out
+    }
+    if budget < 6u64 { return "" }
+    let lines = clean_lines(out)
+    let marker = marker_line(lines.len(), lines.len(), budget)
+    if marker.len() <= budget { marker } else { "".clone() }
+}
+
+pub fn fail_open_with_packs(
+    kind: btk.exec.classify.Kind, argv: [str], packs: Vec<btk.exec.packs.Pack>,
+    input: str, budget: u64,
+) -> str {
+    let out = shape_with_packs(kind, argv, packs, input, shaping_budget(kind, input, budget))
+    accept_candidate(kind, input, move out, budget)
+}
+
+fn shaping_budget(kind: btk.exec.classify.Kind, input: str, budget: u64) -> u64 {
+    if kind == .GitLogFiles { std.num.max(budget, input.len()) } else { budget }
+}
+
+fn accept_candidate(kind: btk.exec.classify.Kind, input: str, move out: str, budget: u64) -> str {
+    if out.len() > budget || out.len() > input.len() { return input.clone() }
+    if kind == .GitLogFiles && (out.contains(CAP_MARKER) || out.is_empty()) { return input.clone() }
     out
+}
+
+fn sealed(input: str) -> bool {
+    if input.starts_with("[btk] ") { return true }
+    if !input.contains(CAP_MARKER) { return false }
+    let lines = input.lines()
+    for i in 0..lines.len() {
+        if lines[i].starts_with("[btk] ") && lines[i].contains(CAP_MARKER) { return true }
+    }
+    false
+}
+
+fn diagnostic(line: str) -> bool {
+    let t = std.text.ascii_lower_str(line)
+    t.contains("error") || t.contains("fail") || t.contains("fatal") || t.contains("panic")
+        || t.contains("exception") || t.contains("warning") || t.contains("not found")
+        || t.contains("warn:") || t.contains("warn ") || t.starts_with("test result:")
+}
+
+fn pack_candidate(
+    kind: btk.exec.classify.Kind, packs: Vec<btk.exec.packs.Pack>, active: Vec<u64>,
+    input: str, budget: u64,
+) -> str {
+    if active.is_empty() { return shape(kind, input, budget) }
+    let original = clean_lines(input)
+    if already_shaped(original) { return cap(original, budget) }
+    let file_rows = Vec.new<bool>()
+    if kind == .GitLogFiles {
+        if !git_log_commit(original, 0u64, true) { return cap(original, budget) }
+        file_rows = git_log_file_rows(original)
+    }
+    let lines = Vec.new<str>()
+    let keep = Vec.new<bool>()
+    let removed = 0u64
+    let context: Option<u64> = .None
+    for i in 0..active.len() {
+        if packs[active[i]].max_diff_context is .Some(limit) {
+            context = .Some(std.num.min(context ?? limit, limit))
+        }
+    }
+    for i in 0..original.len() {
+        let line = original[i]
+        let trimmed = line.trim()
+        let kept = diagnostic(trimmed) || is_kept(file_rows, i)
+        let drop = false
+        for j in 0..active.len() {
+            let pack = packs[active[j]]
+            if btk.exec.packs.keeps(pack, trimmed) { kept = true }
+            if btk.exec.packs.drops(pack, trimmed) { drop = true }
+        }
+        let log_boundary = kind == .GitLogFiles && (git_log_commit(original, i, true)
+            || (i > 0u64 && git_log_commit(original, i - 1u64, true)))
+        if drop && !kept && !log_boundary {
+            removed += 1u64
+        } else {
+            lines.push(line.clone())
+            keep.push(kept)
+        }
+    }
+    let filtered = filter_with_keeps(kind, lines, keep, true, context ?? 1u64)
+    let collapsed = collapse(filtered.lines)
+    let noted = with_note(kind, collapsed, removed + filtered.dropped, true)
+    if !collapsed.is_empty() && joined_len(noted) > input.len() && joined_len(collapsed) <= budget {
+        return cap(collapsed, budget)
+    }
+    cap(noted, budget)
 }
 
 /// The one line that says the answer was cut; its presence is what earns a recall pointer.
@@ -133,28 +229,38 @@ fn keep_all(lines: Vec<str>) -> Filtered {
 }
 
 fn filter(kind: btk.exec.classify.Kind, lines: Vec<str>) -> Filtered {
+    filter_with_keeps(kind, lines, Vec.new<bool>(), false, 1u64)
+}
+
+fn is_kept(keep: Vec<bool>, at: u64) -> bool {
+    at < keep.len() && keep[at]
+}
+
+fn filter_with_keeps(kind: btk.exec.classify.Kind, lines: Vec<str>, keep: Vec<bool>, packed: bool,
+    context: u64,
+) -> Filtered {
     match kind {
-        .GitStatus => drop_where(lines, git_status_noise),
-        .GitDiff => git_diff(lines),
-        .GitLog => git_log(lines, false),
-        .GitLogFiles => git_log(lines, true),
-        .Test => drop_where(lines, test_noise),
-        .Build => drop_where(lines, build_noise),
-        .Lint => drop_where(lines, lint_noise),
-        .Search => drop_where(lines, search_noise),
-        .Listing => drop_where(lines, listing_noise),
-        .Docker => drop_where(lines, docker_noise),
-        .Net => drop_where(lines, net_noise),
+        .GitStatus => drop_where(lines, keep, git_status_noise),
+        .GitDiff => git_diff(lines, keep, packed, context),
+        .GitLog => git_log(lines, keep, packed, false),
+        .GitLogFiles => git_log(lines, keep, packed, true),
+        .Test => drop_where(lines, keep, test_noise),
+        .Build => drop_where(lines, keep, build_noise),
+        .Lint => drop_where(lines, keep, lint_noise),
+        .Search => drop_where(lines, keep, search_noise),
+        .Listing => drop_where(lines, keep, listing_noise),
+        .Docker => if packed { drop_where(lines, keep, buildkit_progress) } else { drop_where(lines, keep, docker_noise) },
+        .Net => drop_where(lines, keep, net_noise),
         _ => keep_all(lines),
     }
 }
 
-fn drop_where(lines: Vec<str>, noise: fn(str) -> bool) -> Filtered {
+fn drop_where(lines: Vec<str>, keep: Vec<bool>, noise: fn(str) -> bool) -> Filtered {
     let out = Vec.new<str>()
     let dropped = 0u64
     for i in 0..lines.len() {
         let l = lines[i]
-        if noise(l) {
+        if !is_kept(keep, i) && noise(l) {
             dropped = dropped + 1u64
         } else {
             out.push(l.clone())
@@ -173,10 +279,11 @@ fn git_status_noise(l: str) -> bool {
     false
 }
 
-fn git_diff(lines: Vec<str>) -> Filtered {
+fn git_diff(lines: Vec<str>, keep: Vec<bool>, packed: bool, context: u64) -> Filtered {
     let out = Vec.new<str>()
     let dropped = 0u64
     let context_run = 0u64
+    let hunk = false
     for i in 0..lines.len() {
         let l = lines[i]
         let header = l.starts_with("@@") || l.starts_with("diff --git") || l.starts_with("index ")
@@ -187,52 +294,102 @@ fn git_diff(lines: Vec<str>) -> Filtered {
         if header || body || meta {
             out.push(l.clone())
             context_run = 0u64
+            if l.starts_with("diff --git") { hunk = false }
+            if l.starts_with("@@") { hunk = true }
+        } else if is_kept(keep, i) || (packed && (!hunk || !l.starts_with(" "))) {
+            out.push(l.clone())
         } else if l.trim().is_empty() {
             dropped = dropped + 1u64
         } else {
             context_run = context_run + 1u64
-            if context_run <= 1u64 { out.push(l.clone()) } else { dropped = dropped + 1u64 }
+            if context_run <= context { out.push(l.clone()) } else { dropped = dropped + 1u64 }
         }
     }
     Filtered { lines: out, dropped: dropped }
 }
 
-fn git_log(lines: Vec<str>, keep_files: bool) -> Filtered {
+fn git_log_header(line: str) -> bool {
+    line.starts_with("Author:") || line.starts_with("AuthorDate:") || line.starts_with("Date:")
+        || line.starts_with("Merge:") || line.starts_with("Commit:") || line.starts_with("CommitDate:")
+}
+
+fn git_log_commit(lines: Vec<str>, at: u64, keep_files: bool) -> bool {
+    if at >= lines.len() { return false }
+    let line = lines[at]
+    if !line.starts_with("commit ") { return false }
+    if !keep_files { return true }
+    if at + 1u64 >= lines.len() { return false }
+    let next = lines[at + 1u64]
+    if !git_log_header(next) && !next.starts_with("tree ") { return false }
+    let rest = line[7u64..line.len()]
+    let end = rest.find(" ") ?? rest.len()
+    if end < 4u64 || end > 64u64 { return false }
+    for i in 0..end {
+        let c = rest.byte(i)
+        if (c < 48u8 || c > 57u8) && (c < 97u8 || c > 102u8) { return false }
+    }
+    end == rest.len() || rest[end..rest.len()].starts_with(" (")
+}
+
+fn git_log_file_rows(lines: Vec<str>) -> Vec<bool> {
+    let rows = Vec.new<bool>()
+    let message = false
+    let files = false
+    for i in 0..lines.len() {
+        let line = lines[i]
+        if git_log_commit(lines, i, true) {
+            message = false
+            files = false
+        } else if !files {
+            if line.is_empty() && message {
+                files = true
+            } else if line.starts_with("    ") {
+                message = true
+            } else if !line.is_empty() && !git_log_header(line) {
+                files = true
+            }
+        }
+        rows.push(files && !line.is_empty())
+    }
+    rows
+}
+
+fn git_log(lines: Vec<str>, keep: Vec<bool>, packed: bool, keep_files: bool) -> Filtered {
+    if (packed || keep_files) && !git_log_commit(lines, 0u64, keep_files) {
+        return keep_all(lines)
+    }
+    let file_rows = if keep_files && !packed { git_log_file_rows(lines) } else { Vec.new<bool>() }
     let out = Vec.new<str>()
     let dropped = 0u64
     let pending = ""
     let awaiting = false
-    let seen_commit = false
-    let file_section = false
     for i in 0..lines.len() {
         let l = lines[i]
-        if l.starts_with("commit ") {
-            seen_commit = true
+        if git_log_commit(lines, i, keep_files) {
             pending = short_sha(l)
             awaiting = true
-            file_section = false
-            dropped = dropped + 1u64
+            if is_kept(keep, i) { out.push(l.clone()) } else { dropped = dropped + 1u64 }
+        } else if is_kept(file_rows, i) {
+            if awaiting { out.push(pending.clone()) }
+            out.push(l.clone())
+            awaiting = false
         } else if awaiting && !l.trim().is_empty() && !l.starts_with("Author:") && !l.starts_with("Date:")
-            && !l.starts_with("Merge:") && !l.starts_with("AuthorDate:") {
-            if keep_files && !l.starts_with("    ") {
+            && !l.starts_with("Merge:") && !l.starts_with("AuthorDate:")
+            && !((packed || keep_files) && git_log_header(l)) {
+            if is_kept(keep, i) {
                 out.push(pending.clone())
                 out.push(l.clone())
-                file_section = true
             } else {
                 out.push("$pending ${l.trim()}")
                 dropped = dropped + 1u64
             }
             awaiting = false
-        } else if keep_files && !awaiting && l.is_empty() {
-            file_section = true
-            dropped = dropped + 1u64
-        } else if keep_files && file_section && !l.is_empty() {
+        } else if is_kept(keep, i) || (packed && !keep_files && l.starts_with("    ") && !l.trim().is_empty()) {
             out.push(l.clone())
         } else {
             dropped = dropped + 1u64
         }
     }
-    if keep_files && !seen_commit { return keep_all(lines) }
     if awaiting && !pending.is_empty() { out.push(pending.clone()) }
     Filtered { lines: out, dropped: dropped }
 }
@@ -318,6 +475,29 @@ fn docker_noise(l: str) -> bool {
     false
 }
 
+fn buildkit_progress(line: str) -> bool {
+    let t = line.trim()
+    if !t.starts_with("#") { return false }
+    let at = 1u64
+    while at < t.len() && t.byte(at) >= 48u8 && t.byte(at) <= 57u8 { at += 1u64 }
+    if at == 1u64 || at == t.len() || t.byte(at) != 32u8 { return false }
+    let step = t[at + 1u64..t.len()]
+    if step.starts_with("DONE ") || step == "CACHED" || step == "CANCELED"
+        || step.starts_with("building with ") || step.starts_with("transferring ")
+        || step.starts_with("resolve ") || step.starts_with("extracting ")
+        || step.starts_with("exporting ") || step.starts_with("[internal] ")
+        || step.starts_with("[") && step.contains("] ") {
+        return true
+    }
+    let timestamp = step.find(" ") ?? 0u64
+    if timestamp == 0u64 { return false }
+    for i in 0..timestamp {
+        let b = step.byte(i)
+        if b != 46u8 && (b < 48u8 || b > 57u8) { return false }
+    }
+    step[timestamp + 1u64..step.len()].starts_with("npm http fetch GET 200 ")
+}
+
 fn net_noise(l: str) -> bool {
     let t = l.trim()
     if t.starts_with("* Trying ") || t.starts_with("* Connected ") || t.starts_with("* Connection #") { return true }
@@ -326,15 +506,19 @@ fn net_noise(l: str) -> bool {
 
 // ---------------------------------------------------------------- note + cap
 
-fn with_note(kind: btk.exec.classify.Kind, lines: Vec<str>, dropped: u64) -> Vec<str> {
+fn with_note(kind: btk.exec.classify.Kind, lines: Vec<str>, dropped: u64, compact: bool = false) -> Vec<str> {
     if dropped == 0u64 { return lines.clone() }
     let out = Vec.new<str>()
     let s = "".clone()
     s.push("[btk] ")
     std.text.push_u64(mut s, dropped)
-    s.push(" noise lines dropped (")
-    s.push(btk.exec.classify.name(kind))
-    s.push(")")
+    if compact {
+        s.push(" lines dropped")
+    } else {
+        s.push(" noise lines dropped (")
+        s.push(btk.exec.classify.name(kind))
+        s.push(")")
+    }
     out.push(s)
     for i in 0..lines.len() { out.push(lines[i].clone()) }
     out
@@ -349,16 +533,19 @@ fn joined_len(lines: Vec<str>) -> u64 {
     n
 }
 
-/// Head and tail over budget: keep what fits from both ends and say exactly how many lines went.
+/// Head and tail over budget: keep whole lines that fit from both ends, state exactly how many
+/// went, and never cut a line in half. The marker is emitted at every budget it fits in; when even
+/// the marker cannot fit, the answer is empty rather than a silent mid-line cut.
 fn cap(lines: Vec<str>, budget: u64) -> str {
     let total = joined_len(lines)
     if total <= budget { return std.text.join(lines, "\n") }
-    let reserve = 160u64
-    if budget <= reserve + 32u64 { return clamp_bytes(std.text.join(lines, "\n"), budget) }
-    let usable = budget - reserve
+    let k = lines.len()
+    let marker_upper = marker_line(k, k, budget)
+    let marker_len = marker_upper.len()
+    if budget < marker_len { return "".clone() }
+    let usable = budget - marker_len
     let head_cap = usable / 2u64
     let tail_cap = usable - head_cap
-    let k = lines.len()
     let head_n = 0u64
     let used = 0u64
     let go = true
@@ -377,10 +564,9 @@ fn cap(lines: Vec<str>, budget: u64) -> str {
     let dropped = k - head_n - tail_n
     let out = Vec.new<str>()
     for i in 0..head_n { out.push(lines[i].clone()) }
-    let marker = marker_line(dropped, k, budget)
-    out.push(marker)
+    out.push(marker_line(dropped, k, budget))
     for i in 0..tail_n { out.push(lines[k - tail_n + i].clone()) }
-    clamp_bytes(std.text.join(out, "\n"), budget)
+    std.text.join(out, "\n")
 }
 
 fn marker_line(dropped: u64, total: u64, budget: u64) -> str {
@@ -392,11 +578,4 @@ fn marker_line(dropped: u64, total: u64, budget: u64) -> str {
     std.text.push_u64(mut s, budget)
     s.push(" bytes)")
     s
-}
-
-fn clamp_bytes(s: str, budget: u64) -> str {
-    if s.len() <= budget { return s.clone() }
-    let i = budget
-    while i > 0u64 && !s.is_char_boundary(i) { i = i - 1u64 }
-    s[0u64..i].clone()
 }

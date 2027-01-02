@@ -1,0 +1,57 @@
+
+ RUN  v3.1.1 /workspace/dashboard
+
+ ✓ src/parse.test.ts > parse > with empty input 1ms
+ ✓ src/resolve.test.ts > resolve > with compact output 2ms
+ ✓ src/load.test.ts > load > ignores unknown fields 3ms
+ ✓ src/serialize.test.ts > serialize > with nested values 4ms
+ ✓ src/validate.test.ts > validate > preserves order 5ms
+ ✓ src/normalize.test.ts > normalize > round trips 6ms
+ ✓ src/snapshot.test.ts > snapshot > with optional metadata 1ms
+ ✓ src/merge.test.ts > merge > with unicode paths 2ms
+ ✓ src/compute.test.ts > compute > with empty input 3ms
+ ✓ src/compare.test.ts > compare > with compact output 4ms
+ ✓ src/format.test.ts > format > ignores unknown fields 5ms
+ ✓ src/convert.test.ts > convert > with nested values 6ms
+ ✓ src/read.test.ts > read > preserves order 1ms
+ ✓ src/write.test.ts > write > round trips 2ms
+ ✓ src/render.test.ts > render > with optional metadata 3ms
+ ✓ src/query.test.ts > query > with unicode paths 4ms
+ ✓ src/prepare.test.ts > prepare > with empty input 5ms
+ ✓ src/refresh.test.ts > refresh > with compact output 6ms
+ ✓ src/inspect.test.ts > inspect > ignores unknown fields 1ms
+ ✓ src/scan.test.ts > scan > with nested values 2ms
+ ✓ src/restore.test.ts > restore > preserves order 3ms
+ ✓ src/verify.test.ts > verify > round trips 4ms
+ ✓ src/collect.test.ts > collect > with optional metadata 5ms
+ ✓ src/remove.test.ts > remove > with unicode paths 6ms
+ ✓ src/update.test.ts > update > with empty input 1ms
+ ✓ src/cache.test.ts > cache > with compact output 2ms
+ ✓ src/index.test.ts > index > ignores unknown fields 3ms
+ ❯ src/cache.test.ts (2 tests | 1 failed) 12ms
+   × cache > preserves expiry 8ms
+     → expected 3600 to be 1800 // Object.is equality
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/cache.test.ts > cache > preserves expiry
+AssertionError: expected 3600 to be 1800 // Object.is equality
+
+- Expected
++ Received
+
+- 1800
++ 3600
+
+ ❯ src/cache.test.ts:18:32
+     16|   cache.restore({ expiry: 1800 });
+     17|
+     18|   expect(cache.expiry).toBe(1800);
+       |                                ^
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+
+ Test Files  1 failed | 27 passed (28)
+      Tests  1 failed | 28 passed (29)
+   Start at  09:42:02
+   Duration  2.82s (transform 610ms, setup 0ms, collect 777ms, tests 106ms)

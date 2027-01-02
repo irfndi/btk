@@ -1,0 +1,320 @@
+namespace btk.exec.packs
+
+@derive(Eq, Show)
+pub enum PackError {
+    Malformed { path: str, msg: str },
+}
+
+pub struct Pack {
+    pub name: str,
+    pub enabled: bool,
+    pub kinds: Vec<btk.exec.classify.Kind>,
+    pub commands: Vec<Vec<str>>,
+    pub drop_prefixes: Vec<str>,
+    pub drop_contains: Vec<str>,
+    pub drop_suffixes: Vec<str>,
+    pub keep_prefixes: Vec<str>,
+    pub keep_contains: Vec<str>,
+    pub drop_blank: bool,
+    pub drop_dividers: bool,
+    pub drop_pytest_passes: bool,
+    pub max_diff_context: Option<u64>,
+}
+
+fn invalid(path: str, msg: str) -> PackError {
+    PackError.Malformed { path: path.clone(), msg: msg.clone() }
+}
+
+fn flag(root: toml.Value, key: str, default_value: bool, path: str) -> bool fails { PackError } {
+    match root.get(key) {
+        .None => default_value,
+        .Some(toml.Value.Bool { v }) => v,
+        _ => fail invalid(path, "$key must be a boolean"),
+    }
+}
+
+fn nonnegative(root: toml.Value, key: str, path: str) -> Option<u64> fails { PackError } {
+    match root.get(key) {
+        .None => .None,
+        .Some(toml.Value.Int { v }) => {
+            if v < 0i64 { fail invalid(path, "$key must be nonnegative") }
+            .Some(v.to_u64())
+        },
+        _ => fail invalid(path, "$key must be an integer"),
+    }
+}
+
+fn array(root: toml.Value, key: str, path: str) -> Vec<toml.Value> fails { PackError } {
+    match root.get(key) {
+        .None => Vec.new<toml.Value>(),
+        .Some(_) => match root.get_array(key) {
+            .Some(items) => items,
+            .None => fail invalid(path, "$key must be an array"),
+        },
+    }
+}
+
+fn strings(items: Vec<toml.Value>, key: str, path: str) -> Vec<str> fails { PackError } {
+    let out = Vec.new<str>()
+    for i in 0..items.len() {
+        if items[i] is toml.Value.Str { v } {
+            if v.trim().is_empty() { fail invalid(path, "$key cannot contain an empty string") }
+            out.push(v.clone())
+        } else {
+            fail invalid(path, "$key must contain only strings")
+        }
+    }
+    out
+}
+
+pub fn parse(text: str, path: str) -> Pack fails { PackError } {
+    let root = try { toml.parse(text)? } catch {
+        toml.Error { line, col, msg } => fail invalid(path, "line $line, column $col: $msg"),
+    }
+    let name = root.get_str("name") ?? ""
+    if name.trim().is_empty() || name != name.trim() {
+        fail invalid(path, "name must be a nonempty string without surrounding whitespace")
+    }
+    let enabled = flag(root, "enabled", true, path)?
+    let kind_names = strings(array(root, "kinds", path)?, "kinds", path)?
+    let kinds = Vec.new<btk.exec.classify.Kind>()
+    for i in 0..kind_names.len() {
+        match btk.exec.classify.parse(kind_names[i]) {
+            .Some(kind) => kinds.push(kind),
+            .None => fail invalid(path, "unknown kind '${kind_names[i]}'"),
+        }
+    }
+    let prefixes = array(root, "commands", path)?
+    let commands = Vec.new<Vec<str>>()
+    for i in 0..prefixes.len() {
+        if prefixes[i] is toml.Value.Array { items } {
+            let prefix = strings(items, "commands", path)?
+            if prefix.is_empty() { fail invalid(path, "command prefixes cannot be empty") }
+            commands.push(prefix)
+        } else {
+            fail invalid(path, "commands must be an array of argv prefixes")
+        }
+    }
+    if enabled && kinds.is_empty() && commands.is_empty() {
+        fail invalid(path, "an enabled pack needs at least one kind or command prefix")
+    }
+    Pack {
+        name,
+        enabled,
+        kinds,
+        commands,
+        drop_prefixes: strings(array(root, "drop_prefixes", path)?, "drop_prefixes", path)?,
+        drop_contains: strings(array(root, "drop_contains", path)?, "drop_contains", path)?,
+        drop_suffixes: strings(array(root, "drop_suffixes", path)?, "drop_suffixes", path)?,
+        keep_prefixes: strings(array(root, "keep_prefixes", path)?, "keep_prefixes", path)?,
+        keep_contains: strings(array(root, "keep_contains", path)?, "keep_contains", path)?,
+        drop_blank: flag(root, "drop_blank", false, path)?,
+        drop_dividers: flag(root, "drop_dividers", false, path)?,
+        drop_pytest_passes: flag(root, "drop_pytest_passes", false, path)?,
+        max_diff_context: nonnegative(root, "max_diff_context", path)?,
+    }
+}
+
+pub fn matches(pack: Pack, kind: btk.exec.classify.Kind, argv: [str]) -> bool {
+    if !pack.enabled { return false }
+    if !pack.kinds.is_empty() {
+        let found = false
+        for i in 0..pack.kinds.len() {
+            let configured = pack.kinds[i]
+            if configured == kind || (configured == .GitLog && kind == .GitLogFiles) {
+                found = true
+                break
+            }
+        }
+        if !found { return false }
+    }
+    if pack.commands.is_empty() { return true }
+    for i in 0..pack.commands.len() {
+        if btk.exec.classify.command_starts_with(argv, pack.commands[i]) { return true }
+    }
+    false
+}
+
+fn starts_with(line: str, patterns: Vec<str>) -> bool {
+    for i in 0..patterns.len() {
+        if line.starts_with(patterns[i]) { return true }
+    }
+    false
+}
+
+fn contains(line: str, patterns: Vec<str>) -> bool {
+    for i in 0..patterns.len() {
+        if line.contains(patterns[i]) { return true }
+    }
+    false
+}
+
+pub fn keeps(pack: Pack, line: str) -> bool {
+    starts_with(line, pack.keep_prefixes) || contains(line, pack.keep_contains)
+}
+
+fn divider(line: str) -> bool {
+    if line.len() < 3u64 { return false }
+    for glyph in ["-", "=", "_", "⎯", "─"] {
+        if !line.starts_with(glyph) || line.len() < 3u64 * glyph.len() { continue }
+        let at = glyph.len()
+        while at < line.len() && line[at..line.len()].starts_with(glyph) {
+            at += glyph.len()
+        }
+        return at == line.len()
+    }
+    false
+}
+
+fn pytest_pass(line: str) -> bool {
+    let split = line.find(" ") ?? line.len()
+    if split == line.len() || !line[0u64..split].contains(".py::") { return false }
+    let status = line[split + 1u64..line.len()].trim()
+    if !status.starts_with("PASSED ") || !status.ends_with("%]") { return false }
+    let pct = status[7u64..status.len()].trim()
+    if !pct.starts_with("[") || pct.len() < 4u64 { return false }
+    for i in 1..pct.len() - 2u64 {
+        let b = pct.byte(i)
+        if b < 48u8 || b > 57u8 { return false }
+    }
+    true
+}
+
+pub fn drops(pack: Pack, line: str) -> bool {
+    if (pack.drop_blank && line.is_empty()) || (pack.drop_dividers && divider(line))
+        || (pack.drop_pytest_passes && pytest_pass(line))
+        || starts_with(line, pack.drop_prefixes) || contains(line, pack.drop_contains) { return true }
+    for i in 0..pack.drop_suffixes.len() {
+        if line.ends_with(pack.drop_suffixes[i]) { return true }
+    }
+    false
+}
+
+pub fn builtins() -> Vec<Pack> {
+    let out = Vec.new<Pack>()
+    let docs = [
+        ("git-status.toml", r#"name = "git-status"
+kinds = ["git-status"]
+drop_blank = true
+drop_prefixes = ['(use "git ', "It took ", "it took ", "See 'git help status'"]
+keep_prefixes = ["On branch ", "HEAD detached", "Changes ", "Untracked files:", "Unmerged paths:", "Your branch is ahead", "Your branch is behind"]
+"#),
+        ("git-diff.toml", r#"name = "git-diff"
+kinds = ["git-diff"]
+max_diff_context = 0
+keep_prefixes = ["diff --git ", "@@", "Binary files"]
+"#),
+        ("git-log.toml", r#"name = "git-log"
+kinds = ["git-log"]
+drop_blank = true
+"#),
+        ("test.toml", r#"name = "test"
+kinds = ["test"]
+drop_blank = true
+drop_dividers = true
+drop_prefixes = ['Finished `test` profile ', "RUN  v", "Start at  ", "Duration  ", "Running unittests ", "Time: "]
+keep_prefixes = ["test result:", "Test Files", "Tests  ", "--- FAIL:", "short test summary info"]
+"#),
+        ("build.toml", r#"name = "build"
+kinds = ["build"]
+drop_blank = true
+drop_prefixes = ["npm notice ", "Building ", "Bundling "]
+keep_contains = ["error TS"]
+"#),
+        ("lint.toml", r#"name = "lint"
+kinds = ["lint"]
+drop_blank = true
+drop_prefixes = ["Linting ", "Checking formatting", "eslint:", 'level=info msg="[config_reader]', 'level=info msg="[runner]']
+"#),
+        ("search.toml", r#"name = "search"
+kinds = ["search"]
+drop_blank = true
+"#),
+        ("listing.toml", r#"name = "listing"
+kinds = ["listing"]
+commands = [["ls"], ["ll"], ["dir"]]
+drop_prefixes = ["total "]
+"#),
+        ("find.toml", r#"name = "find"
+kinds = ["listing"]
+commands = [["find"], ["fd"], ["fdfind"]]
+drop_blank = true
+"#),
+        ("docker.toml", r#"name = "docker"
+kinds = ["docker"]
+drop_blank = true
+drop_dividers = true
+keep_contains = ["ERROR:", " WARN ", " not found"]
+"#),
+        ("net.toml", r#"name = "net"
+kinds = ["net"]
+drop_prefixes = ["* ALPN:", "* schannel: disabled automatic use of client certificate"]
+keep_contains = ["alert", "HTTP/"]
+"#),
+        ("go-test.toml", r#"name = "go-test"
+kinds = ["test"]
+commands = [["go", "test"]]
+drop_prefixes = ["=== RUN   ", "=== PAUSE ", "=== CONT  ", "--- PASS: "]
+"#),
+        ("pytest.toml", r#"name = "pytest"
+kinds = ["test"]
+commands = [["pytest"], ["py.test"], ["python", "-m", "pytest"], ["python3", "-m", "pytest"]]
+drop_prefixes = ["platform ", "rootdir: ", "configfile: ", "plugins: ", "asyncio: mode=", "collecting ... collected "]
+drop_contains = [" test session starts "]
+drop_pytest_passes = true
+keep_prefixes = ["E ", "> ", "assert ", "Captured "]
+"#),
+        ("npm.toml", r#"name = "npm"
+kinds = ["build"]
+commands = [["npm"], ["pnpm"]]
+drop_prefixes = ["npm info using ", "npm info ok", "npm verbose cli ", "npm verbose title ", "npm verbose argv ", "npm verbose cwd ", "npm verbose exit 0", "npm http fetch GET 200 ", "npm http fetch GET 304 ", "Progress: resolved "]
+keep_contains = ["vulnerabilit"]
+"#),
+    ]
+    for i in 0..docs.len() {
+        let (path, text) = docs[i]
+        let pack = parse(text, path) catch { _ => continue }
+        out.push(pack)
+    }
+    out
+}
+
+fn replace(mut packs: Vec<Pack>, move pack: Pack) {
+    for i in 0..packs.len() {
+        if packs[i].name == pack.name {
+            packs[i] = pack
+            return
+        }
+    }
+    packs.push(pack)
+}
+
+fn read(path: str) -> Option<Pack> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_regular_bounded(path, 65536u64) catch { _ => return .None }
+    let decoded = text.to_str() catch { _ => return .None }
+    let pack = parse(decoded, path) catch { _ => return .None }
+    .Some(pack)
+}
+
+fn overlay(mut packs: Vec<Pack>, dir: str) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) catch { _ => return }
+    let names = Vec.new<str>()
+    for i in 0..entries.len() {
+        let name = entries[i].name
+        if name.ends_with(".toml") { names.push(name.clone()) }
+    }
+    names.sort()
+    for i in 0..names.len() {
+        let path = std.path.join(dir, names[i])
+        if read(path) is .Some(pack) { replace(mut packs, pack) }
+    }
+}
+
+pub fn load() -> Vec<Pack> needs { std.sys.Fs, std.sys.Env } {
+    let packs = builtins()
+    let config = btk.core.paths.resolve().config_file
+    let root = std.path.parent(config) catch { _ => "." }
+    overlay(mut packs, std.path.join(root, "filters"))
+    overlay(mut packs, ".btk/filters")
+    packs
+}

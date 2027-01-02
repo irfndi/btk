@@ -1,0 +1,5 @@
+name = "build"
+kinds = ["build"]
+drop_blank = true
+drop_prefixes = ["npm notice ", "Building ", "Bundling "]
+keep_contains = ["error TS"]

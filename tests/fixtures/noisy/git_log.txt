@@ -1,0 +1,107 @@
+commit 4c8df913cf93d2b768a1c0e7930df3128b37ab920
+Author: Alex Miller <alex@example.com>
+Date:   Fri May 23 09:14:37 2025 +0000
+
+    fix: preserve expiry on restore
+
+commit 5098da84cf93d2b768a1c0e7930df3128b37ab921
+Author: Jules Rivera <jules@example.com>
+Date:   Thu May 22 09:14:37 2025 +0000
+
+    refactor: move cache settings into the runtime
+
+commit 54a3bbf5cf93d2b768a1c0e7930df3128b37ab922
+Author: Taylor Chen <taylor@example.com>
+Date:   Wed May 21 09:14:37 2025 +0000
+
+    test: cover nested checkpoint data
+
+commit 58ae9d66cf93d2b768a1c0e7930df3128b37ab923
+Author: Alex Miller <alex@example.com>
+Date:   Tue May 20 09:14:37 2025 +0000
+
+    docs: add cache recovery examples
+
+commit 5cb97ed7cf93d2b768a1c0e7930df3128b37ab924
+Author: Jules Rivera <jules@example.com>
+Date:   Mon May 19 09:14:37 2025 +0000
+
+    feat: report cache hits by workspace
+
+commit 60c46048cf93d2b768a1c0e7930df3128b37ab925
+Author: Taylor Chen <taylor@example.com>
+Date:   Sun May 18 09:14:37 2025 +0000
+
+    chore: tidy dependencies
+
+commit 64cf41b9cf93d2b768a1c0e7930df3128b37ab926
+Author: Alex Miller <alex@example.com>
+Date:   Sat May 17 09:14:37 2025 +0000
+
+    fix: handle concurrent checkpoint reads
+
+commit 68da232acf93d2b768a1c0e7930df3128b37ab927
+Author: Jules Rivera <jules@example.com>
+Date:   Fri May 16 09:14:37 2025 +0000
+
+    test: cover expired records
+
+commit 6ce5049bcf93d2b768a1c0e7930df3128b37ab928
+Author: Taylor Chen <taylor@example.com>
+Date:   Thu May 15 09:14:37 2025 +0000
+
+    refactor: extract report serializer
+
+commit 70efe60ccf93d2b768a1c0e7930df3128b37ab929
+Author: Alex Miller <alex@example.com>
+Date:   Wed May 14 09:14:37 2025 +0000
+
+    ci: add macOS build
+
+commit 74fac77dcf93d2b768a1c0e7930df3128b37ab920
+Author: Jules Rivera <jules@example.com>
+Date:   Tue May 13 09:14:37 2025 +0000
+
+    fix: report unusable cache path
+
+commit 7905a8eecf93d2b768a1c0e7930df3128b37ab921
+Author: Taylor Chen <taylor@example.com>
+Date:   Mon May 12 09:14:37 2025 +0000
+
+    feat: expose cached response age
+
+commit 7d108a5fcf93d2b768a1c0e7930df3128b37ab922
+Author: Alex Miller <alex@example.com>
+Date:   Sun May 11 09:14:37 2025 +0000
+
+    test: preserve merge order
+
+commit 811b6bd0cf93d2b768a1c0e7930df3128b37ab923
+Author: Jules Rivera <jules@example.com>
+Date:   Sat May 10 09:14:37 2025 +0000
+
+    docs: update settings example
+
+commit 85264d41cf93d2b768a1c0e7930df3128b37ab924
+Author: Taylor Chen <taylor@example.com>
+Date:   Fri May 9 09:14:37 2025 +0000
+
+    perf: avoid rereading a checkpoint
+
+commit 89312eb2cf93d2b768a1c0e7930df3128b37ab925
+Author: Alex Miller <alex@example.com>
+Date:   Thu May 8 09:14:37 2025 +0000
+
+    refactor: share test fixtures
+
+commit 8d3c1023cf93d2b768a1c0e7930df3128b37ab926
+Author: Jules Rivera <jules@example.com>
+Date:   Wed May 7 09:14:37 2025 +0000
+
+    feat: configure the reporting namespace
+
+commit 9146f194cf93d2b768a1c0e7930df3128b37ab927
+Author: Taylor Chen <taylor@example.com>
+Date:   Tue May 6 09:14:37 2025 +0000
+
+    test: cover default profile

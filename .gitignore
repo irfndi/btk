@@ -1,4 +1,5 @@
 .blood/
+/node_modules/
 /dist/
 /btk
 *.exe

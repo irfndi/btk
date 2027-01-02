@@ -30,6 +30,8 @@ Toolchain pin: `lean-toolchain` (`leanprover/lean4:v4.12.0`).
 | `verify.memory_merge_determinism` | `BTK/Memory.lean` | `pick_comm`, `merge_comm` | Memory merge is commutative: merging two stores in either order records the same conflict winners. |
 | `verify.memory_merge_determinism` | `BTK/Memory.lean` | `pick_idem`, `merge_idem` | Merge is idempotent: re-applying the same store (retry, replay, duplicate hook delivery) does not change the result. |
 | `verify.memory_merge_determinism` | `BTK/Memory.lean` | `pick_assoc`, `merge_assoc` | Merge is associative, so conflict resolution is genuinely order-independent across writers. Conflict rule: highest Lamport stamp wins, equal stamps break the tie by payload (`Entry.wins`), a total deterministic order. |
+| Adapter hooks | `BTK/Adapters.lean` | `init_preserves_user`, `init_idempotent`, `uninstall_preserves_user`, `uninstall_idempotent`, `uninstall_init_clean` | Rewriting one managed hook list keeps user entries in order, is safe to repeat, and install followed by uninstall restores a clean list. |
+| Defect reporting | `BTK/Report.lean` | `rate_cap_preserved`, `at_most_once`, `redact_idempotent` | Serial admission never exceeds a fixed daily cap or accepts a recorded fingerprint again. Redacting preclassified tokens twice has the same result as redacting them once. |
 
 ## Model notes
 
@@ -45,3 +47,9 @@ Toolchain pin: `lean-toolchain` (`leanprover/lean4:v4.12.0`).
 - **Memory** (`BTK/Memory.lean`): entries are `{ stamp, value }`; `pick` resolves a conflict by
   the total order `(stamp, value)`; `Memory` is a `Nat → Entry` map and `merge` is pointwise
   `pick`, matching a Blood `Map<str, Entry>`.
+- **Adapters** (`BTK/Adapters.lean`): each entry of a single managed event is classified as
+  entirely user-owned or BTK-owned. The model does not cover JSON formatting, metadata,
+  classification of mixed groups, or filesystem writes.
+- **Report** (`BTK/Report.lean`): one admitted attempt consumes a daily slot and remembers its
+  fingerprint across day changes. The model does not prove atomic admission for concurrent
+  callers or the recognition of secrets in raw text.

@@ -109,6 +109,98 @@ test "cache-safe editor leaves pre-boundary tool results untouched and edits the
     assert proxy_json_valid(result.output)
 }
 
+test "Anthropic breakpoint injection preserves the original prefix and honors the limit" (seed: u64, mut random: std.Tape) {
+    let existing = random.bool()
+    let marker = if existing { "\"cache_control\":{\"type\":\"ephemeral\"}" } else { "" }
+    let tool_name = std.json.encode(proxy_mk_text(mut random))
+    let body = "{\"tools\":[{$marker},{\"name\":$tool_name}],\"system\":[{ }],\"messages\":[{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"history\"}]},{\"role\":\"user\",\"content\":\"next\"}]}"
+    let max_count = random.uint_span(0u64, 6u64)
+    let cfg = btk.proxy.editor.EditConfig { max_cache_breakpoints: max_count }
+    let untouched = btk.proxy.editor.edit_request(body, "anthropic", btk.proxy.editor.EditConfig { enabled: false })
+    let result = btk.proxy.editor.edit_request(body, "anthropic", cfg)
+    assert result.boundary == untouched.boundary
+    assert result.output.len() >= untouched.boundary
+    assert result.output[0u64..untouched.boundary] == body[0u64..untouched.boundary]
+    assert proxy_json_valid(result.output)
+    let Some(doc) = btk.proxy.json.parse(result.output) else {
+        assert false
+        return
+    }
+    let prior = if existing { 1u64 } else { 0u64 }
+    let slots = if max_count > prior { max_count - prior } else { 0u64 }
+    let eligible = if existing { 2u64 } else { 3u64 }
+    let expected = if slots < eligible { slots } else { eligible }
+    assert result.breakpoints_added == expected
+    assert btk.proxy.json.count_marked(result.output, doc, doc.root, "cache_control") == prior + expected
+    assert result.edited == (expected > 0u64)
+}
+
+test "Anthropic adds no cache breakpoint to a deferred tool" {
+    let body = "{\"tools\":[{\"name\":\"search\",\"defer_loading\":true}],\"system\":[{\"type\":\"text\",\"text\":\"instructions\"}]}"
+    let result = btk.proxy.editor.edit_request(body, "anthropic", btk.proxy.editor.default_config())
+    assert result.breakpoints_added == 1u64
+    assert result.output.contains("\"defer_loading\":true}")
+    assert result.output.contains("\"text\":\"instructions\",\"cache_control\"")
+}
+
+test "Anthropic leaves tool breakpoints alone when a system block specifies a longer TTL" {
+    let body = "{\"system\":[{\"type\":\"text\",\"text\":\"instructions\",\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"1h\"}}],\"tools\":[{\"name\":\"search\"}]}"
+    let result = btk.proxy.editor.edit_request(body, "anthropic", btk.proxy.editor.default_config())
+    assert result.breakpoints_added == 0u64
+    assert result.output == body
+}
+
+test "Anthropic skips breakpoint candidates before the boundary or overlapping edits" {
+    let large = proxy_repeat(88u8, 5000u64)
+    let body = "{\"tools\":[{\"name\":\"before\"}],\"system\":[{\"cache_control\":{\"type\":\"ephemeral\"}}],\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":\"$large\"}]},{\"role\":\"user\",\"content\":\"next\"}]}"
+    let result = btk.proxy.editor.edit_request(body, "anthropic", btk.proxy.editor.default_config())
+    assert result.edited
+    assert result.edits == 1u64
+    assert result.breakpoints_added == 0u64
+    assert result.output[0u64..result.boundary] == body[0u64..result.boundary]
+    assert result.output.contains("[btk trimmed tool result:")
+    assert proxy_json_valid(result.output)
+}
+
+test "cache-safe tool shaping keeps distinct log signals after the prefix" (seed: u64, mut random: std.Tape) {
+    let lines: Vec<str> = Vec.new()
+    lines.push("START build".clone())
+    let repeats = random.uint_span(120u64, 200u64)
+    for _i in 0..repeats {
+        lines.push("progress: compiling workspace dependencies".clone())
+    }
+    lines.push("FAIL unresolved symbol".clone())
+    let body = proxy_anthropic_body(proxy_mk_text(mut random), std.text.join(lines, "\n"))
+    let shaped = btk.proxy.editor.edit_request(body, "anthropic", btk.proxy.editor.default_config())
+    let capped = btk.proxy.editor.edit_request(body, "anthropic", btk.proxy.editor.EditConfig { shape_tool_results: false })
+    assert shaped.edited
+    assert shaped.output.len() < capped.output.len()
+    assert shaped.tokens_after < shaped.tokens_before
+    assert shaped.boundary == capped.boundary
+    assert shaped.output[0u64..shaped.boundary] == body[0u64..shaped.boundary]
+    assert shaped.output.contains("START build")
+    assert shaped.output.contains("FAIL unresolved symbol")
+    assert capped.output.contains("[btk trimmed tool result:")
+    assert proxy_json_valid(shaped.output)
+}
+
+test "cache-safe tool shaping keeps source text when line capping emits only a marker" {
+    let first = proxy_repeat(88u8, 1500u64)
+    let last = proxy_repeat(89u8, 1500u64)
+    let output = "START $first\n$last END"
+    let body = proxy_anthropic_body("old", output)
+    let cfg = btk.proxy.editor.EditConfig {
+        max_tool_result_bytes: 512u64,
+        trim_head_bytes: 128u64,
+        trim_tail_bytes: 128u64,
+    }
+    let shaped = btk.proxy.editor.edit_request(body, "anthropic", cfg)
+    assert shaped.edited
+    assert shaped.output.contains("START ")
+    assert shaped.output.contains(" END")
+    assert shaped.output.contains("[btk trimmed tool result:")
+}
+
 test "dedupe and prune markers are one line and only edit after the boundary" {
     let dup = proxy_repeat(67u8, 200u64)
     let body = "{\"model\":\"m\",\"messages\":[{\"role\":\"tool\",\"content\":\"x\"},{\"role\":\"tool\",\"content\":\"$dup\"},{\"role\":\"tool\",\"content\":\"$dup\"}]}"
@@ -152,10 +244,13 @@ prune = false
 dedupe = false
 cap = false
 max_tool_result_bytes = 123
+max_cache_breakpoints = 2
 [proxy.profiles.strict]
 enabled = false
 [proxy.profiles.cheap]
 max_tool_result_bytes = 64
+cache_breakpoints = false
+shape_tool_results = false
 """
         std.sys.write_text(cfg_path, text) catch { _ => () }
         let base = btk.proxy.config.load(cfg_path, "")
@@ -164,10 +259,16 @@ max_tool_result_bytes = 64
         assert !base.edit.cap
         assert base.edit.max_tool_result_bytes == 123u64
         assert base.edit.enabled
+        assert base.edit.cache_breakpoints
+        assert base.edit.shape_tool_results
+        assert base.edit.max_cache_breakpoints == 2u64
         let strict = btk.proxy.config.load(cfg_path, "strict")
         assert !strict.edit.enabled
         let cheap = btk.proxy.config.load(cfg_path, "cheap")
         assert cheap.edit.max_tool_result_bytes == 64u64
         assert !cheap.edit.prune
+        assert !cheap.edit.cache_breakpoints
+        assert !cheap.edit.shape_tool_results
+        assert cheap.edit.max_cache_breakpoints == 2u64
     }
 }

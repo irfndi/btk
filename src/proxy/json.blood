@@ -344,6 +344,21 @@ pub fn find_marked_end(src: str, doc: Doc, idx: u32, marker: str, best: u64) -> 
     out
 }
 
+pub fn count_marked(src: str, doc: Doc, idx: u32, marker: str) -> u64 {
+    let nd = doc.nodes[idx]
+    let count = if field(src, doc, idx, marker) is .Some(value) {
+        if kind_of(doc, value) == K_OBJECT { 1u64 } else { 0u64 }
+    } else {
+        0u64
+    }
+    let cur = nd.first
+    while cur != NONE {
+        count += count_marked(src, doc, cur, marker)
+        cur = doc.nodes[cur].next
+    }
+    count
+}
+
 pub fn u64_value(src: str, doc: Doc, idx: u32) -> Option<u64> {
     let nd = doc.nodes[idx]
     if nd.kind != K_NUMBER {

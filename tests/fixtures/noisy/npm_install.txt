@@ -1,0 +1,54 @@
+npm verbose cli /usr/local/bin/node /usr/local/bin/npm
+npm info using npm@11.2.0
+npm info using node@v22.14.0
+npm verbose title npm install
+npm verbose argv "install" "--loglevel" "verbose"
+npm http fetch GET 200 https://registry.npmjs.org/vite 17ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/typescript 18ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/vitest 19ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/eslint 20ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/resolve 21ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/picomatch 22ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/rollup 23ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/acorn 24ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/undici-types 25ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/chokidar 26ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/form-data 27ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/esbuild 28ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/zod 29ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/@types%2fnode 30ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/@typescript-eslint%2fparser 31ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/@typescript-eslint%2feslint-plugin 32ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/@eslint%2fjs 33ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/@vitejs%2fplugin-react 34ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/@babel%2fparser 35ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/@babel%2ftraverse 36ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/@babel%2fgenerator 37ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/js-yaml 38ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/fast-glob 39ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/minimatch 40ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/aria-query 41ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/p-limit 42ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/semver 43ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/ajv 44ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/prettier 45ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/path-scurry 17ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/estree-walker 18ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/strip-ansi 19ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/is-stream 20ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/cross-spawn 21ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/glob 22ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/css-tree 23ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/postcss 24ms (cache revalidated)
+npm http fetch GET 200 https://registry.npmjs.org/nanoid 25ms (cache revalidated)
+npm warn deprecated inflight@1.0.6: This module is not supported and leaks memory.
+
+added 211 packages, and audited 212 packages in 8s
+
+53 packages are looking for funding
+  run `npm fund` for details
+
+found 0 vulnerabilities
+npm verbose cwd /workspace/dashboard
+npm verbose exit 0
+npm info ok

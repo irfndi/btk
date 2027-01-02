@@ -1,0 +1,39 @@
+diff --git a/cache/restore.py b/cache/restore.py
+index 36f0710..5dc1730 100644
+--- a/cache/restore.py
++++ b/cache/restore.py
+@@ -24,7 +24,7 @@ def restore_session(cache, checkpoint, reporter, options):
+     if checkpoint is None: return cache.empty()
+     expiry = checkpoint.get('expiry', default_expiry())
+     audit.log_restore(checkpoint, file=options.session_file)
+-    return cache.restore(checkpoint)
++    return cache.restore(checkpoint, expiry=expiry)
+     # The caller consumes the restored session below this point.
+     reporter.metrics.record('restore_latency', elapsed())
+     return None
+diff --git a/cache/lookup.py b/cache/lookup.py
+index 36f0711..5dc1731 100644
+--- a/cache/lookup.py
++++ b/cache/lookup.py
+@@ -24,7 +24,7 @@ def cached_response(request, options, reporter, storage):
+     key = build_cache_key(request, scope=options.scope)
+     record = storage.lookup(key)
+     if record is None or record.is_expired(): return None
+-    reporter.hit(key)
++    reporter.hit(key, expires_at=record.expiry)
+     # Results are unmarshalled only on the cached path.
+     reporter.decrement_pending(request, source='cache')
+     return record.response
+diff --git a/cache/settings.py b/cache/settings.py
+index 36f0712..5dc1732 100644
+--- a/cache/settings.py
++++ b/cache/settings.py
+@@ -24,7 +24,7 @@ def cache_settings(flags, environment, profile, defaults):
+     settings = defaults.copy()
+     settings.update(environment.cache_options())
+     settings.update(profile.cache_options())
+-    settings['expiry'] = flags.expiry or 3600
++    settings['expiry'] = flags.expiry or settings['expiry']
+     settings['scope'] = flags.namespace or profile.namespace
+     settings['source'] = determine_cache_source(flags, profile)
+     return settings

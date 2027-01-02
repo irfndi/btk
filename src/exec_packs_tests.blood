@@ -1,0 +1,76 @@
+namespace btk.tests
+
+test "filter packs keep shaping bounded, idempotent and never worse" (seed: u64, mut random: std.Tape) {
+    let kind = draw_kind(mut random)
+    let name = btk.exec.classify.name(kind)
+    let flag = if random.pick(2u64) == 0u64 { "true" } else { "false" }
+    let starts = if random.pick(2u64) == 0u64 { "progress:" } else { "Compiling " }
+    let ends = if random.pick(2u64) == 0u64 { " ... ok" } else { "END" }
+    let has = if random.pick(2u64) == 0u64 { "noise" } else { "é" }
+    let context = random.uint_span(0u64, 4u64)
+    let rules = "name = 'random'\nkinds = ['$name']\ndrop_blank = $flag\ndrop_dividers = $flag\nmax_diff_context = $context\ndrop_prefixes = ['$starts']\ndrop_suffixes = ['$ends']\ndrop_contains = ['$has']\nkeep_contains = ['KEEP']"
+    let packs = btk.exec.packs.builtins()
+    packs.push(btk.exec.packs.parse(rules, "generated.toml")?)
+    let fragment = if random.pick(2u64) == 0u64 { random.utf8(1000u64) } else { random.ascii(1000u64) }
+    let input = if random.pick(4u64) == 0u64 { fragment.clone() } else {
+        "$starts noise é\n$starts KEEP\ntest kept ... ok\n$fragment\n$fragment\nprogress: fatal error\n"
+    }
+    let budget = random.uint_span(0u64, 2300u64)
+    let argv = draw_argv(mut random)
+    let shaped = btk.exec.shape.shape_with_packs(kind, argv, packs, input, budget)
+    assert shaped.len() <= budget
+    assert btk.exec.shape.shape_with_packs(kind, argv, packs, shaped, budget) == shaped
+    assert btk.exec.shape.shape_with_packs(kind, argv, packs, input, budget) == shaped
+    let open = btk.exec.shape.fail_open_with_packs(kind, argv, packs, input, budget)
+    assert open.len() <= input.len()
+    assert open == input || open.len() <= budget
+    assert btk.exec.shape.fail_open_with_packs(kind, argv, packs, open, budget) == open
+    assert btk.exec.shape.shape_with_packs(kind, argv, packs, "", budget).is_empty()
+}
+
+test "filter packs preserve diagnostic and kept diff context while trimming noise" (seed: u64, mut random: std.Tape) {
+    let repeat = random.uint_span(3u64, 12u64)
+    let d = if random.pick(2u64) == 0u64 { "⎯" } else { "-" }
+    let divider = "".clone()
+    for i in 0..repeat { divider.push(d) }
+    let input = "diff --git a/cache b/cache\n@@ -1,4 +1,4 @@\n ordinary context\n requested context\n error: cache unavailable\n-$divider\n+new value\n"
+    let packs = btk.exec.packs.builtins()
+    packs.push(btk.exec.packs.parse("name = 'keep'\nkinds = ['git-diff']\nkeep_contains = ['requested context']", "generated.toml")?)
+    let out = btk.exec.shape.shape_with_packs(.GitDiff, ["git", "diff"], packs, input, 2000u64)
+    assert out.contains(" requested context")
+    assert out.contains(" error: cache unavailable")
+    assert out.contains("-$divider")
+    assert out.contains("+new value")
+    assert !out.contains("ordinary context")
+    let dividers = "$divider\n${divider} detail\ntest result: FAILED\n"
+    let stripped = btk.exec.shape.shape_with_packs(.Test, ["vitest"], packs, dividers, 2000u64)
+    assert stripped.contains("${divider} detail")
+    assert stripped.contains("test result: FAILED")
+    assert !stripped.starts_with("$divider\n")
+    assert !stripped.contains("\n$divider\n")
+}
+
+test "filter packs refuse malformed TOML and malformed rules" (seed: u64, mut random: std.Tape) {
+    let tail = random.utf8(400u64)
+    let path = "invalid.toml"
+    let bad = [
+        "name = ]\n$tail",
+        "name = 'fixture'\nenabled = 'no'\nkinds = ['test']",
+        "name = 'fixture'\nkinds = ['unknown']",
+        "name = 'fixture'\ncommands = [[]]",
+        "name = 'fixture'\nkinds = ['test']\ndrop_prefixes = ['noise', true]",
+        "name = 'fixture'\nkinds = ['test']\ndrop_contains = ['']",
+        "name = 'fixture'\nkinds = ['test']\ndrop_dividers = 3",
+        "name = 'fixture'\nkinds = ['git-diff']\nmax_diff_context = -1",
+    ]
+    for i in 0..bad.len() {
+        let result: Result<btk.exec.packs.Pack, btk.exec.packs.PackError> = try btk.exec.packs.parse(bad[i], path)
+        match result {
+            .Err(.Malformed { path: got, msg }) => {
+                assert got == path
+                assert !msg.is_empty()
+            },
+            .Ok(_) => assert false,
+        }
+    }
+}

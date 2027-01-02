@@ -43,7 +43,9 @@ WriteStale(w) == /\ w \in Writers
                  /\ UNCHANGED readVal
                  /\ UNCHANGED readVer
 
-Next == \E w \in Writers : (Read(w) \/ WriteFresh(w) \/ WriteStale(w))
+Next == (\E w \in Writers : Read(w)) \/
+        (\E w \in Writers : WriteFresh(w)) \/
+        (\E w \in Writers : WriteStale(w))
 
 NoLostUpdate == (pc["a"] = "done" /\ pc["b"] = "done") => (memory = 2)
 NoTornVersion == version = memory
