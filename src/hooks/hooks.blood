@@ -263,31 +263,121 @@ fn opencode_context(harness: str, session: str) -> btk.cli.Reply needs { std.sys
     btk.cli.Reply { text: "${std.json.Value.encode(root1)}\n", code: 0u8 }
 }
 
+fn extract_tool_text(payload: std.json.Value) -> Option<str> {
+    for key in ["tool_response", "toolResult", "tool_result", "result", "output", "tool_output"] {
+        match btk.adapters.get(payload.clone(), key) {
+            .Some(value) => match response_text(value) {
+                .Some(t) => return .Some(t),
+                .None => (),
+            },
+            .None => (),
+        }
+    }
+    .None
+}
+
+fn copilot_post_tool_use(payload: std.json.Value, harness: str, session: str) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let original = match extract_tool_text(payload.clone()) {
+        .Some(t) => t,
+        .None => return neutral(),
+    }
+    let shaped = shape_output(original.clone(), budget_bytes(), payload.clone())
+    if shaped == original {
+        return neutral()
+    }
+    let route = match field_str(payload.clone(), "toolName") {
+        .Some(name) => "tool $name",
+        .None => match field_str(payload.clone(), "tool_name") {
+            .Some(name) => "tool $name",
+            .None => "tool".clone(),
+        },
+    }
+    record_shaping(harness, session, route, original, shaped)
+    let mr = btk.adapters.empty_object()
+    let mr1 = btk.adapters.put(mr, "resultType".clone(), btk.adapters.str_value("success".clone()))
+    let mr2 = btk.adapters.put(mr1, "textResultForLlm".clone(), btk.adapters.str_value(shaped))
+    let root = btk.adapters.empty_object()
+    let root1 = btk.adapters.put(root, "modifiedResult".clone(), mr2)
+    btk.cli.Reply { text: "${std.json.Value.encode(root1)}\n", code: 0u8 }
+}
+
+fn grok_post_tool_use(payload: std.json.Value, harness: str, session: str) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let tool_name = field_str(payload.clone(), "tool_name") ?? field_str(payload.clone(), "toolName") ?? "".clone()
+    if !(tool_name.contains("mcp") || tool_name.starts_with("mcp__")) {
+        return neutral()
+    }
+    let original = match extract_tool_text(payload.clone()) {
+        .Some(t) => t,
+        .None => return neutral(),
+    }
+    let shaped = shape_output(original.clone(), budget_bytes(), payload.clone())
+    if shaped == original {
+        return neutral()
+    }
+    record_shaping(harness, session, "tool $tool_name", original, shaped)
+    let root = btk.adapters.empty_object()
+    let root1 = btk.adapters.put(root, "updated_mcp_tool_output".clone(), btk.adapters.str_value(shaped))
+    btk.cli.Reply { text: "${std.json.Value.encode(root1)}\n", code: 0u8 }
+}
+
+fn supports_memory_hooks(harness: str) -> bool {
+    harness == "claude-code" || harness == "codex" || harness == "gemini-cli" || harness == "devin-local" || harness.is_empty()
+}
+
 fn handle(event: str, harness: str, payload: std.json.Value) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let session = field_str(payload.clone(), "session_id") ?? "hook".clone()
     if event == "PostToolUse" || event == "postToolUse" || event == "PostToolUseFailure" {
         if harness == "codex" {
             return replaced_result(payload, harness, session, "block".clone())
         }
-        return claude_post_tool_use(payload, harness, session)
+        if harness == "qwen-code" {
+            return replaced_result(payload, harness, session, "deny".clone())
+        }
+        if harness == "copilot-cli" {
+            return copilot_post_tool_use(payload, harness, session)
+        }
+        if harness == "grok-build" {
+            return grok_post_tool_use(payload, harness, session)
+        }
+        if harness == "claude-code" || harness.is_empty() {
+            return claude_post_tool_use(payload, harness, session)
+        }
+        // Newer harnesses with no documented output-replace field (devin-local, factory-droid,
+        // auggie): stay neutral; the instruction block points them at `btk exec --`.
+        return neutral()
     }
     if event == "AfterTool" || event == "afterTool" {
+        if harness == "qwen-code" {
+            return replaced_result(payload, harness, session, "deny".clone())
+        }
         return replaced_result(payload, harness, session, "deny".clone())
     }
     if event == "execute.after" {
         return opencode_execute_after(payload, harness, session)
     }
     if event == "SessionStart" {
-        return session_start(harness, session)
+        if supports_memory_hooks(harness) {
+            return session_start(harness, session)
+        }
+        return neutral()
     }
     if event == "UserPromptSubmit" {
-        return user_prompt_submit(harness, session)
+        if supports_memory_hooks(harness) {
+            return user_prompt_submit(harness, session)
+        }
+        return neutral()
     }
     if event == "PreCompact" {
-        return precompact(harness, session)
+        if supports_memory_hooks(harness) {
+            return precompact(harness, session)
+        }
+        return neutral()
     }
     if event == "context" {
-        return opencode_context(harness, session)
+        if harness == "opencode" || harness == "kilo-code" || harness.is_empty() {
+            return opencode_context(harness, session)
+        }
+        return neutral()
     }
     // BeforeModel/AfterModel have no documented context-injection field we can safely write
     // (they expose llm_request/llm_response), so they stay neutral and fail-open.

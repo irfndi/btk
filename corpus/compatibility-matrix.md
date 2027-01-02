@@ -421,13 +421,13 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `adapters.codex` | adapters | Full Codex CLI adapter: trusted hooks.json, model_providers base_url, AGENTS.md, MCP, rollout ingest. | e2e | in-progress | 1 |
 | `adapters.gemini_cli` | adapters | Full Gemini CLI adapter: BeforeTool/AfterTool hooks, GOOGLE_GEMINI_BASE_URL, GEMINI.md, mcpServers, chats ingest. | e2e | in-progress | 1 |
 | `adapters.opencode` | adapters | Full opencode adapter: V2 plugin hooks, provider baseURL, instructions/AGENTS.md, mcp.servers, SQLite ingest. | e2e | in-progress | 1 |
-| `adapters.grok_build` | adapters | Adapter for Grok Build (Cursor) covering both .cursor and .grok hook surfaces and legacy cursor-agent. | e2e | planned | 1 |
-| `adapters.devin_local` | adapters | Adapter for Devin Local/Desktop with legacy Windsurf/Cascade path detection and migration. | e2e | planned | 1 |
-| `adapters.cline` | adapters | Adapter for Cline CLI/SDK: file hooks and TS plugin hooks, OpenAI-compatible base URL, rules, MCP, task history. | e2e | planned | 1 |
-| `adapters.copilot` | adapters | Adapter for GitHub Copilot CLI and VS Code Copilot Chat hooks (including .claude cross-tool hooks). | e2e | planned | 2 |
-| `adapters.factory_droid` | adapters | Adapter for Factory Droid: hooks.json, customModels baseUrl, AGENTS.md, MCP, sessions. | e2e | planned | 1 |
+| `adapters.grok_build` | adapters | Adapter for Grok Build (Cursor) covering both .cursor and .grok hook surfaces and legacy cursor-agent. | e2e | implemented | 1 |
+| `adapters.devin_local` | adapters | Adapter for Devin Local/Desktop with legacy Windsurf/Cascade path detection and migration. | e2e | implemented | 1 |
+| `adapters.cline` | adapters | Adapter for Cline CLI/SDK: file hooks and TS plugin hooks, OpenAI-compatible base URL, rules, MCP, task history. | e2e | in-progress | 1 |
+| `adapters.copilot` | adapters | Adapter for GitHub Copilot CLI and VS Code Copilot Chat hooks (including .claude cross-tool hooks). | e2e | implemented | 2 |
+| `adapters.factory_droid` | adapters | Adapter for Factory Droid: hooks.json, customModels baseUrl, AGENTS.md, MCP, sessions. | e2e | implemented | 1 |
 | `adapters.plugin_harnesses` | adapters | Adapters for plugin-based harnesses (opencode, Kilo Code, Amp, Cline SDK, Pi/OMP, Hermes, OpenClaw). | integration, e2e | in-progress | 7 |
-| `adapters.rules_only` | adapters | Rules-file fallback for harnesses without shell hooks: instruction block tells the agent to prefer btk commands. | integration, e2e | in-progress | 5 |
+| `adapters.rules_only` | adapters | Rules-file fallback for harnesses without shell hooks: instruction block tells the agent to prefer btk commands. | integration, e2e | implemented | 5 |
 | `adapters.mcp_register` | adapters | Register the BTK MCP server/skill in each harness's MCP config without clobbering existing servers. | integration, e2e | planned | 21 |
 | `adapters.skill_file` | adapters | Install the BTK skill/instruction file so the agent knows the btk commands and recall tool. | integration, e2e | implemented | 23 |
 | `adapters.acp_relay` | adapters | Optional ACP relay that observes/rewrites prompts and tool updates for any ACP-speaking agent. | e2e | planned | 3 |
@@ -464,7 +464,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 
 Capabilities with no harness mechanism declared: none.
 
-Harnesses with at least one **unverified** mechanism entry: `amp`, `auggie`, `continue`, `crush`, `devin-local`, `gemini-cli`, `goose`, `grok-build`, `kilo-code`, `kiro`, `openhands`, `qwen-code`, `trae`, `warp`.
+Harnesses with at least one **unverified** mechanism entry: `amp`, `auggie`, `continue`, `crush`, `devin-local`, `factory-droid`, `gemini-cli`, `goose`, `grok-build`, `kilo-code`, `kiro`, `openhands`, `qwen-code`, `trae`, `warp`, `zed`.
 
 Harnesses with at least one capability marked `support: unknown`: `auggie`, `continue`, `devin-local`, `kilo-code`, `kiro`, `qwen-code`, `trae`, `warp`.
 

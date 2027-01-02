@@ -17,6 +17,10 @@ pub fn bool_value(b: bool) -> std.json.Value {
     std.json.Value.Bool { value: b }
 }
 
+pub fn number_value(n: i64) -> std.json.Value {
+    std.json.Value.Number { value: std.json.Number { text: "$n" } }
+}
+
 pub fn list_value(items: Vec<std.json.Value>) -> std.json.Value {
     let out = std.buf<std.json.Value>.new()
     for item in items {

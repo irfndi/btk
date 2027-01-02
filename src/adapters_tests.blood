@@ -360,3 +360,133 @@ test "lifecycle hooks inject memory context and fail open without a store" {
     assert o5.trim() == "{}"
     }
 }
+
+/// e2e: landscape adapters across JSON styles, plugin and rules-only wiring.
+test "landscape adapters install their shapes, rerun clean and uninstall" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-land")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let (sc, _, _) = adp_run_shell("mkdir -p $home")
+    assert sc == 0u8
+    let env = "HOME=$home XDG_CONFIG_HOME=$home/.config XDG_DATA_HOME=$home/.local/share BTK_HOME=$home/.btk"
+    let ids = "--agent copilot-cli --agent factory-droid --agent grok-build --agent devin-local --agent qwen-code --agent auggie --agent kilo-code --agent cline --agent amp --agent zed --agent aider"
+
+    let (ic, iout, _) = adp_run_shell("$env $bin init $ids --json")
+    assert ic == 0u8
+    assert iout.contains("\"command\":\"init\"")
+    assert !iout.contains("\"action\":\"error\"")
+
+    let copilot_hooks = adp_read_file("$home/.copilot/hooks/btk.json")
+    assert adp_is_valid_json(copilot_hooks)
+    assert copilot_hooks.contains("btk hook postToolUse --harness copilot-cli")
+    assert copilot_hooks.contains("sessionStart")
+
+    let factory_hooks = adp_read_file("$home/.factory/hooks.json")
+    assert adp_is_valid_json(factory_hooks)
+    assert factory_hooks.contains("btk hook PostToolUse --harness factory-droid")
+
+    let grok_hooks = adp_read_file("$home/.cursor/hooks.json")
+    assert adp_is_valid_json(grok_hooks)
+    assert grok_hooks.contains("btk hook postToolUse --harness grok-build")
+    assert grok_hooks.contains("beforeSubmitPrompt")
+    assert adp_read_file("$home/.grok/rules/btk.md").contains("<!-- btk:begin -->")
+
+    let devin_config = adp_read_file("$home/.config/devin/config.json")
+    assert adp_is_valid_json(devin_config)
+    assert devin_config.contains("btk hook PostToolUse --harness devin-local")
+
+    let qwen_settings = adp_read_file("$home/.qwen/settings.json")
+    assert adp_is_valid_json(qwen_settings)
+    assert qwen_settings.contains("btk hook PostToolUse --harness qwen-code")
+    assert qwen_settings.contains("\"hooksConfig\"")
+
+    let kilo_plugin = adp_read_file("$home/.config/kilo/plugin/btk.ts")
+    assert kilo_plugin.contains("@kilocode/plugin")
+    assert kilo_plugin.contains("execute.after")
+
+    assert adp_read_file("$home/.cline/rules/btk.md").contains("<!-- btk:begin -->")
+    assert adp_read_file("$home/.config/amp/AGENTS.md").contains("<!-- btk:begin -->")
+    assert adp_read_file("$home/.config/zed/AGENTS.md").contains("<!-- btk:begin -->")
+    assert adp_read_file("$home/.aider/CONVENTIONS.md").contains("btk exec")
+    assert adp_read_file("$home/.cline/rules/btk.md").contains("btk exec")
+
+    let (rc, rout, _) = adp_run_shell("$env $bin init $ids --json")
+    assert rc == 0u8
+    assert rout.contains("\"changed\":0")
+
+    let (uc, _, _) = adp_run_shell("$env $bin uninstall --json")
+    assert uc == 0u8
+    assert !adp_read_file("$home/.copilot/hooks/btk.json").contains("btk hook")
+    assert !adp_read_file("$home/.factory/hooks.json").contains("btk hook")
+    assert !adp_read_file("$home/.cursor/hooks.json").contains("btk hook")
+    assert !adp_read_file("$home/.config/devin/config.json").contains("btk hook")
+    assert !adp_read_file("$home/.qwen/settings.json").contains("btk hook")
+    assert !adp_exists("$home/.config/kilo/plugin/btk.ts")
+    assert !adp_exists("$home/.cline/skills/btk/SKILL.md")
+    assert !adp_exists("$home/.agents/skills/btk/SKILL.md")
+    }
+}
+
+/// e2e: new harnesses get their documented output field, or stay neutral where none exists.
+test "landscape hook outputs match each harness's documented field" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-landhook")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let bh = tmp.join("btkhome")?
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let (sc, _, _) = adp_run_shell("mkdir -p $bh && printf '[exec]\\nmax_output_bytes = 100\\n' > $bh/config.toml")
+    assert sc == 0u8
+    let env = "BTK_HOME=$bh"
+    let long = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+    let copilot_payload = "{\"sessionId\":\"s1\",\"toolName\":\"shell\",\"tool_result\":\"$long\"}"
+    let (c1, o1, _) = adp_run_shell("printf '%s' '$copilot_payload' | $env $bin hook postToolUse --harness copilot-cli")
+    assert c1 == 0u8
+    assert adp_is_valid_json(o1)
+    assert o1.contains("modifiedResult")
+    assert o1.contains("textResultForLlm")
+    assert o1.contains("resultType")
+    assert !o1.contains(long)
+
+    let qwen_payload = "{\"session_id\":\"s1\",\"tool_name\":\"run_shell_command\",\"tool_response\":\"$long\"}"
+    let (c2, o2, _) = adp_run_shell("printf '%s' '$qwen_payload' | $env $bin hook PostToolUse --harness qwen-code")
+    assert c2 == 0u8
+    assert o2.contains("\"decision\":\"deny\"")
+    assert !o2.contains(long)
+
+    let grok_mcp = "{\"session_id\":\"s1\",\"tool_name\":\"mcp__github_search\",\"tool_output\":\"$long\"}"
+    let (c3, o3, _) = adp_run_shell("printf '%s' '$grok_mcp' | $env $bin hook postToolUse --harness grok-build")
+    assert c3 == 0u8
+    assert o3.contains("updated_mcp_tool_output")
+    assert !o3.contains(long)
+
+    let grok_shell = "{\"session_id\":\"s1\",\"tool_name\":\"shell\",\"tool_output\":\"$long\"}"
+    let (c4, o4, _) = adp_run_shell("printf '%s' '$grok_shell' | $env $bin hook postToolUse --harness grok-build")
+    assert c4 == 0u8
+    assert o4.trim() == "{}"
+
+    let devin_payload = "{\"session_id\":\"s1\",\"tool_name\":\"shell\",\"tool_response\":\"$long\"}"
+    let (c5, o5, _) = adp_run_shell("printf '%s' '$devin_payload' | $env $bin hook PostToolUse --harness devin-local")
+    assert c5 == 0u8
+    assert o5.trim() == "{}"
+
+    let factory_payload = "{\"session_id\":\"s1\",\"tool_name\":\"Execute\",\"tool_response\":\"$long\"}"
+    let (c6, o6, _) = adp_run_shell("printf '%s' '$factory_payload' | $env $bin hook PostToolUse --harness factory-droid")
+    assert c6 == 0u8
+    assert o6.trim() == "{}"
+    }
+}
