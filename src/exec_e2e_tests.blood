@@ -27,6 +27,17 @@ fn btk_argv(bin: str, tail: [str]) -> Vec<str> {
     argv
 }
 
+fn exec_run_shell(script: str) -> (u8, str, str) needs { std.sys.Process, std.sys.Env } {
+    let output = std.sys.Process.run_status(std.sys.shell_command(script)) catch {
+        _ => return (255u8, "".clone(), "spawn failed".clone())
+    }
+    let code = match output.status {
+        std.sys.Exit.Code { code } => code,
+        _ => 254u8,
+    }
+    (code, output.stdout.clone(), output.stderr.clone())
+}
+
 /// `BTK_TEST_BIN` when the harness built one, an existing `./btk`, else `blood build` into the
 /// test's temp dir. Same three-step rule the ledger's integration test uses.
 fn exec_test_binary(tmp_path: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
@@ -301,5 +312,131 @@ test "e2e: btk exec over recorded command output" {
         let slow = spawn(btk_argv(bin.clone(), [ "exec", "--timeout", "100", "--", "sh", "-c", "sleep 30" ]))?
         assert exit_of(slow) == 124u64
         assert slow.stderr.contains("budget")
+    }
+}
+
+@timeout(ms: 600000)
+test "e2e: tiny budgets keep the cut marker, the recall pointer and a working recall id" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-e2e-budget")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let bin = match exec_test_binary(tmp.path()) {
+            .Ok(b) => b,
+            .Err(_) => {
+                assert false
+                return
+            },
+        }
+        let original = std.sys.Fs.read_text("tests/fixtures/git_diff.txt") ?? ""
+
+        let budgets = [1u64, 16u64, 100u64, 150u64, 200u64, 250u64]
+        for bi in 0..budgets.len() {
+            let b = budgets[bi]
+            let cut = spawn(btk_argv(bin.clone(), [
+                "exec",
+                "--budget",
+                std.text.show(b),
+                "--kind",
+                "git-diff",
+                "--",
+                "cat",
+                "tests/fixtures/git_diff.txt",
+            ]))?
+            assert exit_of(cut) == 0u64
+            assert cut.stdout.len() <= btk.exec.MIN_BUDGET
+            assert cut.stdout.contains("[btk] ")
+            assert cut.stdout.contains(btk.exec.shape.CAP_MARKER)
+            assert cut.stdout.contains("--recall ")
+            assert cut.stdout.ends_with("\n")
+            let at = cut.stdout.find("--recall ") ?? 0u64
+            assert at > 0u64
+            let id = cut.stdout[at + 9u64..cut.stdout.len()].trim()
+            let full = spawn(btk_argv(bin.clone(), [ "exec", "--recall", id.clone() ]))?
+            assert exit_of(full) == 0u64
+            assert full.stdout == original
+        }
+
+        // --budget 0 means no cap: the full filtered output, no cut marker and no recall pointer
+        let uncapped = spawn(btk_argv(bin.clone(), [
+            "exec",
+            "--budget",
+            "0",
+            "--kind",
+            "git-diff",
+            "--",
+            "cat",
+            "tests/fixtures/git_diff.txt",
+        ]))?
+        assert exit_of(uncapped) == 0u64
+        assert uncapped.stdout.len() > 800u64
+        assert uncapped.stdout.contains("diff --git")
+        assert !uncapped.stdout.contains(btk.exec.shape.CAP_MARKER)
+        assert !uncapped.stdout.contains("--recall")
+
+        // an invalid --budget is a usage error, not a silent fallback to the default
+        let bad = spawn(btk_argv(bin.clone(), [ "exec", "--budget", "abc", "--", "echo", "hi" ]))?
+        assert exit_of(bad) == 2u64
+        assert bad.stdout.is_empty()
+        assert bad.stderr.contains("--budget")
+
+        let missing = spawn(btk_argv(bin.clone(), [ "exec", "--budget" ]))?
+        assert exit_of(missing) == 2u64
+        assert missing.stderr.contains("--budget")
+    }
+}
+
+@timeout(ms: 600000)
+test "e2e: [exec] max_output_bytes sets the default budget and --budget overrides it" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-e2e-cfg")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let bin = match exec_test_binary(tmp.path()) {
+            .Ok(b) => b,
+            .Err(_) => {
+                assert false
+                return
+            },
+        }
+        let home = tmp.join("cfg-home")?
+        std.sys.Fs.make_dir_all(home)?
+        let cfg = "$home/config.toml"
+        let fixture = "tests/fixtures/git_diff.txt"
+
+        // a configured cap is honored
+        std.sys.write_text(cfg.clone(), "[exec]\nmax_output_bytes = 300\n")?
+        let (c1, o1, e1) = exec_run_shell("BTK_HOME=$home $bin exec --kind git-diff -- cat $fixture")
+        assert c1 == 0u8
+        assert o1.len() <= 300u64
+        assert o1.contains("--recall ")
+        assert o1.contains(btk.exec.shape.CAP_MARKER)
+        assert o1.ends_with("\n")
+        assert e1.is_empty()
+
+        // --budget overrides the configured cap
+        let (c2, o2, _) = exec_run_shell("BTK_HOME=$home $bin exec --budget 600 --kind git-diff -- cat $fixture")
+        assert c2 == 0u8
+        assert o2.len() <= 600u64
+        assert o2.len() > 300u64
+
+        // max_output_bytes = 0 disables the cap
+        std.sys.write_text(cfg.clone(), "[exec]\nmax_output_bytes = 0\n")?
+        let (c0, o0, _) = exec_run_shell("BTK_HOME=$home $bin exec --kind git-diff -- cat $fixture")
+        assert c0 == 0u8
+        assert o0.len() > 800u64
+        assert !o0.contains("--recall")
+
+        // no [exec] key keeps the built-in 16000 default rather than cutting at the floor
+        std.sys.write_text(cfg.clone(), "[ledger]\nenabled = true\n")?
+        let (cd, od, _) = exec_run_shell("BTK_HOME=$home $bin exec --kind git-diff -- cat $fixture")
+        assert cd == 0u8
+        assert od.len() > 800u64
+        assert !od.contains("--recall")
+
+        // a malformed config still runs with the default and says why on stderr
+        std.sys.write_text(cfg.clone(), "[exec\nbroken = \n")?
+        let (cm, om, em) = exec_run_shell("BTK_HOME=$home $bin exec -- echo hi")
+        assert cm == 0u8
+        assert om.trim() == "hi"
+        assert em.contains("invalid config")
     }
 }
