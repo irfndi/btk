@@ -1,0 +1,31 @@
+On branch feature/corpus
+Your branch is up to date with 'origin/feature/corpus'.
+
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+	modified:   src/core/module_00.blood
+	modified:   src/core/module_01.blood
+	modified:   src/core/module_02.blood
+	modified:   src/core/module_03.blood
+	modified:   src/core/module_04.blood
+	modified:   src/core/module_05.blood
+	modified:   src/core/module_06.blood
+	modified:   src/core/module_07.blood
+	modified:   src/core/module_08.blood
+	modified:   src/core/module_09.blood
+	modified:   src/core/module_10.blood
+	modified:   src/core/module_11.blood
+	modified:   src/core/module_12.blood
+	modified:   src/core/module_13.blood
+	modified:   src/core/module_14.blood
+	modified:   src/core/module_15.blood
+	modified:   src/core/module_16.blood
+	modified:   src/core/module_17.blood
+	modified:   src/core/module_18.blood
+	modified:   src/core/module_19.blood
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	tests/fixtures/replay/exec_git_status.txt
+
+no changes added to commit (use "git add" and/or "git commit -a")

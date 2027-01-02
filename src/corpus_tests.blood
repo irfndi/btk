@@ -42,7 +42,7 @@ test "repo corpus validates and covers every capability" {
         }
     }
     assert btk.corpus.coverage(corpus).len() == 0u64
-    assert corpus.capabilities.len() == 77u64
+    assert corpus.capabilities.len() == 79u64
     }
 }
 
@@ -56,6 +56,20 @@ test "matrix generation is deterministic and matches the checked-in file" {
         assert checked == first
         assert first.contains("`exec.command_rewrite`")
         assert first.contains("## 6. Coverage gaps (from the YAML)")
+    }
+}
+
+test "capability docs are deterministic and match the checked-in file" {
+    provide { std.sys.Host } {
+        let corpus = load_repo_corpus()
+        let first = btk.corpus.capabilities_doc(corpus)
+        let second = btk.corpus.capabilities_doc(corpus)
+        assert first == second
+        let checked = std.sys.Fs.read_text("docs/capabilities.md") catch { _ => "".clone() }
+        assert checked == first
+        assert first.contains("## exec")
+        assert first.contains("| Capability | Status | Promise | Evidence | Artefacts |")
+        assert first.contains("`verify/lean/BTK/Accounting.lean#run_conservation`")
     }
 }
 
@@ -126,6 +140,35 @@ capabilities:
     assert cov[0u64].contains("no evidence mapping")
 }
 
+test "an implemented capability without an evidence artefact fails coverage" {
+    let bare = """
+meta:
+  schema_version: 1
+  updated: '2027-01-02'
+  layers:
+    exec: shaping
+  status_values: [planned, implemented]
+  evidence_values: [integration]
+  support_values: [full]
+  confidence_values: [verified]
+  harnesses:
+    h:
+      name: H
+      tier: tier1
+capabilities:
+- id: done
+  layer: exec
+  promise: p
+  evidence: [integration]
+  status: implemented
+  harness_independent: true
+"""
+    let corpus = btk.corpus.parse(bare) catch { _ => return }
+    let cov = btk.corpus.coverage(corpus)
+    assert cov.len() == 1u64
+    assert cov[0u64].contains("implemented without an evidence artefact")
+}
+
 test "corpus cli reports validate and coverage" {
     provide { std.sys.Host } {
         let validate = btk.corpus.run(["corpus", "validate"].to_vec())
@@ -136,5 +179,8 @@ test "corpus cli reports validate and coverage" {
         assert coverage.text.contains("coverage ok")
         let check = btk.corpus.run(["corpus", "gen", "--check"].to_vec())
         assert check.code == 0u8
+        let docs_check = btk.corpus.run(["corpus", "docs", "--check"].to_vec())
+        assert docs_check.code == 0u8
+        assert docs_check.text.contains("up to date")
     }
 }

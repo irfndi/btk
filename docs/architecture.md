@@ -1,8 +1,8 @@
 # BTK architecture — the working spec
 
 This is the contract every BTK layer codes against. It is intentionally small: one binary, one
-ledger schema, one config file, one way to add a command. The layer modules below are built
-by other threads against this spec; they do not change the foundation files.
+ledger schema, one config file, one way to add a command. Every product layer below is shipped
+and registered in `src/cli.blood`.
 
 ## 1. Module map
 
@@ -16,7 +16,8 @@ by other threads against this spec; they do not change the foundation files.
 | `src/exec/` | `btk.exec` | transparent command-output shaping | shipped |
 | `src/proxy/` | `btk.proxy` | local prompt-cache-safe LLM gateway | shipped |
 | `src/memory/` | `btk.memory` | harness-agnostic memory store, context assembly | shipped |
-| `src/adapters/` | `btk.adapters` | harness detection, hooks, `init`, `hook` | shipped |
+| `src/adapters/` | `btk.adapters` | harness detection, config installation, `init`, `uninstall` | shipped |
+| `src/hooks/` | `btk.hooks` | `btk hook` event entry point (shaping and memory context) | shipped |
 | `src/report/` | `btk.report` | opt-in, redacted, deduped defect reporting | shipped |
 
 Core files (`src/core/`):
@@ -41,13 +42,14 @@ Core files (`src/core/`):
 | `btk ledger <add\|path>` | `ledger` | shipped | write one event / print ledger path (used by layers and integration tests) |
 | `btk corpus validate [--file <p>]` | `corpus` | shipped | schema + enum checks over `corpus/capabilities.yaml` |
 | `btk corpus gen [--file <p>] [--stdout] [--check]` | `corpus` | shipped | regenerate `corpus/compatibility-matrix.md` deterministically (`--check` fails when stale) |
-| `btk corpus coverage [--file <p>]` | `corpus` | shipped | fail when a capability has no evidence or harness mapping |
-| `btk init [--dry-run] ...` | `adapters` | shipped | detect harnesses and install wiring |
-| `btk hook <event> [--harness <h>]` | `adapters` | shipped | harness hook entry point |
+| `btk corpus coverage [--file <p>]` | `corpus` | shipped | fail when a capability has no evidence or harness mapping, or an implemented capability has no named evidence artefact |
+| `btk corpus docs [--file <p>] [--check] [--stdout]` | `corpus` | shipped | regenerate `docs/capabilities.md` and the compatibility matrix; `--check` fails when either is stale |
+| `btk init [--dry-run] ...` / `btk uninstall` | `adapters` | shipped | detect harnesses and install/remove wiring |
+| `btk hook <event> [--harness <h>]` | `hooks` | shipped | harness hook entry point |
 | `btk exec [--] <command> [args]` | `exec` | shipped | run a command through output shaping |
 | `btk proxy --port <p> ...` | `proxy` | shipped | local gateway for Anthropic/OpenAI-compatible traffic |
 | `btk memory <add\|search\|...>` | `memory` | shipped | local session memory store |
-| `btk context [--budget <n>]` | `memory` | shipped | assemble budgeted context |
+| `btk context [--budget <n>]` / `checkpoint\|handoff\|resume` | `memory` | shipped | assemble budgeted context; checkpoint and resume |
 | `btk report [--dry-run] [--json] [--yes]` | `reporting` | shipped | opt-in, redacted, deduped defect report |
 
 Exit codes: `0` success, `1` a problem the command reported (validation failure, stale matrix,
@@ -185,16 +187,21 @@ derives `saved`, so no layer can write a row that breaks conservation.
 replace the Python generator:
 
 - `btk corpus validate` — schema version, required fields, duplicate ids, known layer/harness,
-  enum membership for status/evidence/support/confidence, mechanism + source present per entry.
+  enum membership for status/evidence/support/confidence, mechanism + source present per entry,
+  and an `evidence_refs` artefact for every implemented capability.
 - `btk corpus coverage` — every capability maps to evidence, and (unless `harness_independent`)
-  to at least one harness mechanism.
+  to at least one harness mechanism; every implemented capability must name at least one real
+  evidence artefact (test file, Lean theorem, TLA+ module or fixture) in `evidence_refs`.
 - `btk corpus gen` — renders `corpus/compatibility-matrix.md` byte-for-byte deterministically;
   `--check` fails when the checked-in file is stale (used by CI).
+- `btk corpus docs` — renders `docs/capabilities.md` (human table per layer with status, promise,
+  evidence types and artefacts) and keeps `corpus/compatibility-matrix.md` in sync; `--check`
+  fails when either generated file is stale (used by CI).
 
 Corpus path defaults to `corpus/capabilities.yaml` (override with `--file` or `BTK_CORPUS`),
 so run corpus commands from the repository root.
 
-## 9. Invariants (formally modelled later)
+## 9. Invariants (formally modelled)
 
 1. **Ledger conservation** — for every row `saved = tokens_before - tokens_after`, `saved >= 0`,
    `tokens_after <= tokens_before`; summing rows, total saved equals total before minus total
@@ -216,6 +223,9 @@ so run corpus commands from the repository root.
   `BTK_HOME`, write ledger rows, check `btk gain` / `btk gain --json` / `--harness` / `--since`,
   `btk doctor`, and recovery from a corrupt ledger file.
 - Corpus tests (`src/corpus_tests.blood`): the repo corpus validates, coverage is clean, the
-  generated matrix equals the checked-in file, and malformed corpora report every problem.
+  generated matrix and `docs/capabilities.md` equal the checked-in files, implemented capabilities
+  require an evidence artefact, and malformed corpora report every problem.
+- Replay tests (`src/replay_e2e_tests.blood`): recorded hook payloads and command outputs under
+  `tests/fixtures/replay/` are replayed through the built binary (`btk hook`, `btk exec`).
 - CI runs `blood check`, `blood build`, `blood test`, plus `btk corpus validate`, `btk corpus
-  coverage`, `btk corpus gen --check` and a smoke run.
+  coverage`, `btk corpus gen --check`, `btk corpus docs --check` and a smoke run.

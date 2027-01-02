@@ -4,7 +4,7 @@ meta:
   schema_version: 1
   project: btk
   name: BTK capability corpus
-  updated: '2027-01-01'
+  updated: '2027-01-02'
   description: Seed capability corpus for Blood Token Killer (BTK). Single source of truth for capability promises, per-harness support + hook mechanism, evidence
     type and status. Docs, skills and the compatibility matrix are generated from this file.
   status_values:
@@ -177,6 +177,8 @@ capabilities:
   - integration
   - e2e
   - fuzz
+  evidence_refs:
+  notes: 'No PreToolUse command-rewrite hook is implemented; hooks shape PostToolUse output and `btk exec` wraps commands.'
   status: planned
   harness_support:
     claude-code:
@@ -252,7 +254,7 @@ capabilities:
     kiro:
       support: partial
       mechanism: PreToolUse trigger action=command (block/inject; input rewrite not confirmed)
-      confidence: verified
+      confidence: likely
       source: https://kiro.dev/docs/hooks/
     qwen-code:
       support: full
@@ -306,7 +308,20 @@ capabilities:
   - integration
   - e2e
   - fuzz
-  status: planned
+  evidence_refs:
+  - src/exec/shape.blood
+  - src/exec/classify.blood
+  - src/exec_tests.blood
+  - src/exec_e2e_tests.blood
+  - tests/fixtures/pytest.txt
+  - tests/fixtures/cargo_test.txt
+  - tests/fixtures/tsc.txt
+  - tests/fixtures/vitest.txt
+  - filters/test.toml
+  - filters/build.toml
+  - filters/lint.toml
+  - src/fuzz_tests.blood
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -381,7 +396,7 @@ capabilities:
     kiro:
       support: partial
       mechanism: PreToolUse trigger action=command (block/inject; input rewrite not confirmed)
-      confidence: verified
+      confidence: likely
       source: https://kiro.dev/docs/hooks/
     qwen-code:
       support: full
@@ -435,7 +450,17 @@ capabilities:
   - integration
   - e2e
   - fuzz
-  status: planned
+  evidence_refs:
+  - src/exec/shape.blood
+  - src/exec_e2e_tests.blood
+  - tests/fixtures/git_status.txt
+  - tests/fixtures/git_diff.txt
+  - tests/fixtures/git_log.txt
+  - filters/git-status.toml
+  - filters/git-diff.toml
+  - filters/git-log.toml
+  - src/fuzz_tests.blood
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -510,7 +535,7 @@ capabilities:
     kiro:
       support: partial
       mechanism: PreToolUse trigger action=command (block/inject; input rewrite not confirmed)
-      confidence: verified
+      confidence: likely
       source: https://kiro.dev/docs/hooks/
     qwen-code:
       support: full
@@ -564,7 +589,16 @@ capabilities:
   - integration
   - e2e
   - fuzz
-  status: planned
+  evidence_refs:
+  - src/exec/shape.blood
+  - src/exec_e2e_tests.blood
+  - tests/fixtures/rg.txt
+  - tests/fixtures/ls.txt
+  - filters/search.toml
+  - filters/find.toml
+  - filters/listing.toml
+  - src/fuzz_tests.blood
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -639,7 +673,7 @@ capabilities:
     kiro:
       support: partial
       mechanism: PreToolUse trigger action=command (block/inject; input rewrite not confirmed)
-      confidence: verified
+      confidence: likely
       source: https://kiro.dev/docs/hooks/
     qwen-code:
       support: full
@@ -693,7 +727,14 @@ capabilities:
   - integration
   - e2e
   - fuzz
-  status: planned
+  evidence_refs:
+  - src/exec/shape.blood
+  - src/exec_e2e_tests.blood
+  - tests/fixtures/docker_build.txt
+  - filters/docker.toml
+  - filters/net.toml
+  - src/fuzz_tests.blood
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -768,7 +809,7 @@ capabilities:
     kiro:
       support: partial
       mechanism: PreToolUse trigger action=command (block/inject; input rewrite not confirmed)
-      confidence: verified
+      confidence: likely
       source: https://kiro.dev/docs/hooks/
     qwen-code:
       support: full
@@ -822,7 +863,13 @@ capabilities:
   - e2e
   - fuzz
   - lean
-  status: planned
+  evidence_refs:
+  - src/exec/shape.blood
+  - verify/lean/BTK/Shaping.lean#shape_budget
+  - src/exec_tests.blood
+  - src/fuzz_tests.blood
+  - src/exec_packs_tests.blood
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -897,7 +944,7 @@ capabilities:
     kiro:
       support: partial
       mechanism: PreToolUse trigger action=command (block/inject; input rewrite not confirmed)
-      confidence: verified
+      confidence: likely
       source: https://kiro.dev/docs/hooks/
     qwen-code:
       support: full
@@ -951,7 +998,11 @@ capabilities:
   - integration
   - e2e
   - fuzz
-  status: planned
+  evidence_refs:
+  - src/hooks/hooks.blood
+  - src/adapters_tests.blood
+  - tests/fixtures/replay/claude_post_tool_use.json
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -1015,7 +1066,15 @@ capabilities:
   - fuzz
   - lean
   - e2e
-  status: planned
+  evidence_refs:
+  - src/exec/shape.blood#fail_open
+  - verify/lean/BTK/Shaping.lean#shape_selection
+  - src/exec_tests.blood
+  - src/adapters_tests.blood
+  - tests/fixtures/replay/codex_post_tool_use.json
+  - src/exec_e2e_tests.blood
+  - src/fuzz_tests.blood
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -1090,7 +1149,7 @@ capabilities:
     kiro:
       support: partial
       mechanism: PreToolUse trigger action=command (block/inject; input rewrite not confirmed)
-      confidence: verified
+      confidence: likely
       source: https://kiro.dev/docs/hooks/
     qwen-code:
       support: full
@@ -1143,6 +1202,8 @@ capabilities:
   evidence:
   - e2e
   - fuzz
+  evidence_refs:
+  notes: 'No opt-in lossy summariser or dropped-content manifest yet; cuts are declared only through the cap marker and recall pointer.'
   status: planned
   harness_support:
     claude-code:
@@ -1218,7 +1279,7 @@ capabilities:
     kiro:
       support: partial
       mechanism: PreToolUse trigger action=command (block/inject; input rewrite not confirmed)
-      confidence: verified
+      confidence: likely
       source: https://kiro.dev/docs/hooks/
     qwen-code:
       support: full
@@ -1271,7 +1332,12 @@ capabilities:
   evidence:
   - integration
   - e2e
-  status: planned
+  evidence_refs:
+  - src/exec/store.blood
+  - src/exec.blood
+  - src/exec_e2e_tests.blood
+  - tests/fixtures/replay/exec_pytest.txt
+  status: in-progress
   harness_support:
     claude-code:
       support: full
@@ -1408,13 +1474,15 @@ capabilities:
       mechanism: SDK hooks PreToolUse callback (HookMatcher)
       confidence: verified
       source: https://code.claude.com/docs/en/agent-sdk/hooks.md
-  notes: MCP tool can be used where output hooks cannot rewrite results.
+  notes: 'Content-addressed recall by id shipped and tested; no TTL or prune yet.'
 - id: exec.bypass
   layer: exec
   promise: Run one command unfiltered with `btk bypass`, still counted in the ledger.
   evidence:
   - integration
   - e2e
+  evidence_refs:
+  notes: 'No `btk bypass` command; `btk exec --raw` skips shaping but is not counted in the ledger.'
   status: planned
   harness_support:
     claude-code:
@@ -1490,7 +1558,7 @@ capabilities:
     kiro:
       support: partial
       mechanism: PreToolUse trigger action=command (block/inject; input rewrite not confirmed)
-      confidence: verified
+      confidence: likely
       source: https://kiro.dev/docs/hooks/
     qwen-code:
       support: full
@@ -1542,7 +1610,11 @@ capabilities:
   promise: Spill the full output to a local artifact and emit only a pointer when output exceeds the cap.
   evidence:
   - e2e
-  status: planned
+  evidence_refs:
+  - src/exec.blood
+  - src/exec_e2e_tests.blood
+  - src/exec_e2e_tests.blood
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -1599,13 +1671,151 @@ capabilities:
       mechanism: PostToolUse hook updated_output
       confidence: verified
       source: charmbracelet/crush docs/integrations/hooks + https://crush.charm.land/configuration/
+- id: exec.filter_packs
+  layer: exec
+  promise: Editable TOML filter packs extend or disable built-in shapes per kind or command prefix, layered user then project with fail-open fallback.
+  evidence:
+  - integration
+  - e2e
+  - fuzz
+  evidence_refs:
+  - src/exec/packs.blood
+  - filters/README.md
+  - filters/test.toml
+  - src/exec_packs_tests.blood
+  - src/exec_e2e_tests.blood
+  status: implemented
+  harness_support:
+    claude-code:
+      support: full
+      mechanism: 'PreToolUse hook: hookSpecificOutput.updatedInput (matcher Bash)'
+      confidence: verified
+      source: https://code.claude.com/docs/en/hooks.md
+    codex:
+      support: full
+      mechanism: 'PreToolUse hook: permissionDecision=allow + hookSpecificOutput.updatedInput'
+      confidence: verified
+      source: https://developers.openai.com/codex/hooks/ + https://developers.openai.com/codex/config-reference/
+    gemini-cli:
+      support: full
+      mechanism: 'BeforeTool hook: hookSpecificOutput.tool_input'
+      confidence: verified
+      source: https://geminicli.com/docs/hooks/reference/
+    opencode:
+      support: full
+      mechanism: plugin ctx.tool.hook('execute.before') mutates event.input (V2); tool.execute.before (V1)
+      confidence: verified
+      source: https://opencode.ai/docs/build/plugins/server.md
+    grok-build:
+      support: full
+      mechanism: Agents Window .cursor/hooks.json preToolUse -> updated_input; Terminal .grok/hooks/*.json PreToolUse
+      confidence: verified
+      source: https://docs.grok.com/build/agents-window/hooks + https://docs.grok.com/build/features/hooks
+    devin-local:
+      support: full
+      mechanism: .devin/hooks.v1.json PreToolUse -> hookSpecificOutput.updatedInput
+      confidence: verified
+      source: https://docs.devin.ai/cli/extensibility/hooks/overview
+    cline:
+      support: full
+      mechanism: SDK plugin beforeTool replaces input (file hook PreToolUse cannot rewrite)
+      confidence: verified
+      source: https://docs.cline.bot/sdk/plugins.md + .clinerules/hooks/README.md
+    copilot-cli:
+      support: full
+      mechanism: preToolUse hook -> modifiedArgs (snake/Pascal aliases supported)
+      confidence: verified
+      source: https://docs.github.com/en/copilot/reference/hooks-reference
+    copilot-vscode:
+      support: full
+      mechanism: PreToolUse hook -> updatedInput (VS Code Copilot Chat)
+      confidence: verified
+      source: https://docs.github.com/en/copilot/reference/hooks-reference
+    amp:
+      support: full
+      mechanism: JS plugin amp.on('tool.call') modify/synthesize
+      confidence: verified
+      source: https://ampcode.com/docs/plugin-api
+    goose:
+      support: partial
+      mechanism: PreToolUse hook can block only; no input rewrite documented
+      confidence: verified
+      source: https://goose-docs.ai/docs/guides/context-engineering/hooks/
+    openhands:
+      support: partial
+      mechanism: .openhands/hooks.json PreToolUse (Claude-compatible schema; updatedInput not confirmed)
+      confidence: likely
+      source: https://docs.openhands.dev/openhands/usage/customization/hooks
+    factory-droid:
+      support: full
+      mechanism: PreToolUse hook -> hookSpecificOutput.updatedInput
+      confidence: verified
+      source: https://docs.factory.com/harness/hooks
+    kilo-code:
+      support: full
+      mechanism: TS plugin tool.execute.before mutates output.args
+      confidence: verified
+      source: https://github.com/kilo-org/kilocode plugins docs
+    kiro:
+      support: partial
+      mechanism: PreToolUse trigger action=command (block/inject; input rewrite not confirmed)
+      confidence: likely
+      source: https://kiro.dev/docs/hooks/
+    qwen-code:
+      support: full
+      mechanism: PreToolUse hook (Gemini-compatible) -> tool_input
+      confidence: verified
+      source: https://qwenlm.github.io/qwen-code-docs/en/users/features/hooks/
+    crush:
+      support: full
+      mechanism: PreToolUse hook -> updated_input
+      confidence: verified
+      source: charmbracelet/crush docs/integrations/hooks + https://crush.charm.land/configuration/
+    trae:
+      support: full
+      mechanism: .trae/hooks.json PreToolUse -> updatedInput
+      confidence: verified
+      source: https://docs.trae.ai/ide/hook-configuration-reference
+    auggie:
+      support: partial
+      mechanism: settings.json PreToolUse hook (block/deny confirmed; rewrite not confirmed)
+      confidence: likely
+      source: https://docs.augmentcode.com/cli/hooks
+    mistral-vibe:
+      support: full
+      mechanism: pre_tool hook -> hook_specific_output.tool_input (rtk adapter)
+      confidence: likely
+      source: rtk-ai/rtk hooks/README.md + src/hooks/constants.rs (cloned 2027-01-01)
+    pi:
+      support: full
+      mechanism: TypeScript extension tool_call event mutates input (rtk adapter)
+      confidence: likely
+      source: rtk-ai/rtk hooks/README.md + src/hooks/constants.rs (cloned 2027-01-01)
+    hermes:
+      support: full
+      mechanism: Python plugin pre_tool_call mutates args['command'] (rtk adapter)
+      confidence: likely
+      source: rtk-ai/rtk hooks/README.md + src/hooks/constants.rs (cloned 2027-01-01)
+    antigravity:
+      support: full
+      mechanism: PreToolUse plugin -> overwrite.CommandLine (rtk adapter)
+      confidence: likely
+      source: rtk-ai/rtk hooks/README.md + src/hooks/constants.rs (cloned 2027-01-01)
+    claude-agent-sdk:
+      support: full
+      mechanism: SDK hooks PreToolUse callback (HookMatcher)
+      confidence: verified
+      source: https://code.claude.com/docs/en/agent-sdk/hooks.md
 - id: proxy.gateway.anthropic
   layer: proxy
   promise: A local Anthropic Messages-compatible gateway relays /v1/messages with streaming passthrough.
   evidence:
   - integration
   - e2e
-  - lean
+  evidence_refs:
+  - src/proxy/proxy.blood
+  - src/proxy_tests.blood
+  - src/proxy_e2e_tests.blood
   status: implemented
   notes: HTTPS upstreams use tls.awslc + crypto.awslc; loopback listener remains plain HTTP.
   harness_support:
@@ -1725,6 +1935,11 @@ capabilities:
   evidence:
   - integration
   - e2e
+  evidence_refs:
+  - src/proxy/proxy.blood
+  - src/proxy/usage.blood
+  - src/proxy_tests.blood
+  - src/proxy_e2e_tests.blood
   status: implemented
   notes: HTTPS upstreams use tls.awslc + crypto.awslc; loopback listener remains plain HTTP.
   harness_support:
@@ -1843,7 +2058,9 @@ capabilities:
   promise: Any proxy error or timeout forwards the request unmodified to the real upstream.
   evidence:
   - e2e
-  - tla
+  evidence_refs:
+  - src/proxy/proxy.blood
+  - src/proxy_e2e_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -1963,6 +2180,14 @@ capabilities:
   - lean
   - tla
   - e2e
+  evidence_refs:
+  - verify/lean/BTK/Cache.lean#cache_prefix_intact
+  - verify/tla/ProxyCacheStateMachine.tla
+  - src/proxy/editor.blood
+  - src/proxy_tests.blood
+  - src/proxy_e2e_tests.blood
+  - tests/proxy_cache_replay.py
+  - src/fuzz_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -2084,7 +2309,16 @@ capabilities:
   - integration
   - e2e
   - lean
-  status: in-progress
+  - fuzz
+  evidence_refs:
+  - src/proxy/editor.blood
+  - src/proxy/config.blood
+  - src/proxy_tests.blood
+  - src/proxy_e2e_tests.blood
+  - tests/proxy_cache_replay.py
+  - verify/lean/BTK/Cache.lean#cache_prefix_intact
+  - src/fuzz_tests.blood
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -2203,6 +2437,13 @@ capabilities:
   - integration
   - e2e
   - tla
+  evidence_refs:
+  - src/proxy/editor.blood
+  - src/proxy_tests.blood
+  - src/proxy_e2e_tests.blood
+  - verify/tla/ProxyCacheStateMachine.tla
+  - tests/proxy_cache_replay.py
+  - src/fuzz_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -2322,6 +2563,12 @@ capabilities:
   - integration
   - e2e
   - lean
+  evidence_refs:
+  - src/proxy/editor.blood
+  - src/proxy_tests.blood
+  - verify/lean/BTK/Cache.lean#cache_prefix_intact
+  - tests/proxy_cache_replay.py
+  - src/fuzz_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -2440,7 +2687,10 @@ capabilities:
   evidence:
   - integration
   - e2e
-  - lean
+  evidence_refs:
+  - src/proxy/usage.blood
+  - src/proxy/proxy.blood
+  - src/proxy_e2e_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -2559,7 +2809,11 @@ capabilities:
   promise: Per-session token/cost budgets with warn and stop thresholds.
   evidence:
   - e2e
-  - tla
+  evidence_refs:
+  - src/proxy/proxy.blood
+  - src/proxy/config.blood
+  - src/proxy_tests.blood
+  notes: 'A configured budget stops requests with 429; there is no warn threshold or cost accounting.'
   status: in-progress
   harness_support:
     claude-code:
@@ -2678,6 +2932,8 @@ capabilities:
   evidence:
   - e2e
   - tla
+  evidence_refs:
+  notes: 'No model routing implemented; the proxy forwards the requested model unchanged.'
   status: planned
   harness_support:
     claude-code:
@@ -2796,6 +3052,8 @@ capabilities:
   evidence:
   - integration
   - e2e
+  evidence_refs:
+  notes: '`btk init` does not write proxy base URLs or tokens into harness config yet.'
   status: planned
   harness_support:
     claude-code:
@@ -2959,6 +3217,8 @@ capabilities:
   evidence:
   - integration
   - e2e
+  evidence_refs:
+  notes: 'Native request hooks are not bridged into the cache-safe editor.'
   status: planned
   harness_support:
     claude-code:
@@ -2991,7 +3251,13 @@ capabilities:
   promise: One local schema for observations, decisions, facts and the session ledger.
   evidence:
   - integration
-  - lean
+  - tla
+  evidence_refs:
+  - src/memory/store.blood
+  - src/memory/record.blood
+  - src/memory_tests.blood
+  - verify/tla/StoreConcurrency.tla
+  - src/fuzz_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -3100,6 +3366,12 @@ capabilities:
   evidence:
   - integration
   - e2e
+  evidence_refs:
+  - src/memory/ingest.blood
+  - src/memory_tests.blood
+  - tests/fixtures/memory/claude-session.jsonl
+  - tests/fixtures/memory/opencode.db
+  - src/fuzz_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -3223,7 +3495,10 @@ capabilities:
   evidence:
   - integration
   - e2e
-  - lean
+  evidence_refs:
+  - src/hooks/hooks.blood
+  - src/memory/context.blood
+  - src/adapters_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -3317,6 +3592,11 @@ capabilities:
   evidence:
   - lean
   - fuzz
+  evidence_refs:
+  - verify/lean/BTK/Memory.lean#merge_comm
+  - verify/lean/BTK/Memory.lean#merge_assoc
+  - src/memory/record.blood
+  - src/memory_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -3425,6 +3705,10 @@ capabilities:
   evidence:
   - integration
   - e2e
+  evidence_refs:
+  - src/memory/context.blood
+  - src/hooks/hooks.blood
+  - src/adapters_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -3503,7 +3787,10 @@ capabilities:
   evidence:
   - integration
   - e2e
-  - tla
+  evidence_refs:
+  - src/memory/command.blood
+  - src/memory/context.blood
+  - src/memory_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -3597,6 +3884,10 @@ capabilities:
   evidence:
   - integration
   - e2e
+  evidence_refs:
+  - src/memory/ingest.blood
+  - src/memory_tests.blood
+  - src/adapters_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -3716,10 +4007,15 @@ capabilities:
       source: https://code.claude.com/docs/en/agent-sdk/hooks.md
 - id: memory.search_cli
   layer: memory
-  promise: '`btk recall` / MCP tool lets the agent search memory on demand.'
+  promise: '`btk memory search` lets the agent search memory on demand.'
   evidence:
   - integration
   - e2e
+  evidence_refs:
+  - src/memory/command.blood
+  - src/memory/context.blood
+  - src/memory_tests.blood
+  notes: 'The CLI is `btk memory search`; an MCP tool is not built.'
   status: implemented
   harness_support:
     claude-code:
@@ -3867,7 +4163,11 @@ capabilities:
   promise: Secrets are redacted before memory is injected, stored or reported.
   evidence:
   - fuzz
-  - lean
+  - integration
+  evidence_refs:
+  - src/core/redact.blood
+  - src/memory/store.blood
+  - src/memory_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -3975,6 +4275,10 @@ capabilities:
   promise: Detect installed harnesses (old and new names) and their hook capabilities before writing anything.
   evidence:
   - integration
+  evidence_refs:
+  - src/adapters/registry.blood
+  - src/adapters/spec.blood
+  - src/adapters_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -4138,6 +4442,15 @@ capabilities:
   evidence:
   - integration
   - e2e
+  evidence_refs:
+  - src/adapters/install.blood
+  - src/adapters/files.blood
+  - src/adapters/spec.blood
+  - src/adapters_tests.blood
+  - verify/lean/BTK/Adapters.lean#init_idempotent
+  - verify/lean/BTK/Adapters.lean#uninstall_init_clean
+  - verify/tla/AdapterInstallUninstall.tla
+  - src/fuzz_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -4213,7 +4526,7 @@ capabilities:
     kiro:
       support: partial
       mechanism: PreToolUse trigger action=command (block/inject; input rewrite not confirmed)
-      confidence: verified
+      confidence: likely
       source: https://kiro.dev/docs/hooks/
     qwen-code:
       support: full
@@ -4265,6 +4578,11 @@ capabilities:
   promise: 'Full Claude Code adapter: hooks, base URL, CLAUDE.md/AGENTS.md, MCP, transcript ingest.'
   evidence:
   - e2e
+  evidence_refs:
+  - src/adapters/spec.blood
+  - src/adapters_tests.blood
+  - skills/btk/SKILL.md
+  notes: 'Hooks, CLAUDE.md and skill shipped; proxy base URL, MCP registration and automatic transcript ingest are not wired by init.'
   status: in-progress
   harness_support:
     claude-code:
@@ -4277,6 +4595,11 @@ capabilities:
   promise: 'Full Codex CLI adapter: trusted hooks.json, model_providers base_url, AGENTS.md, MCP, rollout ingest.'
   evidence:
   - e2e
+  evidence_refs:
+  - src/adapters/spec.blood
+  - src/adapters_tests.blood
+  - skills/btk/SKILL.md
+  notes: 'Hooks, AGENTS.md and skill shipped; model_providers base_url, MCP and rollout ingest are not wired.'
   status: in-progress
   harness_support:
     codex:
@@ -4289,6 +4612,11 @@ capabilities:
   promise: 'Full Gemini CLI adapter: BeforeTool/AfterTool hooks, GOOGLE_GEMINI_BASE_URL, GEMINI.md, mcpServers, chats ingest.'
   evidence:
   - e2e
+  evidence_refs:
+  - src/adapters/spec.blood
+  - src/adapters_tests.blood
+  - skills/btk/SKILL.md
+  notes: 'Hooks, GEMINI.md and skill shipped; GOOGLE_GEMINI_BASE_URL, mcpServers and chats ingest are not wired.'
   status: in-progress
   harness_support:
     gemini-cli:
@@ -4301,6 +4629,11 @@ capabilities:
   promise: 'Full opencode adapter: V2 plugin hooks, provider baseURL, instructions/AGENTS.md, mcp.servers, SQLite ingest.'
   evidence:
   - e2e
+  evidence_refs:
+  - src/adapters/spec.blood
+  - src/adapters_tests.blood
+  - skills/btk/SKILL.md
+  notes: 'V2 plugin, AGENTS.md and skill shipped; provider baseURL and mcp.servers are not wired; transcript ingest is in the memory layer.'
   status: in-progress
   harness_support:
     opencode:
@@ -4313,7 +4646,11 @@ capabilities:
   promise: Adapter for Grok Build (Cursor) covering both .cursor and .grok hook surfaces and legacy cursor-agent.
   evidence:
   - e2e
-  status: implemented
+  evidence_refs:
+  - src/adapters/spec.blood
+  - src/adapters_tests.blood
+  notes: 'Agents Window flat .cursor/hooks.json adapter shipped; the Terminal .grok/hooks surface and legacy cursor-agent detection are not built.'
+  status: in-progress
   harness_support:
     grok-build:
       support: full
@@ -4325,7 +4662,11 @@ capabilities:
   promise: Adapter for Devin Local/Desktop with legacy Windsurf/Cascade path detection and migration.
   evidence:
   - e2e
-  status: implemented
+  evidence_refs:
+  - src/adapters/spec.blood
+  - src/adapters_tests.blood
+  notes: 'Hooks and rules adapter shipped; legacy Windsurf/Cascade path detection and migration are not built.'
+  status: in-progress
   harness_support:
     devin-local:
       support: full
@@ -4337,6 +4678,10 @@ capabilities:
   promise: 'Adapter for Cline CLI/SDK: file hooks and TS plugin hooks, OpenAI-compatible base URL, rules, MCP, task history.'
   evidence:
   - e2e
+  evidence_refs:
+  - src/adapters/spec.blood
+  - src/adapters_tests.blood
+  notes: 'Rules/skill fallback shipped; file hooks, SDK plugin, base URL, MCP and task-history ingest are not built.'
   status: in-progress
   harness_support:
     cline:
@@ -4349,7 +4694,11 @@ capabilities:
   promise: Adapter for GitHub Copilot CLI and VS Code Copilot Chat hooks (including .claude cross-tool hooks).
   evidence:
   - e2e
-  status: implemented
+  evidence_refs:
+  - src/adapters/spec.blood
+  - src/adapters_tests.blood
+  notes: 'Copilot CLI hooks shipped; VS Code Copilot Chat and .claude cross-tool hooks are not wired.'
+  status: in-progress
   harness_support:
     copilot-cli:
       support: full
@@ -4366,7 +4715,11 @@ capabilities:
   promise: 'Adapter for Factory Droid: hooks.json, customModels baseUrl, AGENTS.md, MCP, sessions.'
   evidence:
   - e2e
-  status: implemented
+  evidence_refs:
+  - src/adapters/spec.blood
+  - src/adapters_tests.blood
+  notes: 'Lifecycle hooks, AGENTS.md and skill shipped; customModels baseUrl, MCP and sessions ingest are not wired.'
+  status: in-progress
   harness_support:
     factory-droid:
       support: full
@@ -4379,6 +4732,11 @@ capabilities:
   evidence:
   - integration
   - e2e
+  evidence_refs:
+  - src/adapters/spec.blood
+  - src/adapters/install.blood
+  - src/adapters_tests.blood
+  notes: 'opencode and Kilo Code TS plugins shipped; Amp, Cline SDK, Pi/OMP, Hermes and OpenClaw remain rules-only or unsupported.'
   status: in-progress
   harness_support:
     opencode:
@@ -4422,6 +4780,9 @@ capabilities:
   evidence:
   - integration
   - e2e
+  evidence_refs:
+  - src/adapters/spec.blood
+  - src/adapters_tests.blood
   status: implemented
   harness_support:
     devin-local:
@@ -4455,6 +4816,8 @@ capabilities:
   evidence:
   - integration
   - e2e
+  evidence_refs:
+  notes: 'No MCP server or harness MCP registration exists yet.'
   status: planned
   harness_support:
     claude-code:
@@ -4568,6 +4931,10 @@ capabilities:
   evidence:
   - integration
   - e2e
+  evidence_refs:
+  - skills/btk/SKILL.md
+  - src/adapters/skill.blood
+  - src/adapters_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -4690,6 +5057,8 @@ capabilities:
   promise: Optional ACP relay that observes/rewrites prompts and tool updates for any ACP-speaking agent.
   evidence:
   - e2e
+  evidence_refs:
+  notes: 'No ACP relay is implemented.'
   status: planned
   harness_support:
     goose:
@@ -4714,6 +5083,8 @@ capabilities:
   evidence:
   - integration
   - e2e
+  evidence_refs:
+  notes: 'Embedded agent SDK hook adapters are not implemented.'
   status: planned
   harness_support:
     cline:
@@ -4731,23 +5102,37 @@ capabilities:
   promise: Capabilities YAML schema is the single source of truth for promises, support, evidence and status.
   evidence:
   - integration
-  status: planned
+  evidence_refs:
+  - src/corpus/corpus.blood
+  - src/corpus_tests.blood
+  - corpus/capabilities.yaml
+  status: implemented
   harness_support: {}
   harness_independent: true
 - id: corpus.generated_docs
   layer: corpus
-  promise: Compatibility matrix, docs and skill files are generated from the YAML and never hand-edited.
+  promise: 'Compatibility matrix and capability docs are generated from the YAML and never hand-edited.'
   evidence:
   - integration
-  status: planned
+  evidence_refs:
+  - src/corpus/matrix.blood
+  - src/corpus/docs.blood
+  - docs/capabilities.md
+  - src/corpus_tests.blood
+  notes: 'Generated by `btk corpus docs`; the agent skill file is still hand-written.'
+  status: implemented
   harness_support: {}
   harness_independent: true
 - id: corpus.coverage_gate
   layer: corpus
-  promise: CI fails when a capability lacks a harness mechanism, evidence type or fixture.
+  promise: 'CI fails when an implemented capability lacks a named evidence artefact or a capability lacks a harness mechanism.'
   evidence:
   - integration
-  status: planned
+  evidence_refs:
+  - src/corpus/corpus.blood
+  - .github/workflows/ci.yml
+  - src/corpus_tests.blood
+  status: implemented
   harness_support: {}
   harness_independent: true
 - id: corpus.replay_fixtures
@@ -4756,7 +5141,10 @@ capabilities:
   evidence:
   - integration
   - e2e
-  status: planned
+  evidence_refs:
+  - tests/fixtures/replay
+  - src/replay_e2e_tests.blood
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -4846,7 +5234,7 @@ capabilities:
     kiro:
       support: partial
       mechanism: PreToolUse trigger action=command (block/inject; input rewrite not confirmed)
-      confidence: verified
+      confidence: likely
       source: https://kiro.dev/docs/hooks/
     qwen-code:
       support: full
@@ -4904,7 +5292,13 @@ capabilities:
   evidence:
   - integration
   - lean
-  status: planned
+  - tla
+  evidence_refs:
+  - src/ledger/ledger.blood
+  - src/ledger_tests.blood
+  - verify/lean/BTK/Accounting.lean#run_conservation
+  - verify/tla/LedgerCrashRecovery.tla
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -5052,7 +5446,10 @@ capabilities:
   evidence:
   - integration
   - e2e
-  status: planned
+  evidence_refs:
+  - src/ledger/gain.blood
+  - src/ledger_tests.blood
+  status: implemented
   harness_support: {}
   harness_independent: true
 - id: telemetry.cache_hits
@@ -5061,7 +5458,11 @@ capabilities:
   evidence:
   - integration
   - e2e
-  status: planned
+  evidence_refs:
+  - src/proxy/usage.blood
+  - src/proxy/proxy.blood
+  - src/proxy_e2e_tests.blood
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -5178,6 +5579,8 @@ capabilities:
   promise: Export the ledger as JSON/CSV for dashboards without sending anything off-machine.
   evidence:
   - integration
+  evidence_refs:
+  notes: 'No ledger JSON/CSV export command; `btk memory export` covers the memory store only.'
   status: planned
   harness_support: {}
   harness_independent: true
@@ -5186,7 +5589,11 @@ capabilities:
   promise: No content or telemetry leaves the machine unless the user opts in.
   evidence:
   - e2e
-  status: planned
+  evidence_refs:
+  - src/report_tests.blood
+  - src/adapters_tests.blood
+  - src/core/redact.blood
+  status: implemented
   harness_support: {}
   harness_independent: true
 - id: report.fingerprint_dedupe
@@ -5194,7 +5601,13 @@ capabilities:
   promise: Defects collapse to a stable fingerprint so one issue is filed per distinct failure.
   evidence:
   - integration
-  - lean
+  - tla
+  evidence_refs:
+  - src/report/failure.blood
+  - src/report_tests.blood
+  - verify/tla/ReportAtMostOnce.tla
+  - verify/lean/BTK/Report.lean#at_most_once
+  - src/fuzz_tests.blood
   status: implemented
   harness_support: {}
   harness_independent: true
@@ -5204,6 +5617,12 @@ capabilities:
   evidence:
   - fuzz
   - integration
+  evidence_refs:
+  - src/report/render.blood
+  - src/core/redact.blood
+  - src/report_tests.blood
+  - verify/lean/BTK/Report.lean#redact_idempotent
+  - src/fuzz_tests.blood
   status: implemented
   harness_support: {}
   harness_independent: true
@@ -5213,6 +5632,14 @@ capabilities:
   evidence:
   - e2e
   - tla
+  evidence_refs:
+  - src/report/command.blood
+  - src/report/config.blood
+  - src/report/ledger.blood
+  - src/report_tests.blood
+  - verify/tla/ReportAtMostOnce.tla
+  - verify/lean/BTK/Report.lean#at_most_once
+  - src/fuzz_tests.blood
   status: implemented
   harness_support: {}
   harness_independent: true
@@ -5222,6 +5649,11 @@ capabilities:
   evidence:
   - e2e
   - tla
+  evidence_refs:
+  - src/report/filing.blood
+  - src/report_tests.blood
+  - verify/tla/ReportAtMostOnce.tla
+  - src/fuzz_tests.blood
   status: implemented
   harness_support: {}
   harness_independent: true
@@ -5230,7 +5662,12 @@ capabilities:
   promise: One-line curl install (Linux/macOS, checksum verified) plus package-manager channels.
   evidence:
   - e2e
-  status: implemented
+  evidence_refs:
+  - scripts/install.sh
+  - scripts/smoke-install.sh
+  - .github/workflows/release.yml
+  notes: 'Release asset download with checksum verification and source fallback shipped; no package-manager channels yet.'
+  status: in-progress
   harness_support: {}
   harness_independent: true
 - id: init.detect
@@ -5239,6 +5676,10 @@ capabilities:
   evidence:
   - integration
   - e2e
+  evidence_refs:
+  - src/adapters/registry.blood
+  - src/adapters/init.blood
+  - src/adapters_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -5401,6 +5842,9 @@ capabilities:
   promise: '`btk init --dry-run` shows every planned file change without writing.'
   evidence:
   - integration
+  evidence_refs:
+  - src/adapters/init.blood
+  - src/adapters_tests.blood
   status: implemented
   harness_support: {}
   harness_independent: true
@@ -5410,6 +5854,14 @@ capabilities:
   evidence:
   - integration
   - e2e
+  evidence_refs:
+  - src/adapters/install.blood
+  - src/adapters/files.blood
+  - src/adapters_tests.blood
+  - verify/lean/BTK/Adapters.lean#init_idempotent
+  - verify/lean/BTK/Adapters.lean#uninstall_init_clean
+  - verify/tla/AdapterInstallUninstall.tla
+  - src/fuzz_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -5572,6 +6024,8 @@ capabilities:
   promise: '`btk doctor` verifies hooks fire and fail open on the live harness.'
   evidence:
   - e2e
+  evidence_refs:
+  notes: '`btk doctor` does not exercise hooks against a live harness.'
   status: planned
   harness_support:
     claude-code:
@@ -5647,7 +6101,7 @@ capabilities:
     kiro:
       support: partial
       mechanism: PreToolUse trigger action=command (block/inject; input rewrite not confirmed)
-      confidence: verified
+      confidence: likely
       source: https://kiro.dev/docs/hooks/
     qwen-code:
       support: full
@@ -5699,7 +6153,11 @@ capabilities:
   promise: 'Lean: tokens_before >= tokens_after and ledger sum equals reported saved.'
   evidence:
   - lean
-  status: planned
+  evidence_refs:
+  - verify/lean/BTK/Accounting.lean#run_conservation
+  - verify/tla/LedgerCrashRecovery.tla
+  - src/ledger_tests.blood
+  status: implemented
   harness_support: {}
   harness_independent: true
 - id: verify.compressor_budget
@@ -5708,7 +6166,11 @@ capabilities:
   evidence:
   - lean
   - fuzz
-  status: planned
+  evidence_refs:
+  - verify/lean/BTK/Shaping.lean#shape_budget
+  - verify/lean/BTK/Shaping.lean#shape_selection
+  - src/exec_tests.blood
+  status: implemented
   harness_support: {}
   harness_independent: true
 - id: verify.cache_prefix_preservation
@@ -5716,7 +6178,12 @@ capabilities:
   promise: 'Lean: cache-safe transforms preserve the provider cache prefix and breakpoints.'
   evidence:
   - lean
-  status: planned
+  evidence_refs:
+  - verify/lean/BTK/Cache.lean#cache_prefix_intact
+  - verify/tla/ProxyCacheStateMachine.tla
+  - src/proxy_tests.blood
+  - tests/proxy_cache_replay.py
+  status: implemented
   harness_support: {}
   harness_independent: true
 - id: verify.memory_merge_determinism
@@ -5724,7 +6191,12 @@ capabilities:
   promise: 'Lean: memory merge is deterministic and conflict resolution is total.'
   evidence:
   - lean
-  status: planned
+  evidence_refs:
+  - verify/lean/BTK/Memory.lean#merge_assoc
+  - verify/lean/BTK/Memory.lean#pick_comm
+  - src/memory_tests.blood
+  - src/fuzz_tests.blood
+  status: implemented
   harness_support: {}
   harness_independent: true
 - id: verify.proxy_state_machine
@@ -5732,7 +6204,9 @@ capabilities:
   promise: 'TLA+: gateway state machine, streaming passthrough and fail-open paths.'
   evidence:
   - tla
-  status: planned
+  evidence_refs:
+  - verify/tla/ProxyCacheStateMachine.tla
+  status: implemented
   harness_support: {}
   harness_independent: true
 - id: verify.ledger_crash_recovery
@@ -5740,7 +6214,10 @@ capabilities:
   promise: 'TLA+: the local ledger survives crash and restart without double counting.'
   evidence:
   - tla
-  status: planned
+  evidence_refs:
+  - verify/tla/LedgerCrashRecovery.tla
+  - src/ledger_tests.blood
+  status: implemented
   harness_support: {}
   harness_independent: true
 - id: verify.report_at_most_once
@@ -5748,7 +6225,11 @@ capabilities:
   promise: 'TLA+: auto-issue reporting fires at most once per fingerprint.'
   evidence:
   - tla
-  status: planned
+  evidence_refs:
+  - verify/tla/ReportAtMostOnce.tla
+  - src/report_tests.blood
+  - verify/lean/BTK/Report.lean#at_most_once
+  status: implemented
   harness_support: {}
   harness_independent: true
 - id: verify.store_concurrency
@@ -5756,7 +6237,9 @@ capabilities:
   promise: 'TLA+: concurrent session-store writes are serializable.'
   evidence:
   - tla
-  status: planned
+  evidence_refs:
+  - verify/tla/StoreConcurrency.tla
+  status: implemented
   harness_support: {}
   harness_independent: true
 - id: verify.replay_e2e
@@ -5765,7 +6248,10 @@ capabilities:
   evidence:
   - integration
   - e2e
-  status: planned
+  evidence_refs:
+  - tests/fixtures/replay
+  - src/replay_e2e_tests.blood
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -5855,7 +6341,7 @@ capabilities:
     kiro:
       support: partial
       mechanism: PreToolUse trigger action=command (block/inject; input rewrite not confirmed)
-      confidence: verified
+      confidence: likely
       source: https://kiro.dev/docs/hooks/
     qwen-code:
       support: full
@@ -5907,3 +6393,16 @@ capabilities:
       mechanism: SDK hooks PreToolUse callback (HookMatcher)
       confidence: verified
       source: https://code.claude.com/docs/en/agent-sdk/hooks.md
+- id: verify.adapter_install_idempotent
+  layer: verify
+  promise: 'Lean+TLA+: repeated install/uninstall preserves user hook entries, is idempotent and leaves at most one BTK entry per managed event.'
+  evidence:
+  - lean
+  - tla
+  evidence_refs:
+  - verify/lean/BTK/Adapters.lean#init_idempotent
+  - verify/lean/BTK/Adapters.lean#uninstall_init_clean
+  - verify/tla/AdapterInstallUninstall.tla
+  - src/adapters_tests.blood
+  status: implemented
+  harness_independent: true
