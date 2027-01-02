@@ -40,9 +40,11 @@ def make_home(name, max_per_day=5, enabled=True):
     cfg+='api_base = "http://127.0.0.1:%d"\\nmax_per_day = %d\\n'%(port,max_per_day)
     open(os.path.join(h,'config.toml'),'w').write(cfg)
     return h
-def seed(home, route, kind, err):
+def add_event(home, route, kind):
     now=str(int(time.time()))
     subprocess.run([BIN,'ledger','add','--before','100','--after','50','--route',route,'--kind',kind,'--harness','claude-code','--ts',now], env=dict(os.environ,BTK_HOME=home), capture_output=True)
+def seed(home, route, kind, err):
+    add_event(home, route, kind)
     open(os.path.join(home,'last_hook_failure.txt'),'w').write(err)
 HOST_SECRET='testtoken-not-a-secret-123'
 def run(home, args, token=HOST_SECRET, stdin=None):
@@ -114,6 +116,46 @@ assert r.returncode!=0 and len(reqs())==2, (r.returncode,r.stdout,r.stderr)
 r=run(home5,[],stdin='y\\n')
 assert r.returncode==0 and 'filed' in r.stdout, (r.stdout,r.stderr)
 assert len(reqs())==3, reqs()
+home6=make_home('home6',5)
+subprocess.run([BIN,'exec','--','sh','-c','echo hello'], env=dict(os.environ,BTK_HOME=home6), capture_output=True, check=True)
+before=len(reqs())
+r=run(home6,['--dry-run','--json'])
+assert r.returncode==0, (r.returncode,r.stdout,r.stderr)
+j=json.loads(r.stdout)
+assert j['status']=='nothing_to_report' and j['dry_run'] is True, j
+assert j['fingerprint']=='' and j['title']=='', j
+assert len(reqs())==before, reqs()
+assert os.path.exists(os.path.join(home6,'report.db')) is False
+r=run(home6,['--dry-run'])
+assert r.returncode==0 and 'nothing to report' in r.stdout.lower() and 'would_file' not in r.stdout, (r.stdout,r.stderr)
+r=run(home6,['--yes'])
+assert r.returncode==0 and 'nothing to report' in r.stdout.lower(), (r.returncode,r.stdout,r.stderr)
+r=run(home6,['--yes','--json'])
+j=json.loads(r.stdout)
+assert j['status']=='nothing_to_report' and j['dry_run'] is False, j
+assert len(reqs())==before, reqs()
+assert os.path.exists(os.path.join(home6,'report.db')) is False
+home7=make_home('home7',5)
+add_event(home7,'exec','exec.error')
+subprocess.run([BIN,'exec','--','sh','-c','echo ok'], env=dict(os.environ,BTK_HOME=home7), capture_output=True, check=True)
+r=run(home7,['--dry-run','--json'])
+j=json.loads(r.stdout)
+assert r.returncode==0 and j['status']=='would_file', (r.returncode,r.stdout,r.stderr)
+assert 'exec.error' in j['title'] and ' on exec' in j['title'], j
+assert len(reqs())==before, reqs()
+home8=make_home('home8',5)
+add_event(home8,'deploy.fail','generic')
+r=run(home8,['--dry-run','--json'])
+j=json.loads(r.stdout)
+assert r.returncode==0 and j['status']=='would_file' and 'deploy.fail' in j['title'], (r.returncode,r.stdout,r.stderr)
+assert len(reqs())==before, reqs()
+home9=make_home('home9',5)
+open(os.path.join(home9,'last_hook_failure.txt'),'w').write('hook failed with '+SECRET)
+r=run(home9,['--dry-run','--json'])
+j=json.loads(r.stdout)
+assert r.returncode==0 and j['status']=='would_file', (r.returncode,r.stdout,r.stderr)
+assert SECRET not in r.stdout and '[REDACTED]' in j['body'], j
+assert len(reqs())==before, reqs()
 stub.terminate()
 print('OK')
 """

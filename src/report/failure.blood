@@ -61,9 +61,10 @@ fn excerpt_from_event(e: btk.ledger.Event) -> str {
 }
 
 /// Collect the most recent failure from the ledger (`events` whose kind/route names an error) and
-/// from `$BTK_HOME/last_hook_failure.txt` (the harness hook's last failure excerpt). Never fails:
-/// missing state degrades to a generic manual report.
-pub fn collect(now: i64) -> Failure needs {
+/// from `$BTK_HOME/last_hook_failure.txt` (the harness hook's last failure excerpt). Returns
+/// `None` when neither carries a failure signal: successful commands are never reported as
+/// defects. Never falls back to successful ledger events.
+pub fn collect(now: i64) -> Option<Failure> needs {
     std.sys.Env,
     std.sys.Fs,
     std.sys.Clock,
@@ -79,8 +80,9 @@ pub fn collect(now: i64) -> Failure needs {
             found = true
         }
     }
-    if !found && events.len() > 0u64 {
-        pick = events[events.len() - 1u64].clone()
+    let hook = read_hook_failure()
+    if !found && hook.is_none() {
+        return .None
     }
     let env_harness = std.sys.Env.var("BTK_HARNESS")
     let mut_harness = pick.harness.clone()
@@ -90,17 +92,17 @@ pub fn collect(now: i64) -> Failure needs {
     }
     let kind = if pick.kind.is_empty() { "manual".clone() } else { pick.kind.clone() }
     let route = if pick.route.is_empty() { "manual".clone() } else { pick.route.clone() }
-    let excerpt = match read_hook_failure() {
+    let excerpt = match hook {
         .Some(text) => text,
         .None => excerpt_from_event(pick),
     }
-    Failure {
+    .Some(Failure {
         harness: redact(mut_harness, home),
         route: redact(route, home),
         kind: redact(kind, home),
         ts: pick.ts,
         excerpt: clip(redact(excerpt, home), EXCERPT_MAX_BYTES),
-    }
+    })
 }
 
 /// The normalized error signature a report is keyed on. It deliberately excludes version, OS and
