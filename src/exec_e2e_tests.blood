@@ -158,6 +158,7 @@ fn assert_signals(kind: btk.exec.classify.Kind, raw: str, out: str) {
         let diff = kind == .GitDiff && (line.starts_with("+") || line.starts_with("-") || line.starts_with("@@"))
         let log = kind == .GitLog && line.starts_with("    ") && !t.is_empty()
         let listings = (kind == .Search || kind == .Listing) && !t.is_empty() && !t.starts_with("total ")
+            && !btk.exec.shape.dot_entry(line)
         if diagnostic || diff || log || listings { assert out.contains(if log { t } else { line }) }
     }
 }
@@ -547,5 +548,110 @@ test "e2e: [exec] max_output_bytes sets the default budget and --budget override
         assert cm == 0u8
         assert om.trim() == "hi"
         assert em.contains("invalid config")
+    }
+}
+
+/// rg-style output: two files with runs of digit-varying hits plus scattered singles.
+fn search_sample() -> str {
+    let text = "".clone()
+    for n in 2u64..12u64 {
+        text.push("services/orders/components/handler_00.py:")
+        std.text.push_u64(mut text, n)
+        text.push(":    # request step ")
+        std.text.push_u64(mut text, n - 2u64)
+        text.push(": validate the payload and record the result\n")
+    }
+    for n in 2u64..12u64 {
+        text.push("services/payments/components/handler_14.py:")
+        std.text.push_u64(mut text, n)
+        text.push(":    # request step ")
+        std.text.push_u64(mut text, n - 2u64)
+        text.push(": validate the payload and record the result\n")
+    }
+    text.push("services/orders/components/handler_00_retry.py:1:RETRY_POLICY = {\"attempts\": 3}\n")
+    text
+}
+
+@timeout(ms: 600000)
+test "e2e: btk exec compresses file listings and search hits end to end" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-e2e-files")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let bin = match exec_test_binary(tmp.path()) {
+            .Ok(b) => b,
+            .Err(_) => {
+                assert false
+                return
+            },
+        }
+        let hits_file = tmp.join("hits.txt")?
+        std.sys.write_text(hits_file.clone(), search_sample())?
+
+        // search hits: paths factored into headers, digit-varying runs folded, files all present
+        let shaped = spawn(btk_argv(bin.clone(), [ "exec", "--kind", "search", "--", "cat", hits_file.clone() ]))?
+        assert exit_of(shaped) == 0u64
+        assert shaped.stderr.is_empty()
+        assert shaped.stdout.len() * 2u64 < search_sample().len()
+        assert shaped.stdout.contains("services/orders/components/handler_00.py")
+        assert shaped.stdout.contains("services/payments/components/handler_14.py")
+        assert shaped.stdout.contains("services/orders/components/handler_00_retry.py:1:RETRY_POLICY")
+        assert shaped.stdout.contains("(×10)")
+        assert shaped.stdout.contains("[btk] ")
+
+        // compression is a fixed point through the real binary too
+        let once_file = tmp.join("once.txt")?
+        std.sys.write_text(once_file.clone(), shaped.stdout)?
+        let twice = spawn(btk_argv(bin.clone(), [ "exec", "--kind", "search", "--", "cat", once_file.clone() ]))?
+        assert exit_of(twice) == 0u64
+        assert twice.stdout == shaped.stdout
+
+        // a failing search keeps its exit code while its hits are compressed
+        let script = tmp.join("rglike.sh")?
+        let body = "cat $hits_file\nexit 3\n"
+        std.sys.write_text(script.clone(), body)?
+        let failed = spawn(btk_argv(bin.clone(), [ "exec", "--kind", "search", "--", "sh", script.clone() ]))?
+        assert exit_of(failed) == 3u64
+        assert failed.stdout.contains("(×10)")
+
+        // a capped compressed answer still names the recall id, and recall returns the input
+        let cut = spawn(btk_argv(bin.clone(), [
+            "exec", "--budget", "256", "--kind", "search", "--", "cat", hits_file.clone(),
+        ]))?
+        assert exit_of(cut) == 0u64
+        assert cut.stdout.len() <= 256u64
+        assert cut.stdout.contains(btk.exec.shape.CAP_MARKER)
+        let at = cut.stdout.find("--recall ") ?? 0u64
+        assert at > 0u64
+        let id = cut.stdout[at + 9u64..cut.stdout.len()].trim()
+        let full = spawn(btk_argv(bin.clone(), [ "exec", "--recall", id.clone() ]))?
+        assert exit_of(full) == 0u64
+        assert full.stdout == search_sample()
+
+        // bare-path listings: directories become headers, names survive, noise lines go
+        let listing = "".clone()
+        for n in 0u64..8u64 {
+            listing.push("services/shipping/components/handler_0")
+            std.text.push_u64(mut listing, n)
+            listing.push(".py\n")
+        }
+        listing.push("services/shipping/components/deeply/nested-tool.py\n")
+        let list_file = tmp.join("tree.txt")?
+        std.sys.write_text(list_file.clone(), listing)?
+        let compressed = spawn(btk_argv(bin.clone(), [ "exec", "--kind", "listing", "--", "cat", list_file.clone() ]))?
+        assert exit_of(compressed) == 0u64
+        assert compressed.stdout.len() < listing.len()
+        assert compressed.stdout.contains("services/shipping/components/")
+        assert compressed.stdout.contains("handler_07.py")
+        assert compressed.stdout.contains("nested-tool.py")
+
+        // ls -la noise: total and dot entries drop, real entries stay verbatim
+        let long = "total 40\ndrwxr-xr-x 2 dev dev 4096 Jan  2 00:16 .\ndrwxr-xr-x 3 dev dev 4096 Jan  2 00:16 ..\n-rw-r--r-- 1 dev dev   48 Jan  2 00:16 handler_00.py\n"
+        let long_file = tmp.join("long.txt")?
+        std.sys.write_text(long_file.clone(), long)?
+        let slim = spawn(btk_argv(bin.clone(), [ "exec", "--kind", "listing", "--", "cat", long_file.clone() ]))?
+        assert exit_of(slim) == 0u64
+        assert !slim.stdout.contains("total 40")
+        assert !slim.stdout.contains(" 00:16 .")
+        assert slim.stdout.contains("-rw-r--r-- 1 dev dev   48 Jan  2 00:16 handler_00.py")
     }
 }

@@ -53,6 +53,37 @@ test "benchmark shapes captured cargo failures without dropping diagnostics" {
     }
 }
 
+test "benchmark compresses captured file listings and search hits without losing files" {
+    provide { std.sys.Host } {
+        let rg = std.sys.Fs.read_text("bench/corpus/commands/files/rg-search-hits.txt")?
+        let hits = btk.bench.shape_output("search", rg)
+        assert hits.len() * 4u64 < rg.len()
+        assert hits.contains("services/analytics/components/handler_11.py")
+        assert hits.contains("RETRY_POLICY")
+        assert hits.contains("2-11:    # request step 00: validate the payload and record the result (×10)")
+        assert btk.bench.shape_output("search", hits) == hits
+
+        let find = std.sys.Fs.read_text("bench/corpus/commands/files/find-tree.txt")?
+        let tree = btk.bench.shape_output("listing", find)
+        assert tree.len() * 3u64 < find.len() * 2u64
+        assert tree.contains("services/orders/components/")
+        assert tree.contains("handler_03_retry.py")
+        assert tree.contains("handler_16.py")
+        assert btk.bench.shape_output("listing", tree) == tree
+
+        let ls = std.sys.Fs.read_text("bench/corpus/commands/files/ls-la-large.txt")?
+        let listing = btk.bench.shape_output("listing", ls)
+        assert listing.len() < ls.len()
+        assert listing.contains("handler_00_retry.py")
+        assert listing.contains("services/payments/components:")
+        assert !listing.contains("total 40")
+        for line in listing.lines() {
+            assert !btk.exec.shape.dot_entry(line)
+        }
+        assert btk.bench.shape_output("listing", listing) == listing
+    }
+}
+
 @timeout(ms: 600000)
 test "e2e: btk bench reports pinned and live measurements plus separate session accounting" {
     provide { std.sys.Host } {
