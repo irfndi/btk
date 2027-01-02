@@ -43,7 +43,7 @@ pub fn capabilities_doc(c: Corpus) -> str {
     md.push("> Generated ${c.updated} from `corpus/capabilities.yaml` by `btk corpus docs`. Do not edit by hand.\n")
     let total = c.capabilities.len()
     md.push("Totals: $total capabilities — ${status_count(c, "implemented")} implemented, ${status_count(c, "in-progress")} in-progress, ${status_count(c, "planned")} planned.\n")
-    md.push("Every implemented capability must name at least one evidence artefact; `btk corpus coverage` and CI enforce it. The harness × capability matrix is in [`compatibility-matrix.md`](compatibility-matrix.md).\n")
+    md.push("Every implemented capability must name at least one evidence artefact; `btk corpus coverage` and CI enforce it. The harness × capability matrix is in [`corpus/compatibility-matrix.md`](../corpus/compatibility-matrix.md).\n")
     for layer in c.layer_order {
         let count = 0u64
         for cap in c.capabilities {

@@ -416,6 +416,12 @@ fn handle_line(line: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sy
 /// The MCP layer entry point. Reads newline-delimited JSON-RPC frames from stdin until EOF and
 /// writes each response as one line on stdout. A broken read or write ends the loop quietly.
 pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    if args.len() > 1u64 && (args[1u64] == "--help" || args[1u64] == "-h") {
+        return btk.cli.Reply {
+            text: "usage: btk mcp\n\nStdio MCP server (JSON-RPC 2.0, one JSON object per line).\nTools: btk_recall, btk_memory_search, btk_memory_add, btk_context, btk_gain.\n",
+            code: 0u8,
+        }
+    }
     let pending = "".clone()
     let eof = false
     while !eof {

@@ -4,7 +4,7 @@
 
 Totals: 81 capabilities — 68 implemented, 11 in-progress, 2 planned.
 
-Every implemented capability must name at least one evidence artefact; `btk corpus coverage` and CI enforce it. The harness × capability matrix is in [`compatibility-matrix.md`](compatibility-matrix.md).
+Every implemented capability must name at least one evidence artefact; `btk corpus coverage` and CI enforce it. The harness × capability matrix is in [`corpus/compatibility-matrix.md`](../corpus/compatibility-matrix.md).
 
 ## exec
 

@@ -229,7 +229,7 @@ pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sy
         "list" => run_list(),
         "validate" => run_validate(args[2u64..]),
         "test" => run_test(args[2u64..]),
-        "help" => btk.cli.Reply { text: USAGE, code: 0u8 },
+        "help" | "--help" | "-h" => btk.cli.Reply { text: USAGE, code: 0u8 },
         other => btk.cli.Reply { text: "btk filters: unknown subcommand '$other'\n$USAGE", code: 2u8 },
     }
 }

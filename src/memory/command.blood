@@ -17,18 +17,20 @@ pub struct SearchPayload {
     pub items: Vec<Record>,
 }
 
+fn memory_usage_text() -> str {
+    "usage: btk memory <add|search|list|export|prune|ingest|merge> [flags]\n  add <text> [--kind k] [--tags a,b] [--harness h] [--session s] [--ttl n]\n  search <query> [--budget n] [--json]\n  list [--kind k] [--limit n]\n  export [--format jsonl] [--out file]\n  prune [--older-than <span>]\n  ingest [--harness h] [--path p] [--since t]\n  merge <a.db> <b.db> [--out c.db]\n"
+}
+
 fn memory_usage() -> btk.cli.Reply {
-    btk.cli.Reply {
-        text: "usage: btk memory <add|search|list|export|prune|ingest|merge> [flags]\n  add <text> [--kind k] [--tags a,b] [--harness h] [--session s] [--ttl n]\n  search <query> [--budget n] [--json]\n  list [--kind k] [--limit n]\n  export [--format jsonl] [--out file]\n  prune [--older-than <span>]\n  ingest [--harness h] [--path p] [--since t]\n  merge <a.db> <b.db> [--out c.db]\n",
-        code: 2u8,
-    }
+    btk.cli.Reply { text: memory_usage_text(), code: 2u8 }
+}
+
+fn context_usage_text() -> str {
+    "usage: btk context [--budget n] [--harness h] [--session s] [--json]\n       btk context checkpoint [--session s] [--harness h]\n       btk context handoff [--session s] [--out file]\n       btk context resume [--session s]\n"
 }
 
 fn context_usage() -> btk.cli.Reply {
-    btk.cli.Reply {
-        text: "usage: btk context [--budget n] [--harness h] [--session s] [--json]\n       btk context checkpoint [--session s] [--harness h]\n       btk context handoff [--session s] [--out file]\n       btk context resume [--session s]\n",
-        code: 2u8,
-    }
+    btk.cli.Reply { text: context_usage_text(), code: 2u8 }
 }
 
 fn flag_value(args: [str], name: str) -> Option<str> {
@@ -357,6 +359,7 @@ fn run_memory(rest: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std
     let sub = rest[0u64]
     let tail = rest[1u64..]
     match sub {
+        "help" | "--help" | "-h" => btk.cli.Reply { text: memory_usage_text(), code: 0u8 },
         "add" => run_add(tail),
         "search" => run_search(tail),
         "list" => run_list(tail),
@@ -369,6 +372,9 @@ fn run_memory(rest: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std
 }
 
 fn run_context_block(rest: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if has_flag(rest, "--help") || has_flag(rest, "-h") {
+        return btk.cli.Reply { text: context_usage_text(), code: 0u8 }
+    }
     let budget = match parse_budget(rest) {
         .Ok(b) => b,
         .Err(reply) => return reply,
@@ -455,6 +461,7 @@ fn run_resume(rest: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std
 fn run_context(rest: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if rest.len() > 0u64 {
         match rest[0u64] {
+            "help" | "--help" | "-h" => return btk.cli.Reply { text: context_usage_text(), code: 0u8 },
             "checkpoint" => return run_checkpoint(rest[1u64..]),
             "handoff" => return run_handoff(rest[1u64..]),
             "resume" => return run_resume(rest[1u64..]),
