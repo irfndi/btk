@@ -1,18 +1,14 @@
 namespace btk.exec.store
 
-/// Where the original of a shaped run is kept so `btk exec --recall <id>` can print it again.
+/// Where the original of a shaped run is kept so `btk recall <id>` can print it again.
 /// Content-addressed (FNV-1a over the bytes), local, never uploaded: one file per distinct
 /// output, so the same failing build twice costs one file.
 ///
-/// `BTK_HOME` overrides the location; otherwise `$HOME/.cache/btk/recall`.
+/// `BTK_HOME` overrides the location; otherwise `$XDG_DATA_HOME/btk/recall`
+/// (`~/.local/share/btk/recall`).
 pub fn dir() -> str needs { std.sys.Env } {
-    match std.sys.Env.var("BTK_HOME") {
-        .Some(home) => "$home/recall",
-        .None => match std.sys.Env.var("HOME") {
-            .Some(home) => "$home/.cache/btk/recall",
-            .None => "/tmp/btk-recall",
-        },
-    }
+    let paths = btk.core.paths.resolve()
+    std.path.join(paths.data_dir, "recall")
 }
 
 /// A 12-hex-character content id: the same bytes always name the same recall slot.
@@ -45,15 +41,108 @@ fn path_for(id: str) -> str needs { std.sys.Env } {
     "$d/$id.out"
 }
 
-/// Keep the original: returns its id.
-pub fn save(text: str) -> str
-    needs { std.sys.Fs, std.sys.Env }
-    fails { std.sys.IoError } {
-    let id = id_of(text)
+/// Retention policy for the recall store. A zero field disables that limit.
+@derive(Eq, Copy)
+pub struct Policy {
+    pub retention_days: u64 = 30u64,
+    pub max_entries: u64 = 200u64,
+    pub max_bytes: u64 = 67_108_864u64,
+}
+
+pub fn default_policy() -> Policy {
+    Policy {}
+}
+
+/// The policy from config, defaulting when the config is missing or malformed (fail-open).
+pub fn policy() -> Policy needs { std.sys.Env, std.sys.Fs } {
+    let loaded: Result<btk.core.config.Config, btk.core.config.ConfigError> = try {
+        .Ok(btk.core.config.load()?)
+    } catch {
+        e => .Err(e),
+    }
+    match loaded {
+        .Ok(cfg) => Policy {
+            retention_days: cfg.recall_retention_days,
+            max_entries: cfg.recall_max_entries,
+            max_bytes: cfg.recall_max_bytes,
+        },
+        .Err(_) => default_policy(),
+    }
+}
+
+pub struct Entry {
+    pub id: str,
+    pub bytes: u64,
+    pub mtime: i64,
+}
+
+/// Every stored entry, newest first. Fails open to an empty list.
+pub fn entries() -> Vec<Entry> needs { std.sys.Fs, std.sys.Env } {
+    let out: Vec<Entry> = Vec.new()
     let d = dir()
-    std.sys.Fs.make_dir_all(d)?
-    std.sys.write_text("$d/$id.out", text)?
-    id
+    let listing = std.sys.Fs.list(d) catch { _ => return out }
+    for item in listing {
+        let name = item.name.clone()
+        if !name.ends_with(".out") || name.len() <= 4u64 {
+            continue
+        }
+        let id = name[0u64..name.len() - 4u64].clone()
+        let p = "$d/$name"
+        let st = std.sys.Fs.lstat(p) catch { _ => continue }
+        if st.kind != std.sys.FileKind.File {
+            continue
+        }
+        let bytes = st.len
+        out.push(Entry { id: id, bytes: bytes, mtime: st.modified.ns / 1_000_000_000i64 })
+    }
+    out.sort_by { a, b => {
+        if a.mtime > b.mtime { return std.Ordering.Less }
+        if a.mtime < b.mtime { return std.Ordering.Greater }
+        if a.id < b.id { return std.Ordering.Less }
+        if a.id > b.id { return std.Ordering.Greater }
+        std.Ordering.Equal
+    } }
+    out
+}
+
+/// Drop entries older than the TTL and the oldest entries past the count/byte caps.
+/// Never fails: an entry that cannot be removed is simply left in place.
+pub fn prune_with(p: Policy, now: i64) -> u64 needs { std.sys.Fs, std.sys.Env } {
+    let items = entries()
+    let ttl_secs = std.u64.saturating_mul(p.retention_days, 86_400u64)
+    let mut_kept: u64 = 0u64
+    let mut_bytes: u64 = 0u64
+    let removed = 0u64
+    for e in items {
+        let age = now - e.mtime
+        let expired = p.retention_days > 0u64 && age > ttl_secs.to_i64()
+        let over_count = p.max_entries > 0u64 && mut_kept >= p.max_entries
+        let over_bytes = p.max_bytes > 0u64 && mut_bytes + e.bytes > p.max_bytes
+        if expired || over_count || over_bytes {
+            let pth = path_for(e.id.clone())
+            std.sys.Fs.remove(pth) catch { _ => () }
+            removed += 1u64
+        } else {
+            mut_kept += 1u64
+            mut_bytes += e.bytes
+        }
+    }
+    removed
+}
+
+/// Apply the configured policy with the current clock (best effort).
+pub fn prune() -> u64 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let p = policy()
+    prune_with(p, btk.core.clock.now_secs())
+}
+
+/// Total bytes on disk for the recall store (used by `btk recall --list`).
+pub fn total_bytes(items: Vec<Entry>) -> u64 {
+    let total = 0u64
+    for e in items {
+        total += e.bytes
+    }
+    total
 }
 
 /// The original behind an id, `.None` when it was never stored or already pruned.
@@ -64,4 +153,18 @@ pub fn load(id: str) -> Option<str>
     if !(std.sys.Fs.exists(p) ?? false) { return .None }
     let t = std.sys.Fs.read_text(p) ?? ""
     if t.is_empty() { .None } else { .Some(t) }
+}
+
+/// Keep the original: returns its id. Applies the configured TTL and caps afterwards so the
+/// store cannot grow unbounded; cleanup failures never fail the save.
+pub fn save(text: str) -> str
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock }
+    fails { std.sys.IoError } {
+    let id = id_of(text)
+    let d = dir()
+    std.sys.Fs.make_dir_all(d)?
+    std.sys.write_text("$d/$id.out", text)?
+    let p = policy()
+    let _ = prune_with(p, btk.core.clock.now_secs())
+    id
 }

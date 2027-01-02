@@ -1,0 +1,69 @@
+namespace btk.exec.recall
+
+pub const USAGE: str = """
+usage: btk recall <id>
+       btk recall --list
+       btk recall --prune
+
+Print the full original output BTK stored under <id> (the id printed by a cut
+`btk exec` line or a pruned proxy tool result). Entries expire after
+[recall] retention_days (default 30) and are capped by max_entries / max_bytes.
+
+flags:
+  --list     list stored entries, newest first
+  --prune    drop expired entries and anything over the configured caps
+  -h, --help print this message
+"""
+
+fn out(text: str) -> btk.cli.Reply {
+    btk.cli.Reply { text: text.clone(), code: 0u8 }
+}
+
+fn err_reply(text: str) -> btk.cli.Reply {
+    btk.cli.Reply { text: text.clone(), code: 1u8 }
+}
+
+fn list_text() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let items = btk.exec.store.entries()
+    let lines: Vec<str> = Vec.new()
+    lines.push("recall entries (newest first)".clone())
+    if items.len() == 0u64 {
+        lines.push("no recall entries".clone())
+    } else {
+        lines.push("id  bytes  age_secs".clone())
+        let now = btk.core.clock.now_secs()
+        for e in items.clone() {
+            let age = if now > e.mtime { now - e.mtime } else { 0i64 }
+            lines.push("${e.id}  ${e.bytes}  ${age}")
+        }
+        let total = btk.exec.store.total_bytes(items)
+        lines.push("total ${total} bytes".clone())
+    }
+    let joined = std.text.join(lines, "\n")
+    "$joined\n"
+}
+
+/// `btk recall` — args[0] is `recall`.
+pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if args.len() <= 1u64 {
+        return btk.cli.Reply { text: USAGE, code: 2u8 }
+    }
+    let first = args[1u64]
+    if first == "--help" || first == "-h" {
+        return out(USAGE)
+    }
+    if first == "--list" {
+        return out(list_text())
+    }
+    if first == "--prune" {
+        let removed = btk.exec.store.prune()
+        return out("btk recall: removed $removed expired or over-limit entries\n")
+    }
+    if first.starts_with("--") {
+        return btk.cli.Reply { text: "btk recall: unknown flag '$first'\n", code: 2u8 }
+    }
+    match btk.exec.store.load(first.clone()) {
+        .Some(full) => out(full),
+        .None => err_reply("btk recall: no entry '$first'\n"),
+    }
+}

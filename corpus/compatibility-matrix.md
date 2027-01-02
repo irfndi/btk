@@ -40,6 +40,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `proxy.model_route` | proxy | ● | ● | ● | ● | ● | ? | ● | ● |
 | `proxy.endpoint_config` | proxy | ● | ● | ● | ● | ● | ● | ● | ● |
 | `proxy.request_hook_bridge` | proxy | ◐ | ◐ | ● | ● | — | — | ● | — |
+| `proxy.service` | proxy | — | — | — | — | — | — | — | — |
 
 ### memory
 
@@ -73,6 +74,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `adapters.plugin_harnesses` | adapters | — | — | — | ● | — | — | ● | — |
 | `adapters.rules_only` | adapters | — | — | — | — | — | ◐ | ◐ | — |
 | `adapters.mcp_register` | adapters | ● | ● | ● | ● | ● | ● | ● | ● |
+| `adapters.proxy_base_url` | adapters | ● | ● | — | ● | — | — | — | — |
 | `adapters.skill_file` | adapters | ● | ● | ● | ● | ● | ● | ● | ● |
 | `adapters.acp_relay` | adapters | — | — | — | — | — | — | — | — |
 | `adapters.agent_sdk_hooks` | adapters | — | — | — | — | — | — | ● | — |
@@ -168,6 +170,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `memory.cross_harness` | memory | — | ● | ◐ | ◐ | ● | ● | ● | ? | ? | ◐ | ● | ◐ | ? | ? | ◐ |
 | `memory.search_cli` | memory | — | — | ● | ● | ● | ● | ● | ● | ● | ● | ● | ● | ● | ◐ | ● |
 | `memory.redaction` | memory | — | ● | ● | ● | ● | ● | ● | ● | ● | ● | ● | ● | — | ● | — |
+| `proxy.service` | proxy | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
 | `adapters.registry_detect` | adapters | ● | ● | ● | ● | ● | ● | ● | ● | ● | ● | ● | ● | ● | ● | ● |
 | `adapters.hook_installer` | adapters | ● | — | ● | ◐ | ◐ | ● | — | — | ● | ◐ | ● | ● | — | ● | ◐ |
 | `adapters.claude_code` | adapters | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
@@ -182,6 +185,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `adapters.plugin_harnesses` | adapters | — | — | ● | — | — | — | — | — | ● | — | — | — | — | — | — |
 | `adapters.rules_only` | adapters | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
 | `adapters.mcp_register` | adapters | — | — | ● | ● | ● | ● | ● | ● | ● | ● | ● | ● | ● | ◐ | ● |
+| `adapters.proxy_base_url` | adapters | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
 | `adapters.skill_file` | adapters | — | — | ● | ● | ● | ● | ● | — | ● | ● | ● | — | — | — | — |
 | `adapters.acp_relay` | adapters | — | — | — | ● | — | — | ● | — | — | — | — | — | — | — | — |
 | `adapters.agent_sdk_hooks` | adapters | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
@@ -229,6 +233,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `memory.cross_harness` | memory | — | — | — | — | — | — | ● | — |
 | `memory.search_cli` | memory | ● | ● | ● | ● | ● | ● | ● | — |
 | `memory.redaction` | memory | — | — | — | — | — | — | — | — |
+| `proxy.service` | proxy | — | — | — | — | — | — | — | — |
 | `adapters.registry_detect` | adapters | ● | ● | ● | ● | ● | ● | ● | ● |
 | `adapters.hook_installer` | adapters | ● | ● | ● | ● | — | — | ● | — |
 | `adapters.claude_code` | adapters | — | — | — | — | — | — | — | — |
@@ -243,6 +248,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `adapters.plugin_harnesses` | adapters | — | ● | ● | — | ● | — | — | — |
 | `adapters.rules_only` | adapters | ● | — | — | ● | — | ● | — | — |
 | `adapters.mcp_register` | adapters | — | — | — | — | — | — | — | — |
+| `adapters.proxy_base_url` | adapters | — | — | — | — | — | — | — | — |
 | `adapters.skill_file` | adapters | ● | ● | ● | ● | ● | ● | ● | — |
 | `adapters.acp_relay` | adapters | — | — | — | — | — | — | — | ● |
 | `adapters.agent_sdk_hooks` | adapters | — | — | — | — | — | — | ● | — |
@@ -395,7 +401,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `exec.output_transform` | exec | Non-shell tool results (Read/Grep/MCP) are shaped where a harness can rewrite tool output. | integration, e2e, fuzz | implemented | 11 |
 | `exec.fail_safe` | exec | Every hook fails open: errors, timeouts or malformed input leave the command untouched; exit code, stderr and signal survive. | fuzz, lean, e2e | implemented | 24 |
 | `exec.lossy_summary` | exec | Opt-in lossy summaries declare what was dropped and how to recover the original. | e2e, fuzz | in-progress | 24 |
-| `exec.recall` | exec | Retrieve the original command/tool output from a local content-addressed store by id or path with TTL. | integration, e2e | in-progress | 27 |
+| `exec.recall` | exec | Retrieve the original command/tool output from a local content-addressed store by id or path with TTL. | integration, e2e | implemented | 27 |
 | `exec.bypass` | exec | Run one command unfiltered with `btk bypass`, still counted in the ledger. | integration, e2e | implemented | 24 |
 | `exec.tee` | exec | Spill the full output to a local artifact and emit only a pointer when output exceeds the cap. | e2e | implemented | 11 |
 | `exec.filter_packs` | exec | Editable TOML filter packs extend or disable built-in shapes per kind or command prefix, layered user then project with fail-open fallback. | integration, e2e, fuzz | implemented | 24 |
@@ -420,6 +426,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `memory.cross_harness` | memory | The same memory carries across harnesses (Claude Code today, Codex tomorrow) without re-teaching. | integration, e2e | implemented | 23 |
 | `memory.search_cli` | memory | `btk memory search` lets the agent search memory on demand. | integration, e2e | implemented | 28 |
 | `memory.redaction` | memory | Secrets are redacted before memory is injected, stored or reported. | fuzz, integration | implemented | 20 |
+| `proxy.service` | proxy | `btk proxy service install|uninstall|status|start|stop` writes a user-level systemd --user unit or launchd plist for the loopback-only proxy, and `btk launch <claude|codex|opencode>` exports its base URL per child with fail-open behaviour. | integration, e2e | implemented | all |
 | `adapters.registry_detect` | adapters | Detect installed harnesses (old and new names) and their hook capabilities before writing anything. | integration | implemented | 31 |
 | `adapters.hook_installer` | adapters | Idempotently patch, back up and uninstall harness hook configuration in exact per-harness JSON/TOML shapes. | integration, e2e | implemented | 24 |
 | `adapters.claude_code` | adapters | Full Claude Code adapter: hooks, base URL, CLAUDE.md/AGENTS.md, MCP, transcript ingest. | e2e | in-progress | 1 |
@@ -434,6 +441,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `adapters.plugin_harnesses` | adapters | Adapters for plugin-based harnesses (opencode, Kilo Code, Amp, Cline SDK, Pi/OMP, Hermes, OpenClaw). | integration, e2e | implemented | 7 |
 | `adapters.rules_only` | adapters | Rules-file fallback for harnesses without shell hooks: instruction block tells the agent to prefer btk commands. | integration, e2e | implemented | 5 |
 | `adapters.mcp_register` | adapters | Register the BTK MCP server/skill in each harness's MCP config without clobbering existing servers. | integration, e2e | planned | 21 |
+| `adapters.proxy_base_url` | adapters | `btk init --proxy` wires Claude Code (ANTHROPIC_BASE_URL), Codex (model_providers base_url) and OpenCode (provider baseURL) to the loopback proxy, preserving secrets and file permissions, and uninstall removes it. | integration, e2e | implemented | 3 |
 | `adapters.skill_file` | adapters | Install the BTK skill/instruction file so the agent knows the btk commands and recall tool. | integration, e2e | implemented | 23 |
 | `adapters.acp_relay` | adapters | Optional ACP relay that observes/rewrites prompts and tool updates for any ACP-speaking agent. | e2e | planned | 3 |
 | `adapters.agent_sdk_hooks` | adapters | Hook adapters for embedded agents (Claude Agent SDK, Cline SDK) using their programmatic hook APIs. | integration, e2e | planned | 2 |

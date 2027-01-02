@@ -1346,10 +1346,12 @@ capabilities:
   - e2e
   evidence_refs:
   - src/exec/store.blood
+  - src/exec/recall.blood
   - src/exec.blood
   - src/exec_e2e_tests.blood
+  - src/recall_proxy_ux_e2e_tests.blood
   - tests/fixtures/replay/exec_pytest.txt
-  status: in-progress
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -1486,7 +1488,7 @@ capabilities:
       mechanism: SDK hooks PreToolUse callback (HookMatcher)
       confidence: verified
       source: https://code.claude.com/docs/en/agent-sdk/hooks.md
-  notes: 'Content-addressed recall by id shipped and tested; no TTL or prune yet.'
+  notes: 'Content-addressed recall under ~/.local/share/btk/recall with top-level `btk recall <id>`, --list, --prune, [recall]/[exec] TTL (default 30 days) and max_entries/max_bytes caps; the proxy saves pruned tool results and answers btk_retrieve from the same store.'
 - id: exec.bypass
   layer: exec
   promise: Run one command unfiltered with `btk bypass`, still counted in the ledger.
@@ -4306,6 +4308,20 @@ capabilities:
       mechanism: applies to every injected/stored/reported memory regardless of harness
       confidence: verified
       source: research/harnesses.md
+- id: proxy.service
+  layer: proxy
+  promise: '`btk proxy service install|uninstall|status|start|stop` writes a user-level systemd --user unit or launchd plist for the loopback-only proxy, and `btk launch <claude|codex|opencode>` exports its base URL per child with fail-open behaviour.'
+  evidence:
+  - integration
+  - e2e
+  evidence_refs:
+  - src/proxy/service.blood
+  - src/launch.blood
+  - src/recall_proxy_ux_e2e_tests.blood
+  - src/proxy_e2e_tests.blood
+  status: implemented
+  harness_support: {}
+  harness_independent: true
 - id: adapters.registry_detect
   layer: adapters
   promise: Detect installed harnesses (old and new names) and their hook capabilities before writing anything.
@@ -4618,7 +4634,7 @@ capabilities:
   - src/adapters/spec.blood
   - src/adapters_tests.blood
   - skills/btk/SKILL.md
-  notes: 'Hooks, CLAUDE.md and skill shipped; proxy base URL, MCP registration and automatic transcript ingest are not wired by init.'
+  notes: 'Hooks, CLAUDE.md and skill shipped; `btk init --proxy` sets env.ANTHROPIC_BASE_URL to the loopback proxy; MCP registration and automatic transcript ingest are not wired by init.'
   status: in-progress
   harness_support:
     claude-code:
@@ -4635,7 +4651,7 @@ capabilities:
   - src/adapters/spec.blood
   - src/adapters_tests.blood
   - skills/btk/SKILL.md
-  notes: 'Hooks, AGENTS.md and skill shipped; model_providers base_url, MCP and rollout ingest are not wired.'
+  notes: 'Hooks, AGENTS.md and skill shipped; `btk init --proxy` adds [model_providers.btk] with the loopback base_url; MCP and rollout ingest are not wired.'
   status: in-progress
   harness_support:
     codex:
@@ -4669,7 +4685,7 @@ capabilities:
   - src/adapters/spec.blood
   - src/adapters_tests.blood
   - skills/btk/SKILL.md
-  notes: 'V2 plugin (tool-result shaping, context injection, model-request bridge), AGENTS.md and skill shipped; provider baseURL and mcp.servers are not wired; transcript ingest is in the memory layer.'
+  notes: 'V2 plugin (tool-result shaping, context injection, model-request bridge), AGENTS.md and skill shipped; `btk init --proxy` adds providers.btk.settings.baseURL; mcp.servers is not wired; transcript ingest is in the memory layer.'
   status: in-progress
   harness_support:
     opencode:
@@ -4961,6 +4977,34 @@ capabilities:
       mechanism: auggie mcp add <name>
       confidence: verified
       source: https://docs.augmentcode.com/cli/hooks
+- id: adapters.proxy_base_url
+  layer: adapters
+  promise: '`btk init --proxy` wires Claude Code (ANTHROPIC_BASE_URL), Codex (model_providers base_url) and OpenCode (provider baseURL) to the loopback proxy, preserving secrets and file permissions, and uninstall removes it.'
+  evidence:
+  - integration
+  - e2e
+  evidence_refs:
+  - src/adapters/proxycfg.blood
+  - src/adapters/install.blood
+  - src/adapters/files.blood
+  - src/recall_proxy_ux_e2e_tests.blood
+  status: implemented
+  harness_support:
+    claude-code:
+      support: full
+      mechanism: settings.json env.ANTHROPIC_BASE_URL = http://127.0.0.1:<port>
+      confidence: verified
+      source: research/harnesses.md
+    codex:
+      support: full
+      mechanism: config.toml [model_providers.btk].base_url + model_provider
+      confidence: verified
+      source: research/harnesses.md
+    opencode:
+      support: full
+      mechanism: opencode.json providers.btk.settings.baseURL
+      confidence: verified
+      source: research/harnesses.md
 - id: adapters.skill_file
   layer: adapters
   promise: Install the BTK skill/instruction file so the agent knows the btk commands and recall tool.

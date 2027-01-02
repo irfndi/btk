@@ -42,7 +42,7 @@ test "repo corpus validates and covers every capability" {
         }
     }
     assert btk.corpus.coverage(corpus).len() == 0u64
-    assert corpus.capabilities.len() == 79u64
+    assert corpus.capabilities.len() == 81u64
     }
 }
 

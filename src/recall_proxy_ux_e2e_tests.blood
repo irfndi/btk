@@ -1,0 +1,313 @@
+namespace btk.tests
+
+// End-to-end tests for Track 4: recall store polish, the `btk recall` command, in-proxy
+// btk_retrieve answering, `btk proxy service`, opt-in `btk init --proxy`, and `btk launch`.
+const RECALL_UX_DRIVER: str = """
+import os, subprocess, sys, pathlib, time
+BIN, HOME, DIR = sys.argv[1], sys.argv[2], sys.argv[3]
+home = pathlib.Path(HOME)
+home.mkdir(parents=True, exist_ok=True)
+env = dict(os.environ, BTK_HOME=HOME, HOME=str(pathlib.Path(DIR) / 'userhome'))
+os.makedirs(env['HOME'], exist_ok=True)
+def run(*args, check=True):
+    r = subprocess.run([BIN, *args], capture_output=True, text=True, env=env, timeout=20)
+    if check and r.returncode != 0:
+        raise AssertionError((args, r.returncode, r.stdout, r.stderr))
+    return r
+big = pathlib.Path(DIR) / 'big.txt'
+full = chr(10).join(['head'] + ['line %03d abcdefghijklmnopqrstuvwxyz' % i for i in range(400)])
+big.write_text(full)
+out = run('exec', '--budget', '300', '--', 'cat', str(big)).stdout
+assert '--recall ' in out, out
+rid = out.strip().split('--recall ')[-1].strip()
+assert run('recall', rid).stdout == full
+assert run('exec', '--recall', rid).stdout == full
+missing = run('recall', '000000000000', check=False)
+assert missing.returncode == 1 and 'no entry' in missing.stderr, missing.stderr
+lst = run('recall', '--list').stdout
+assert rid in lst and 'total' in lst, lst
+assert run('recall', '--help').returncode == 0
+(home / 'config.toml').write_text('[recall]' + chr(10) + 'max_entries = 2' + chr(10) + 'retention_days = 30' + chr(10))
+for i in range(4):
+    g = pathlib.Path(DIR) / ('variant%d.txt' % i)
+    g.write_text('variant %d' % i + chr(10) + full)
+    run('exec', '--budget', '300', '--', 'cat', str(g))
+entries = list((home / 'recall').glob('*.out'))
+assert len(entries) <= 2, len(entries)
+(home / 'config.toml').write_text('[recall]' + chr(10) + 'retention_days = 1' + chr(10) + 'max_entries = 0' + chr(10))
+entries = list((home / 'recall').glob('*.out'))
+assert entries
+old = entries[0]
+os.utime(old, (time.time() - 3 * 86400, time.time() - 3 * 86400))
+pruned = run('recall', '--prune').stdout
+assert 'removed' in pruned and (not old.exists()), pruned
+(home / 'config.toml').write_text('[exec]' + chr(10) + 'max_entries = 1' + chr(10))
+for i in range(3):
+    g = pathlib.Path(DIR) / ('exec%d.txt' % i)
+    g.write_text('exec %d' % i + chr(10) + full)
+    run('exec', '--budget', '300', '--', 'cat', str(g))
+assert len(list((home / 'recall').glob('*.out'))) <= 1
+"""
+
+const INIT_PROXY_DRIVER: str = """
+import os, subprocess, sys, pathlib, json, stat
+BIN, HOME, DIR = sys.argv[1], sys.argv[2], sys.argv[3]
+home = pathlib.Path(HOME)
+for d in ('.claude', '.codex', '.config/opencode'):
+    (home / d).mkdir(parents=True, exist_ok=True)
+settings = home / '.claude' / 'settings.json'
+settings.write_text(json.dumps({'env': {'KEEP_SECRET': 'sk-test-secret-xyz'}, 'other': 1}))
+os.chmod(settings, 0o600)
+codex = home / '.codex' / 'config.toml'
+codex.write_text('[model_providers.other]' + chr(10) + 'name = "other"' + chr(10))
+opencode = home / '.config' / 'opencode' / 'opencode.json'
+opencode.write_text(json.dumps({'providers': {'other': {'settings': {'baseURL': 'https://api.example.com'}}}}))
+env = dict(os.environ, HOME=HOME, XDG_CONFIG_HOME=str(home / '.config'))
+env.pop('BTK_HOME', None)
+def run(*args, check=True):
+    r = subprocess.run([BIN, *args], capture_output=True, text=True, env=env, timeout=20)
+    if check and r.returncode != 0:
+        raise AssertionError((args, r.returncode, r.stdout, r.stderr))
+    return r
+dry = run('init', '--agent', 'claude-code', '--agent', 'codex', '--agent', 'opencode', '--proxy', '--dry-run', '--json')
+assert 'sk-test-secret-xyz' not in dry.stdout, dry.stdout
+assert 'https://api.example.com' not in dry.stdout
+assert json.loads(dry.stdout)['dry_run'] is True
+assert 'ANTHROPIC_BASE_URL' not in settings.read_text()
+run('init', '--agent', 'claude-code', '--agent', 'codex', '--agent', 'opencode', '--proxy', '--json')
+assert stat.S_IMODE(os.stat(settings).st_mode) == 0o600
+data = json.loads(settings.read_text())
+assert data['env']['KEEP_SECRET'] == 'sk-test-secret-xyz'
+assert data['env']['ANTHROPIC_BASE_URL'] == 'http://127.0.0.1:8787'
+cfg = codex.read_text()
+assert '[model_providers.btk]' in cfg and 'base_url = "http://127.0.0.1:8787/v1"' in cfg
+assert '[model_providers.other]' in cfg
+oc = json.loads(opencode.read_text())
+assert oc['providers']['btk']['settings']['baseURL'] == 'http://127.0.0.1:8787/v1'
+assert oc['providers']['other']['settings']['baseURL'] == 'https://api.example.com'
+run('uninstall', '--agent', 'claude-code', '--agent', 'codex', '--agent', 'opencode', '--json')
+assert json.loads(settings.read_text())['env'] == {'KEEP_SECRET': 'sk-test-secret-xyz'}
+assert 'model_providers.btk' not in codex.read_text() and '[model_providers.other]' in codex.read_text()
+oc2 = json.loads(opencode.read_text())
+assert 'btk' not in oc2['providers'] and 'other' in oc2['providers']
+# fail closed on hardlinks and dangling symlinks in dry-run and apply
+link_home = pathlib.Path(DIR) / 'hardhome'
+(link_home / '.claude').mkdir(parents=True, exist_ok=True)
+hard = link_home / '.claude' / 'settings.json'
+hard.write_text('{}')
+os.link(hard, link_home / 'settings-link.json')
+env2 = dict(env, HOME=str(link_home))
+for extra in (['--dry-run'], []):
+    r = subprocess.run([BIN, 'init', '--agent', 'claude-code', '--json', *extra], capture_output=True, text=True, env=env2, timeout=20)
+    out = r.stdout if r.stdout.strip().startswith('{') else r.stderr
+    ops = json.loads(out)['ops']
+    assert any(o['action'] == 'error' and 'hardlink' in o['detail'] for o in ops), ops
+assert hard.read_text() == '{}'
+dangle_home = pathlib.Path(DIR) / 'danglehome'
+(dangle_home / '.claude').mkdir(parents=True, exist_ok=True)
+os.symlink(str(dangle_home / 'missing.json'), str(dangle_home / '.claude' / 'settings.json'))
+env3 = dict(env, HOME=str(dangle_home))
+for extra in (['--dry-run'], []):
+    r = subprocess.run([BIN, 'init', '--agent', 'claude-code', '--json', *extra], capture_output=True, text=True, env=env3, timeout=20)
+    out = r.stdout if r.stdout.strip().startswith('{') else r.stderr
+    ops = json.loads(out)['ops']
+    assert any(o['action'] == 'error' and 'symlink' in o['detail'] for o in ops), ops
+# symlink preserved through apply
+sym_home = pathlib.Path(DIR) / 'symhome'
+(sym_home / '.claude').mkdir(parents=True, exist_ok=True)
+(sym_home / 'real').mkdir(parents=True, exist_ok=True)
+real = sym_home / 'real' / 'settings.json'
+real.write_text(json.dumps({'env': {'A': '1'}}))
+os.chmod(real, 0o640)
+os.symlink(str(real), str(sym_home / '.claude' / 'settings.json'))
+env4 = dict(env, HOME=str(sym_home))
+r = subprocess.run([BIN, 'init', '--agent', 'claude-code', '--json'], capture_output=True, text=True, env=env4, timeout=20)
+assert r.returncode == 0, r.stderr
+assert os.path.islink(str(sym_home / '.claude' / 'settings.json'))
+assert stat.S_IMODE(os.stat(real).st_mode) == 0o640
+assert 'hooks' in real.read_text()
+"""
+
+const SERVICE_LAUNCH_DRIVER: str = """
+import os, subprocess, sys, pathlib, socket, threading, time
+BIN, HOME, DIR = sys.argv[1], sys.argv[2], sys.argv[3]
+home = pathlib.Path(HOME)
+home.mkdir(parents=True, exist_ok=True)
+env = dict(os.environ, HOME=HOME, XDG_CONFIG_HOME=str(home / '.config'))
+env.pop('BTK_HOME', None)
+def run(*args, check=True, **extra):
+    r = subprocess.run([BIN, *args], capture_output=True, text=True, env=dict(env, **extra), timeout=20)
+    if check and r.returncode != 0:
+        raise AssertionError((args, r.returncode, r.stdout, r.stderr))
+    return r
+run('proxy', 'service', 'install', '--platform', 'linux', '--port', '8791')
+unit = home / '.config' / 'systemd' / 'user' / 'btk-proxy.service'
+text = unit.read_text()
+assert '127.0.0.1' in text and '0.0.0.0' not in text and '--port 8791' in text, text
+run('proxy', 'service', 'install', '--platform', 'linux', '--port', '8791')
+assert unit.read_text() == text
+st = run('proxy', 'service', 'status', '--platform', 'linux')
+assert 'state=installed' in st.stdout and '127.0.0.1' in st.stdout, st.stdout
+run('proxy', 'service', 'uninstall', '--platform', 'linux')
+assert not unit.exists()
+run('proxy', 'service', 'install', '--platform', 'macos', '--port', '8792')
+plist = home / 'Library' / 'LaunchAgents' / 'com.btk.proxy.plist'
+ptext = plist.read_text()
+assert '<key>Label</key><string>com.btk.proxy</string>' in ptext and '<string>8792</string>' in ptext, ptext
+assert '0.0.0.0' not in ptext
+run('proxy', 'service', 'uninstall', '--platform', 'macos')
+assert not plist.exists()
+# launch: healthy proxy port from a real listener, env exported only to the child
+srv = socket.socket(); srv.bind(('127.0.0.1', 0)); srv.listen(8)
+port = srv.getsockname()[1]
+stop = False
+def loop():
+    srv.settimeout(0.2)
+    while not stop:
+        try:
+            c, _ = srv.accept(); c.close()
+        except OSError:
+            pass
+t = threading.Thread(target=loop, daemon=True); t.start()
+(home / 'config.toml').write_text('[proxy]' + chr(10) + 'port = %d' % port + chr(10))
+binroot = pathlib.Path(DIR) / 'fakebin'
+binroot.mkdir(parents=True, exist_ok=True)
+for name, var in (('claude', 'ANTHROPIC_BASE_URL'), ('codex', 'OPENAI_BASE_URL'), ('opencode', 'OPENCODE_BASE_URL')):
+    p = binroot / name
+    script = '#!/usr/bin/env python3' + chr(10) + 'import os, sys' + chr(10) + 'print("ARGS:" + " ".join(sys.argv[1:]))' + chr(10) + 'print("BASE_BTKVAR:" + os.environ.get("' + var + '", ""))' + chr(10) + 'sys.exit(3)' + chr(10)
+    p.write_text(script)
+    os.chmod(p, 0o755)
+    r = run('launch', name, '--model', 'x', check=False, PATH=str(binroot) + ':' + os.environ.get('PATH', ''), BTK_HOME=HOME)
+    assert r.returncode == 3, (name, r.returncode, r.stdout, r.stderr)
+    assert 'ARGS:--model x' in r.stdout
+    expected = 'http://127.0.0.1:%d' % port + ('' if name == 'claude' else '/v1')
+    assert ('BASE_BTKVAR:' + expected) in r.stdout, (name, r.stdout)
+stop = True
+srv.close()
+# fail-open: unreachable port leaves the harness untouched and keeps its exit code
+(home / 'config.toml').write_text('[proxy]' + chr(10) + 'port = 1' + chr(10))
+r = run('launch', 'claude', '--model', 'y', check=False, PATH=str(binroot) + ':' + os.environ.get('PATH', ''), BTK_HOME=HOME)
+assert r.returncode == 3 and 'ARGS:--model y' in r.stdout
+assert 'BASE_BTKVAR:' in r.stdout and 'http://127.0.0.1' not in r.stdout
+assert 'not healthy' in r.stderr
+bad = run('launch', 'bogus', check=False, BTK_HOME=HOME)
+assert bad.returncode == 2
+"""
+
+fn ux_test_binary(tmp_path: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match std.sys.Env.var("BTK_TEST_BIN") {
+        .Some(p) => return .Ok(p),
+        .None => (),
+    }
+    let local = "./btk"
+    let present = std.sys.Fs.exists(local) catch { _ => false }
+    if present { return .Ok(local.clone()) }
+    let built = std.path.join(tmp_path, "btk-ux-bin")
+    let output = std.sys.Process.run_status(std.sys.shell_command("blood build -o $built")) catch {
+        _ => return .Err("blood build could not run".clone())
+    }
+    let ok = match output.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        _ => false,
+    }
+    if ok { .Ok(built) } else { .Err("blood build failed".clone()) }
+}
+
+fn ux_run_shell(script: str) -> (u8, str, str) needs { std.sys.Process, std.sys.Env } {
+    let output = std.sys.Process.run_status(std.sys.shell_command(script)) catch {
+        _ => return (255u8, "".clone(), "spawn failed".clone())
+    }
+    let code = match output.status {
+        std.sys.Exit.Code { code } => code,
+        _ => 254u8,
+    }
+    (code, output.stdout.clone(), output.stderr.clone())
+}
+
+fn run_ux_driver(prefix: str, driver: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    {
+        let tmp = std.r#test.TempDir.with_prefix(prefix) catch { _ => return }
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let home = tmp.join("home") catch { _ => return }
+        std.sys.Fs.make_dir_all(home) catch { _ => () }
+        let driver_path = std.path.join(dir, "driver.py")
+        std.sys.write_text(driver_path.clone(), driver.clone()) catch { _ => () }
+        let bin = match ux_test_binary(dir) {
+            .Ok(b) => b,
+            .Err(msg) => {
+                dbg(msg)
+                assert false
+                return
+            },
+        }
+        let script = "timeout 60 python3 $driver_path $bin $home $dir"
+        let (code, out, err) = ux_run_shell(script)
+        if code != 0u8 {
+            dbg(out)
+            dbg(err)
+        }
+        assert code == 0u8
+    }
+}
+
+test "e2e: btk recall alias lists, prunes and enforces TTL and caps" {
+    provide { std.sys.Host } {
+        run_ux_driver("btk-recall-ux".clone(), RECALL_UX_DRIVER.clone())
+    }
+}
+
+test "e2e: btk init --proxy wires base URLs, preserves secrets/permissions and fails closed on links" {
+    provide { std.sys.Host } {
+        run_ux_driver("btk-init-proxy".clone(), INIT_PROXY_DRIVER.clone())
+    }
+}
+
+test "e2e: btk proxy service units stay loopback and btk launch exports base URL per child" {
+    provide { std.sys.Host } {
+        run_ux_driver("btk-service-launch".clone(), SERVICE_LAUNCH_DRIVER.clone())
+    }
+}
+
+test "property: recall ids and service units are deterministic and never bind a public address" (seed: u64, mut random: std.Tape) {
+    let text = random.utf8(64u64)
+    let a = btk.exec.store.id_of(text.clone())
+    let b = btk.exec.store.id_of(text.clone())
+    assert a == b && a.len() == 12u64
+    let is_hex = true
+    for i in 0..a.len() {
+        let c = a.byte(i)
+        if !((c >= 48u8 && c <= 57u8) || (c >= 97u8 && c <= 102u8)) {
+            is_hex = false
+        }
+    }
+    assert is_hex
+    let port = random.uint_span(1u64, 65535u64).to_u16()
+    let unit = btk.proxy.service.render_unit("linux".clone(), "/usr/local/bin/btk".clone(), port)
+    assert !unit.contains("0.0.0.0")
+    assert unit.contains("127.0.0.1")
+    assert unit.contains("--port ${port}")
+    let plist = btk.proxy.service.render_unit("macos".clone(), "/usr/local/bin/btk".clone(), port)
+    assert !plist.contains("0.0.0.0") && plist.contains("<string>${port}</string>")
+}
+
+test "property: claude proxy patch is idempotent and preserves unrelated keys" (seed: u64, mut random: std.Tape) {
+    let num = random.uint_span(0u64, 1_000_000u64)
+    let existing = "{\"env\":{\"KEEP\":\"secret-$num\"},\"other\":$num}"
+    let base = "http://127.0.0.1:8787".clone()
+    let once = match btk.adapters.patch_claude_proxy(existing.clone(), base.clone()) {
+        .Ok(v) => v,
+        .Err(_) => "".clone(),
+    }
+    let twice = match btk.adapters.patch_claude_proxy(once.clone(), base.clone()) {
+        .Ok(v) => v,
+        .Err(_) => "".clone(),
+    }
+    assert once == twice
+    assert once.contains("\"ANTHROPIC_BASE_URL\"") && once.contains("KEEP")
+    let back = match btk.adapters.unpatch_claude_proxy(once, base) {
+        .Ok(v) => v,
+        .Err(_) => "".clone(),
+    }
+    assert back.contains("KEEP") && !back.contains("ANTHROPIC_BASE_URL")
+}
