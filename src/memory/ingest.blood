@@ -712,6 +712,13 @@ pub fn parse_jsonl_text(
     (lines, malformed)
 }
 
+/// Codex rollout filenames are `rollout-<timestamp>-<uuid>`; only the basename may carry that
+/// prefix, so a parent directory named e.g. `rollout-notes` never misclassifies another harness.
+fn is_rollout_name(path: str) -> bool {
+    let stem = std.text.ascii_lower_str(file_stem(path)).clone()
+    stem.starts_with("rollout-")
+}
+
 pub fn infer_harness(path: str) -> str {
     let l = std.text.ascii_lower_str(path).clone()
     if l.contains("opencode") {
@@ -724,7 +731,7 @@ pub fn infer_harness(path: str) -> str {
         "crush".clone()
     } else if l.contains("cline") {
         "cline".clone()
-    } else if l.contains("codex") || l.contains("rollout-") {
+    } else if l.contains("codex") || is_rollout_name(path) {
         "codex".clone()
     } else if l.contains("gemini") {
         "gemini-cli".clone()

@@ -333,6 +333,8 @@ test "codex rollout payload unwraps messages, shell calls and outputs" {
     assert fail_is_error
     assert btk.memory.infer_harness("rollout-2027-01-02T01-27-22-01a2d402-2f2e-7411-9796-02b86e01f71e.jsonl") == "codex"
     assert btk.memory.infer_harness("notes.jsonl") == "generic"
+    assert btk.memory.infer_harness("/home/u/.claude/projects/rollout-notes/session.jsonl") == "claude-code"
+    assert btk.memory.infer_harness("/tmp/rollout-builds/chats/gemini-chat.jsonl") == "gemini-cli"
 }
 
 test "codex rollout e2e: real redacted fixture ingests and searches" {
