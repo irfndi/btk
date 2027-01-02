@@ -1,0 +1,185 @@
+namespace btk.tests
+
+fn mcp_test_binary(tmp_path: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match std.sys.Env.var("BTK_TEST_BIN") {
+        .Some(p) => return .Ok(p),
+        .None => (),
+    }
+    let local = "./btk"
+    let present = std.sys.Fs.exists(local) catch { _ => false }
+    if present {
+        return .Ok(local.clone())
+    }
+    let built = std.path.join(tmp_path, "btk-mcp-test-bin")
+    let output = std.sys.Process.run_status(std.sys.shell_command("blood build -o $built")) catch {
+        _ => return .Err("blood build could not run".clone())
+    }
+    let ok = match output.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        _ => false,
+    }
+    if ok {
+        .Ok(built)
+    } else {
+        .Err("blood build failed".clone())
+    }
+}
+
+fn mcp_run_shell(script: str) -> (u8, str, str) needs { std.sys.Process, std.sys.Env } {
+    let output = std.sys.Process.run_status(std.sys.shell_command(script)) catch {
+        _ => return (255u8, "".clone(), "spawn failed".clone())
+    }
+    let code = match output.status {
+        std.sys.Exit.Code { code } => code,
+        _ => 254u8,
+    }
+    (code, output.stdout.clone(), output.stderr.clone())
+}
+
+const MCP_E2E_DRIVER: str = """
+import json, os, pathlib, subprocess, sys
+
+BIN, HOME = sys.argv[1], sys.argv[2]
+env = dict(os.environ, BTK_HOME=HOME, HOME=HOME, XDG_CONFIG_HOME=os.path.join(HOME, '.config'),
+           XDG_DATA_HOME=os.path.join(HOME, '.local', 'share'))
+
+def frames(items):
+    lines = [item if isinstance(item, str) else json.dumps(item) for item in items]
+    return ('\\n'.join(lines) + '\\n').encode()
+
+def run_raw(payload):
+    result = subprocess.run([BIN, 'mcp'], input=payload, capture_output=True, env=env, timeout=15)
+    assert result.returncode == 0, (result.returncode, result.stderr)
+    assert result.stderr == b'', result.stderr
+    return [json.loads(line) for line in result.stdout.decode().splitlines() if line.strip()]
+
+def rpc(items):
+    return run_raw(frames(items))
+
+# Handshake, ping and tool listing round-trip; a notification produces no response.
+out = rpc([
+    {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+    {"jsonrpc": "2.0", "method": "notifications/initialized"},
+    {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+    {"jsonrpc": "2.0", "id": 3, "method": "tools/list"},
+])
+assert len(out) == 3, out
+init = out[0]['result']
+assert init['protocolVersion'] == '2025-06-18'
+assert init['serverInfo']['name'] == 'btk'
+assert 'tools' in init['capabilities']
+assert out[1]['result'] == {}
+names = [t['name'] for t in out[2]['result']['tools']]
+assert names == ['btk_recall', 'btk_memory_search', 'btk_memory_add', 'btk_context', 'btk_gain'], names
+for tool in out[2]['result']['tools']:
+    assert tool['inputSchema']['type'] == 'object'
+
+# Malformed frames never crash the server; each gets a JSON-RPC error and the next frame works.
+out = rpc([
+    'not json at all',
+    '[]',
+    {"jsonrpc": "2.0", "id": 1, "method": "missing"},
+    {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+])
+assert out[0]['id'] is None and out[0]['error']['code'] == -32700, out[0]
+assert out[1]['error']['code'] == -32600, out[1]
+assert out[2]['error']['code'] == -32601, out[2]
+assert out[3]['result'] == {}, out[3]
+
+# Empty stdin exits quietly.
+assert run_raw(b'') == []
+
+# Tool-level failures are clean MCP errors, not crashes.
+out = rpc([
+    {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "nope", "arguments": {}}},
+    {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "btk_recall", "arguments": {}}},
+    {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "btk_memory_add", "arguments": {"text": "x", "kind": "bogus"}}},
+])
+assert all(o['result']['isError'] for o in out), out
+
+# Recall: full retrieval is exact apart from redaction; pagination names the recovery command.
+secret = 'sk-abcdef0123456789abcdef'
+text = '\\n'.join(f'line {i}' + (f' {secret}' if i == 4 else '') for i in range(10))
+h = 0xcbf29ce484222325
+for b in text.encode():
+    h ^= b
+    h = (h * 0x100000001b3) & ((1 << 64) - 1)
+    h ^= h >> 32
+ident = ''.join('0123456789abcdef'[(h >> ((11 - i) * 4)) & 15] for i in range(12))
+recall_dir = pathlib.Path(HOME) / 'recall'
+recall_dir.mkdir(parents=True, exist_ok=True)
+(recall_dir / f'{ident}.out').write_text(text)
+
+out = rpc([
+    {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "btk_recall", "arguments": {"id": ident, "offset": 2, "limit": 3}}},
+    {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "btk_recall", "arguments": {"id": ident}}},
+    {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "btk_recall", "arguments": {"id": "deadbeef0000"}}},
+])
+page = out[0]['result']['content'][0]['text']
+assert out[0]['result']['isError'] is False
+assert page.startswith('line 2\\nline 3\\nline 4'), page
+assert f'btk exec --recall {ident}' in page
+assert secret not in page
+full = out[1]['result']['content'][0]['text']
+assert full.startswith('line 0\\nline 1') and 'line 9' in full
+assert secret not in full and '[REDACTED]' in full
+assert out[2]['result']['isError'] is True
+
+# Memory add/search/context keep secrets out of stored and returned text.
+out = rpc([
+    {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "btk_memory_add", "arguments": {
+        "text": f'needle token {secret} and details', "kind": "fact", "tags": "alpha", "session": "s1"}}},
+    {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "btk_memory_search", "arguments": {"query": "needle"}}},
+    {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "btk_context", "arguments": {"session": "s1", "budget": 100}}},
+])
+assert out[0]['result']['isError'] is False
+assert secret not in out[0]['result']['content'][0]['text']
+search = out[1]['result']['content'][0]['text']
+context = out[2]['result']['content'][0]['text']
+assert 'needle' in search and secret not in search and '[REDACTED]' in search, search
+assert 'needle' in context and secret not in context, context
+
+# Gain reflects the ledger and redacts secret-bearing routes.
+subprocess.run([BIN, 'ledger', 'add', '--before', '100', '--after', '40', '--route', 'echo hi', '--session', 'smoke'],
+               env=env, check=True, capture_output=True, timeout=10)
+subprocess.run([BIN, 'ledger', 'add', '--before', '90', '--after', '50', '--route',
+                'curl -H "Authorization: Bearer bareersecretvalue12345"', '--session', 'smoke'],
+               env=env, check=True, capture_output=True, timeout=10)
+out = rpc([
+    {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "btk_gain", "arguments": {"since": "24h"}}},
+    {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "btk_gain", "arguments": {"since": "not-a-span"}}},
+])
+gain_text = out[0]['result']['content'][0]['text']
+gain = json.loads(gain_text)
+assert gain['events'] == 2, gain
+assert gain['saved'] == 100, gain
+assert 'bareersecretvalue12345' not in gain_text
+assert out[1]['result']['isError'] is True
+"""
+
+test "mcp server speaks JSON-RPC 2.0 over stdio and serves every tool fail-open" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-mcp-e2e")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let home = tmp.join("home")?
+        std.sys.Fs.make_dir_all(home.clone()) catch { _ => () }
+        let driver = std.path.join(dir, "driver.py")
+        std.sys.write_text(driver, MCP_E2E_DRIVER.clone()) catch { _ => () }
+        let bin = match mcp_test_binary(dir) {
+            .Ok(b) => b,
+            .Err(msg) => {
+                dbg(msg)
+                assert false
+                return
+            },
+        }
+        let script = "timeout 40 python3 $driver $bin $home"
+        let (code, out, err) = mcp_run_shell(script)
+        if code != 0u8 {
+            dbg(out)
+            dbg(err)
+        }
+        assert code == 0u8
+    }
+}

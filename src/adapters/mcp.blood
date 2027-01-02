@@ -1,0 +1,431 @@
+namespace btk.adapters
+
+/// How a harness's MCP configuration file is shaped.
+@derive(Eq, Show, Copy)
+pub enum McpStyle {
+    McpServers,
+    OpenCode,
+    Zed,
+    CodexToml,
+}
+
+@derive(Eq)
+pub struct McpTarget {
+    pub id: str,
+    pub path: str,
+    pub style: McpStyle,
+}
+
+fn mcp_non_empty_env(name: str) -> Option<str> needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(v) => if v.trim().is_empty() { .None } else { .Some(v.trim().clone()) },
+        .None => .None,
+    }
+}
+
+fn mcp_home() -> str needs { std.sys.Env } {
+    match mcp_non_empty_env("HOME") {
+        .Some(h) => h,
+        .None => ".".clone(),
+    }
+}
+
+fn mcp_under(base: str, parts: Vec<str>) -> str {
+    let out = base.clone()
+    for p in parts {
+        out = std.path.join(out, p)
+    }
+    out
+}
+
+fn mcp_config_home() -> str needs { std.sys.Env } {
+    match mcp_non_empty_env("XDG_CONFIG_HOME") {
+        .Some(d) => d,
+        .None => std.path.join(mcp_home(), ".config".clone()),
+    }
+}
+
+fn mcp_env_dir(name: str, fallback_parts: Vec<str>) -> str needs { std.sys.Env } {
+    match mcp_non_empty_env(name) {
+        .Some(d) => d,
+        .None => mcp_under(mcp_home(), fallback_parts),
+    }
+}
+
+/// The resolved absolute path of the running btk binary, used in every MCP registration.
+pub fn mcp_binary_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    match resolve_btk_binary() {
+        .Some(p) => return p,
+        .None => (),
+    }
+    match mcp_non_empty_env("BTK_BIN") {
+        .Some(p) => return p,
+        .None => (),
+    }
+    let raw = match std.os.argv0_bytes() {
+        .Some(b) => b.to_str() catch { _ => "".clone() },
+        .None => "".clone(),
+    }
+    let argv0 = raw.trim()
+    if argv0.is_empty() {
+        return "btk".clone()
+    }
+    if argv0.starts_with("/") {
+        return argv0.clone()
+    }
+    if argv0.contains("/") {
+        let base = match mcp_non_empty_env("PWD") {
+            .Some(p) => p,
+            .None => ".".clone(),
+        }
+        return std.path.normalize(std.path.join(base, argv0.clone()))
+    }
+    let path_raw = std.sys.Env.var("PATH") ?? "".clone()
+    for dir in std.path.split_paths(path_raw) {
+        if !dir.is_empty() {
+            let candidate = std.path.join(dir, argv0.clone())
+            let present = std.sys.Fs.exists(candidate.clone()) catch { _ => false }
+            if present {
+                return candidate
+            }
+        }
+    }
+    argv0.clone()
+}
+
+/// Where a harness reads its MCP servers, or `None` when it has no JSON/TOML target yet.
+pub fn target_for(id: str) -> Option<McpTarget> needs { std.sys.Env } {
+    match id {
+        "claude-code" => {
+            let path = match mcp_non_empty_env("CLAUDE_CONFIG_DIR") {
+                .Some(d) => std.path.join(d, "mcp.json".clone()),
+                .None => std.path.join(mcp_home(), ".claude.json".clone()),
+            }
+            .Some(McpTarget { id: "claude-code".clone(), path: path, style: McpStyle.McpServers })
+        },
+        "codex" => .Some(McpTarget {
+            id: "codex".clone(),
+            path: std.path.join(mcp_env_dir("CODEX_HOME", [".codex".clone()]), "config.toml".clone()),
+            style: McpStyle.CodexToml,
+        }),
+        "gemini-cli" => {
+            let dir = match mcp_non_empty_env("GEMINI_CLI_HOME") {
+                .Some(d) => std.path.join(d, ".gemini".clone()),
+                .None => std.path.join(mcp_home(), ".gemini".clone()),
+            }
+            .Some(McpTarget {
+                id: "gemini-cli".clone(),
+                path: std.path.join(dir, "settings.json".clone()),
+                style: McpStyle.McpServers,
+            })
+        },
+        "opencode" => {
+            let dir = mcp_under(mcp_config_home(), ["opencode".clone()])
+            .Some(McpTarget {
+                id: "opencode".clone(),
+                path: std.path.join(dir, "opencode.json".clone()),
+                style: McpStyle.OpenCode,
+            })
+        },
+        "grok-build" => .Some(McpTarget {
+            id: "grok-build".clone(),
+            path: mcp_under(mcp_home(), [".cursor".clone(), "mcp.json".clone()]),
+            style: McpStyle.McpServers,
+        }),
+        "devin-local" => .Some(McpTarget {
+            id: "devin-local".clone(),
+            path: mcp_under(mcp_home(), [".config".clone(), "devin".clone(), "mcp_config.json".clone()]),
+            style: McpStyle.McpServers,
+        }),
+        "cline" => {
+            let path = match mcp_non_empty_env("CLINE_MCP_SETTINGS_PATH") {
+                .Some(p) => p,
+                .None => std.path.join(mcp_env_dir("CLINE_DIR", [".cline".clone()]), "cline_mcp_settings.json".clone()),
+            }
+            .Some(McpTarget { id: "cline".clone(), path: path, style: McpStyle.McpServers })
+        },
+        "copilot-cli" => .Some(McpTarget {
+            id: "copilot-cli".clone(),
+            path: std.path.join(mcp_env_dir("COPILOT_HOME", [".copilot".clone()]), "mcp-config.json".clone()),
+            style: McpStyle.McpServers,
+        }),
+        "factory-droid" => .Some(McpTarget {
+            id: "factory-droid".clone(),
+            path: mcp_under(mcp_home(), [".factory".clone(), "mcp.json".clone()]),
+            style: McpStyle.McpServers,
+        }),
+        "qwen-code" => .Some(McpTarget {
+            id: "qwen-code".clone(),
+            path: mcp_under(mcp_home(), [".qwen".clone(), "settings.json".clone()]),
+            style: McpStyle.McpServers,
+        }),
+        "zed" => .Some(McpTarget {
+            id: "zed".clone(),
+            path: mcp_under(mcp_config_home(), ["zed".clone(), "settings.json".clone()]),
+            style: McpStyle.Zed,
+        }),
+        "openhands" => .Some(McpTarget {
+            id: "openhands".clone(),
+            path: mcp_under(mcp_home(), [".openhands".clone(), "mcp.json".clone()]),
+            style: McpStyle.McpServers,
+        }),
+        _ => .None,
+    }
+}
+
+fn std_entry(bin: str) -> std.json.Value {
+    let args = Vec.new()
+    args.push(str_value("mcp".clone()))
+    object_value(
+        ["command".clone(), "args".clone()].to_vec(),
+        [str_value(bin), list_value(args)].to_vec(),
+    )
+}
+
+fn opencode_entry(bin: str) -> std.json.Value {
+    let cmd = Vec.new()
+    cmd.push(str_value(bin.clone()))
+    cmd.push(str_value("mcp".clone()))
+    object_value(
+        ["type".clone(), "command".clone(), "enabled".clone()].to_vec(),
+        [str_value("local".clone()), list_value(cmd), bool_value(true)].to_vec(),
+    )
+}
+
+fn zed_entry(bin: str) -> std.json.Value {
+    let args = Vec.new()
+    args.push(str_value("mcp".clone()))
+    let cmd = object_value(
+        ["path".clone(), "args".clone(), "env".clone()].to_vec(),
+        [str_value(bin), list_value(args), empty_object()].to_vec(),
+    )
+    object_value(["command".clone()].to_vec(), [cmd].to_vec())
+}
+
+fn json_entry(style: McpStyle, bin: str) -> std.json.Value {
+    if style == McpStyle.OpenCode {
+        opencode_entry(bin)
+    } else if style == McpStyle.Zed {
+        zed_entry(bin)
+    } else {
+        std_entry(bin)
+    }
+}
+
+fn container_key(style: McpStyle) -> str {
+    if style == McpStyle.OpenCode {
+        "mcp".clone()
+    } else if style == McpStyle.Zed {
+        "context_servers".clone()
+    } else {
+        "mcpServers".clone()
+    }
+}
+
+fn patch_json_text(existing: str, style: McpStyle, bin: str, uninstall: bool) -> Result<str, str> {
+    let parsed = parse_text(existing)
+    let root = match parsed {
+        .Ok(v) => v,
+        .Err(_) => return .Err("MCP config is not valid JSON".clone()),
+    }
+    let key = container_key(style)
+    let container = match get(root.clone(), key.clone()) {
+        .Some(v) => match v {
+            std.json.Value.Object { .. } => v,
+            _ => return .Err("`$key` in MCP config is not an object".clone()),
+        },
+        .None => empty_object(),
+    }
+    if uninstall {
+        let had = match get(container.clone(), "btk".clone()) {
+            .Some(_) => true,
+            .None => false,
+        }
+        if !had {
+            return .Ok(existing.clone())
+        }
+        let stripped = btk.adapters.remove(container, "btk".clone())
+        let final_root = if is_empty_object(stripped.clone()) {
+            btk.adapters.remove(root, key)
+        } else {
+            put(root, key, stripped)
+        }
+        return .Ok(render_pretty(final_root))
+    }
+    let entry = json_entry(style, bin)
+    let updated = put(container, "btk".clone(), entry)
+    let new_root = put(root, key, updated)
+    .Ok(render_pretty(new_root))
+}
+
+fn toml_escape(s: str) -> str {
+    s.replace("\\", "\\\\").replace("\"", "\\\"")
+}
+
+fn toml_block(bin: str) -> str {
+    "[mcp_servers.btk]\ncommand = \"${toml_escape(bin)}\"\nargs = [\"mcp\"]\n"
+}
+
+/// Insert or replace the marker-fenced Codex MCP block, preserving everything else in the file.
+fn patch_toml_text(existing: str, bin: str, uninstall: bool) -> Result<str, str> {
+    let begin_marker = "# btk:begin".clone()
+    let end_marker = "# btk:end".clone()
+    let begin_at: u64 = std.text.find(existing, begin_marker.clone()) catch { _ => existing.len() }
+    let end_at: u64 = std.text.find(existing, end_marker.clone()) catch { _ => existing.len() }
+    let has_begin = begin_at < existing.len()
+    let has_end = end_at < existing.len()
+    if has_begin != has_end {
+        return .Err("BTK MCP markers are half-present; fix them by hand".clone())
+    }
+    if has_begin {
+        let prefix = existing[0u64..begin_at].clone()
+        let after_end = end_at + end_marker.len()
+        let suffix = existing[after_end..existing.len()].clone()
+        let suffix_clean = std.text.strip_prefix(suffix.clone(), "\n") catch { _ => suffix.clone() }
+        let prefix_clean = prefix.trim_end().clone()
+        if uninstall {
+            if prefix_clean.is_empty() && suffix_clean.trim().is_empty() {
+                return .Ok("".clone())
+            } else if prefix_clean.is_empty() {
+                return .Ok("${suffix_clean.trim_start()}\n")
+            } else if suffix_clean.trim().is_empty() {
+                return .Ok("${prefix_clean}\n")
+            }
+            return .Ok("${prefix_clean}\n\n${suffix_clean.trim_start()}")
+        }
+        let block = "# btk:begin\n${toml_block(bin)}# btk:end\n"
+        return .Ok("${prefix_clean}\n\n${block}${suffix_clean.trim_start()}")
+    }
+    if uninstall {
+        return .Ok(existing.clone())
+    }
+    let block = "# btk:begin\n${toml_block(bin)}# btk:end\n"
+    let trimmed = existing.trim_end()
+    if trimmed.is_empty() {
+        .Ok(block)
+    } else {
+        .Ok("${trimmed}\n\n${block}")
+    }
+}
+
+fn patch_target_text(existing: str, target: McpTarget, bin: str, uninstall: bool) -> Result<str, str> {
+    if target.style == McpStyle.CodexToml {
+        patch_toml_text(existing, bin, uninstall)
+    } else {
+        patch_json_text(existing, target.style, bin, uninstall)
+    }
+}
+
+/// Plan the idempotent MCP registration for one harness. Existing user servers are preserved,
+/// live permissions stay intact, and symlinks/hardlinks/dangling targets fail closed in both
+/// dry-run and apply through `read_existing_text` and `validate_write_target`.
+pub fn plan_mcp_install(id: str, bin: str, mut plan: Vec<PlannedWrite>) needs { std.sys.Env, std.sys.Fs } {
+    let target = match target_for(id.clone()) {
+        .Some(t) => t,
+        .None => return,
+    }
+    let found = match read_existing_text(target.path.clone()) {
+        .Ok(found) => found,
+        .Err(msg) => {
+            plan.push(error_op(id, target.path, msg))
+            return
+        },
+    }
+    let had_existing = match found.clone() {
+        .Some(_) => true,
+        .None => false,
+    }
+    let existing = found ?? "".clone()
+    let text = match patch_target_text(existing.clone(), target.clone(), bin, false) {
+        .Ok(t) => t,
+        .Err(msg) => {
+            plan.push(error_op(id, target.path, msg))
+            return
+        },
+    }
+    let action = if text == existing { "unchanged".clone() } else if had_existing { "update".clone() } else { "create".clone() }
+    if action != "unchanged" {
+        match validate_write_target(target.path.clone(), true) {
+            .Ok(_) => (),
+            .Err(msg) => {
+                plan.push(error_op(id, target.path, msg))
+                return
+            },
+        }
+    }
+    plan.push(PlannedWrite {
+        op: FileOp {
+            harness: id.clone(),
+            path: target.path,
+            action: action,
+            detail: "mcp server btk".clone(),
+            preview: "MCP config: mcp server btk (content omitted)".clone(),
+        },
+        content: text,
+        mode: 0o600u32,
+    })
+}
+
+/// Plan the removal of only BTK's own MCP entry.
+pub fn plan_mcp_uninstall(id: str, mut plan: Vec<PlannedWrite>) needs { std.sys.Env, std.sys.Fs } {
+    let target = match target_for(id.clone()) {
+        .Some(t) => t,
+        .None => return,
+    }
+    let existing = match read_existing_text(target.path.clone()) {
+        .Ok(.None) => {
+            plan.push(PlannedWrite {
+                op: FileOp {
+                    harness: id.clone(),
+                    path: target.path,
+                    action: "missing".clone(),
+                    detail: "MCP config not present".clone(),
+                    preview: "".clone(),
+                },
+                content: "".clone(),
+                mode: 0u32,
+            })
+            return
+        },
+        .Ok(.Some(text)) => text,
+        .Err(msg) => {
+            plan.push(error_op(id, target.path, msg))
+            return
+        },
+    }
+    let text = match patch_target_text(existing.clone(), target.clone(), "".clone(), true) {
+        .Ok(t) => t,
+        .Err(msg) => {
+            plan.push(error_op(id, target.path, msg))
+            return
+        },
+    }
+    if text == existing {
+        plan.push(PlannedWrite {
+            op: FileOp {
+                harness: id.clone(),
+                path: target.path,
+                action: "unchanged".clone(),
+                detail: "no BTK MCP entry".clone(),
+                preview: "".clone(),
+            },
+            content: "".clone(),
+            mode: 0u32,
+        })
+        return
+    }
+    match validate_write_target(target.path.clone(), true) {
+        .Err(msg) => plan.push(error_op(id, target.path, msg)),
+        .Ok(_) => plan.push(PlannedWrite {
+            op: FileOp {
+                harness: id.clone(),
+                path: target.path,
+                action: "update".clone(),
+                detail: "remove BTK MCP entry".clone(),
+                preview: "MCP config: remove BTK entry (content omitted)".clone(),
+            },
+            content: text,
+            mode: 0o600u32,
+        }),
+    }
+}

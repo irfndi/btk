@@ -1,0 +1,443 @@
+namespace btk.mcp
+
+// `btk mcp`: a stdio MCP server (JSON-RPC 2.0, one JSON value per line).
+//
+// Fail-open contract: the server never crashes on a malformed frame, unknown method, missing
+// argument, corrupt store or missing recall id. Every reply is a valid JSON-RPC response (or no
+// reply at all for a notification), and tool output is always redacted.
+
+fn write_line(line: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(line) catch { _ => () }
+}
+
+fn obj(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let keys = Vec.new()
+    let vals = Vec.new()
+    for p in pairs {
+        keys.push(p.0.clone())
+        vals.push(p.1.clone())
+    }
+    btk.adapters.object_value(keys, vals)
+}
+
+fn str_field(key: str, value: str) -> (str, std.json.Value) {
+    (key.clone(), btk.adapters.str_value(value.clone()))
+}
+
+fn bool_field(key: str, value: bool) -> (str, std.json.Value) {
+    (key.clone(), btk.adapters.bool_value(value))
+}
+
+fn result_reply(id: std.json.Value, result: std.json.Value) -> str {
+    let msg = obj([
+        str_field("jsonrpc".clone(), "2.0".clone()),
+        ("id".clone(), id.clone()),
+        ("result".clone(), result.clone()),
+    ])
+    "${std.json.Value.encode(msg)}\n"
+}
+
+fn error_reply(id: std.json.Value, code: i64, message: str) -> str {
+    let err = obj([
+        ("code".clone(), btk.adapters.number_value(code)),
+        str_field("message".clone(), message),
+    ])
+    let msg = obj([
+        str_field("jsonrpc".clone(), "2.0".clone()),
+        ("id".clone(), id.clone()),
+        ("error".clone(), err),
+    ])
+    "${std.json.Value.encode(msg)}\n"
+}
+
+fn schema_prop(kind: str, description: str) -> std.json.Value {
+    obj([
+        str_field("type".clone(), kind),
+        str_field("description".clone(), description),
+    ])
+}
+
+fn schema(required: Vec<str>, props: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let p = obj(props)
+    let req = Vec.new()
+    for r in required {
+        req.push(btk.adapters.str_value(r.clone()))
+    }
+    obj([
+        str_field("type".clone(), "object".clone()),
+        ("properties".clone(), p),
+        ("required".clone(), btk.adapters.list_value(req)),
+    ])
+}
+
+fn tool_def(name: str, description: str, input_schema: std.json.Value) -> std.json.Value {
+    obj([
+        str_field("name".clone(), name),
+        str_field("description".clone(), description),
+        ("inputSchema".clone(), input_schema.clone()),
+    ])
+}
+
+fn tools_list() -> std.json.Value {
+    let tools = Vec.new()
+    tools.push(tool_def(
+        "btk_recall".clone(),
+        "Retrieve an original command/tool output from BTK's local recall store by id, paginated by line.".clone(),
+        schema(
+            ["id".clone()].to_vec(),
+            [
+                ("id".clone(), schema_prop("string".clone(), "Recall id printed in a BTK marker.".clone())),
+                ("offset".clone(), schema_prop("integer".clone(), "Zero-based first line (default 0).".clone())),
+                ("limit".clone(), schema_prop("integer".clone(), "Maximum lines to return (default 200, max 2000).".clone())),
+            ].to_vec(),
+        ),
+    ))
+    tools.push(tool_def(
+        "btk_memory_search".clone(),
+        "Search BTK's local memory store and return the most relevant budgeted lines.".clone(),
+        schema(
+            ["query".clone()].to_vec(),
+            [
+                ("query".clone(), schema_prop("string".clone(), "Words to match against memory records.".clone())),
+                ("limit".clone(), schema_prop("integer".clone(), "Maximum records (default 20).".clone())),
+                ("budget".clone(), schema_prop("integer".clone(), "Maximum output tokens (default 600).".clone())),
+            ].to_vec(),
+        ),
+    ))
+    tools.push(tool_def(
+        "btk_memory_add".clone(),
+        "Add a redacted memory record (fact, decision, observation, note or handoff).".clone(),
+        schema(
+            ["text".clone()].to_vec(),
+            [
+                ("text".clone(), schema_prop("string".clone(), "Memory text; secrets are redacted before storing.".clone())),
+                ("kind".clone(), schema_prop("string".clone(), "fact|decision|observation|note|handoff (default note).".clone())),
+                ("tags".clone(), schema_prop("string".clone(), "Comma-separated tags.".clone())),
+                ("session".clone(), schema_prop("string".clone(), "Session id to scope the record.".clone())),
+            ].to_vec(),
+        ),
+    ))
+    tools.push(tool_def(
+        "btk_context".clone(),
+        "Assemble a budgeted session-start context block from BTK memory.".clone(),
+        schema(
+            Vec.new(),
+            [
+                ("budget".clone(), schema_prop("integer".clone(), "Maximum output tokens (default 600).".clone())),
+                ("session".clone(), schema_prop("string".clone(), "Optional session id to scope the context.".clone())),
+            ].to_vec(),
+        ),
+    ))
+    tools.push(tool_def(
+        "btk_gain".clone(),
+        "Summarise tokens saved from the local ledger, optionally since a span and for one harness.".clone(),
+        schema(
+            Vec.new(),
+            [
+                ("since".clone(), schema_prop("string".clone(), "Epoch seconds or span like 24h, 7d, 2w.".clone())),
+                ("harness".clone(), schema_prop("string".clone(), "Filter to one harness id.".clone())),
+            ].to_vec(),
+        ),
+    ))
+    obj([("tools".clone(), btk.adapters.list_value(tools))])
+}
+
+fn arguments_of(params: std.json.Value) -> std.json.Value {
+    match btk.adapters.get(params, "arguments") {
+        .Some(v) => match v {
+            std.json.Value.Object { .. } => v,
+            _ => btk.adapters.empty_object(),
+        },
+        .None => btk.adapters.empty_object(),
+    }
+}
+
+fn arg_str(args: std.json.Value, key: str) -> Option<str> {
+    btk.adapters.get_str(args, key)
+}
+
+fn arg_u64(args: std.json.Value, key: str, fallback: u64) -> u64 {
+    match btk.adapters.get(args, key) {
+        .Some(v) => match v {
+            std.json.Value.Number { value } => std.num.parse_u64(value.text.trim()) catch { _ => fallback },
+            _ => fallback,
+        },
+        .None => fallback,
+    }
+}
+
+fn clamp_u64(v: u64, lo: u64, hi: u64) -> u64 {
+    if v < lo {
+        lo
+    } else if v > hi {
+        hi
+    } else {
+        v
+    }
+}
+
+fn redact_text(s: str) -> str needs { std.sys.Env } {
+    btk.core.redact.text(s)
+}
+
+fn tool_text(text: str, is_error: bool) -> std.json.Value {
+    let block = obj([
+        str_field("type".clone(), "text".clone()),
+        str_field("text".clone(), text),
+    ])
+    let content = Vec.new()
+    content.push(block)
+    obj([
+        ("content".clone(), btk.adapters.list_value(content)),
+        bool_field("isError".clone(), is_error),
+    ])
+}
+
+fn paginate(text: str, id: str, offset: u64, limit: u64) -> str {
+    let lines = text.split("\n")
+    let total = lines.len()
+    if offset == 0u64 && limit >= total {
+        return text.clone()
+    }
+    if offset >= total {
+        return "".clone()
+    }
+    let end = if offset + limit < total { offset + limit } else { total }
+    let out = std.bytes.Bytes.new()
+    let i = offset
+    while i < end {
+        if i > offset {
+            out.push_byte(10u8)
+        }
+        out.push_str(lines[i].clone())
+        i += 1u64
+    }
+    let page = try { out.to_str()? } catch { _ => "".clone() }
+    "${page}\n[btk recall: lines ${offset + 1u64}-$end of $total; recover full output with `btk exec --recall $id`]\n"
+}
+
+fn call_recall(args: std.json.Value) -> std.json.Value needs { std.sys.Env, std.sys.Fs } {
+    let id = arg_str(args.clone(), "id") ?? ""
+    if id.trim().is_empty() {
+        return tool_text("btk_recall: missing required argument `id`\n", true)
+    }
+    let offset = arg_u64(args.clone(), "offset", 0u64)
+    let limit = clamp_u64(arg_u64(args, "limit", 200u64), 1u64, 2000u64)
+    match btk.exec.store.load(id.clone()) {
+        .Some(original) => {
+            let safe = redact_text(original)
+            tool_text(paginate(safe, id, offset, limit), false)
+        },
+        .None => tool_text(
+            "btk_recall: no stored output for id $id (it may have expired; re-run the command or use `btk exec --tee <path>`)\n".clone(),
+            true,
+        ),
+    }
+}
+
+fn call_memory_search(args: std.json.Value) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let query = arg_str(args.clone(), "query") ?? ""
+    let limit = clamp_u64(arg_u64(args.clone(), "limit", 20u64), 1u64, 200u64)
+    let budget = clamp_u64(arg_u64(args, "budget", btk.memory.DEFAULT_BUDGET), 1u64, 8000u64)
+    let now = btk.core.clock.now_secs()
+    let hits = btk.memory.search_records(btk.memory.load(), query, now)
+    let limited = Vec.new()
+    let n = if hits.len() < limit { hits.len() } else { limit }
+    for i in 0..n {
+        limited.push(hits[i].clone())
+    }
+    let picked = btk.memory.select_for_budget(limited, budget)
+    let block = btk.memory.render_records(picked)
+    tool_text(redact_text(block), false)
+}
+
+fn call_memory_add(args: std.json.Value) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let text = arg_str(args.clone(), "text") ?? ""
+    if text.trim().is_empty() {
+        return tool_text("btk_memory_add: missing required argument `text`\n", true)
+    }
+    let kind = match arg_str(args.clone(), "kind") {
+        .Some(k) => k.trim().clone(),
+        .None => "note".clone(),
+    }
+    if !btk.memory.valid_kind(kind.clone()) {
+        return tool_text("btk_memory_add: invalid kind `$kind` (fact|decision|observation|note|handoff)\n".clone(), true)
+    }
+    let tags = arg_str(args.clone(), "tags") ?? ""
+    let session = arg_str(args, "session") ?? ""
+    let now = btk.core.clock.now_secs()
+    let rec = btk.memory.sealed(now, kind.clone(), text, tags, "mcp".clone(), session, 0i64)
+    let short = if rec.fingerprint.len() >= 12u64 { rec.fingerprint[0u64..12u64].clone() } else { rec.fingerprint.clone() }
+    let single = Vec.new()
+    single.push(rec)
+    match btk.memory.save_at(btk.memory.default_path(), single) {
+        .Ok(_) => tool_text("added $kind ($short)\n".clone(), false),
+        .Err(msg) => tool_text("btk_memory_add: $msg\n".clone(), true),
+    }
+}
+
+fn call_context(args: std.json.Value) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let budget = clamp_u64(arg_u64(args.clone(), "budget", btk.memory.DEFAULT_BUDGET), 1u64, 8000u64)
+    let session = arg_str(args, "session")
+    let now = btk.core.clock.now_secs()
+    let ranked = btk.memory.rank_for_context(btk.memory.load(), .None, session, now)
+    let picked = btk.memory.select_for_budget(ranked, budget)
+    let block = btk.memory.render_records(picked)
+    tool_text(redact_text(block), false)
+}
+
+fn call_gain(args: std.json.Value) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let now = btk.core.clock.now_secs()
+    let since_ts = 0i64
+    match arg_str(args.clone(), "since") {
+        .Some(spec) => match btk.ledger.parse_since(spec, now) {
+            .Some(ts) => since_ts = ts,
+            .None => return tool_text("btk_gain: invalid since value `$spec` (try 24h, 7d, 2w or epoch seconds)\n".clone(), true),
+        },
+        .None => (),
+    }
+    let harness = arg_str(args, "harness")
+    let raw = btk.ledger.query(since_ts, now, harness)
+    let event_count = raw.len()
+    let report = btk.ledger.summarize(raw, since_ts, now)
+    report.events = event_count
+    for i in 0..report.commands.len() {
+        report.commands[i].route = redact_text(report.commands[i].route.clone())
+    }
+    for i in 0..report.session_list.len() {
+        report.session_list[i].session_id = redact_text(report.session_list[i].session_id.clone())
+        report.session_list[i].harness = redact_text(report.session_list[i].harness.clone())
+    }
+    tool_text(std.json.encode(report), false)
+}
+
+fn dispatch_tool(name: str, args: std.json.Value) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    match name {
+        "btk_recall" => call_recall(args),
+        "btk_memory_search" => call_memory_search(args),
+        "btk_memory_add" => call_memory_add(args),
+        "btk_context" => call_context(args),
+        "btk_gain" => call_gain(args),
+        _ => tool_text("unknown tool `$name` (try tools/list)\n".clone(), true),
+    }
+}
+
+fn handle_request(method: str, params: std.json.Value, id: std.json.Value) -> std.json.Value needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    match method {
+        "initialize" => {
+            let protocol = arg_str(params, "protocolVersion") ?? "2025-06-18".clone()
+            let caps = obj([("tools".clone(), obj([bool_field("listChanged".clone(), false)]))])
+            let info = obj([
+                str_field("name".clone(), "btk".clone()),
+                str_field("version".clone(), btk.cli.VERSION.clone()),
+            ])
+            obj([
+                str_field("protocolVersion".clone(), protocol),
+                ("capabilities".clone(), caps),
+                ("serverInfo".clone(), info),
+            ])
+        },
+        "ping" => obj(Vec.new()),
+        "tools/list" => tools_list(),
+        "tools/call" => {
+            let name = arg_str(params.clone(), "name") ?? ""
+            if name.is_empty() {
+                let err = obj([
+                    ("code".clone(), btk.adapters.number_value(-32602i64)),
+                    str_field("message".clone(), "tools/call requires params.name".clone()),
+                ])
+                return obj([("__rpc_error".clone(), err)])
+            }
+            let args = arguments_of(params)
+            dispatch_tool(name, args)
+        },
+        _ => {
+            let err = obj([
+                ("code".clone(), btk.adapters.number_value(-32601i64)),
+                str_field("message".clone(), "method not found: $method".clone()),
+            ])
+            obj([("__rpc_error".clone(), err)])
+        },
+    }
+}
+
+fn handle_line(line: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let trimmed = line.trim()
+    if trimmed.is_empty() {
+        return
+    }
+    let parsed: std.json.Value = std.json.Value.parse(trimmed) catch {
+        _ => {
+            write_line(error_reply(std.json.Value.Null, -32700i64, "parse error".clone()))
+            return
+        },
+    }
+    let is_object = match parsed {
+        std.json.Value.Object { .. } => true,
+        _ => false,
+    }
+    if !is_object {
+        write_line(error_reply(std.json.Value.Null, -32600i64, "invalid request".clone()))
+        return
+    }
+    let method = arg_str(parsed.clone(), "method") ?? ""
+    if method.is_empty() {
+        write_line(error_reply(std.json.Value.Null, -32600i64, "invalid request: missing method".clone()))
+        return
+    }
+    let id_opt = btk.adapters.get(parsed.clone(), "id")
+    let id = match id_opt.clone() {
+        .Some(v) => v,
+        .None => std.json.Value.Null,
+    }
+    if id_opt.is_none() {
+        // Notification: never reply. `notifications/initialized` and other notifications need no
+        // work; unknown notifications are ignored per JSON-RPC.
+        return
+    }
+    let params = btk.adapters.get(parsed, "params") ?? btk.adapters.empty_object()
+    let outcome = handle_request(method.clone(), params, id.clone())
+    match btk.adapters.get(outcome.clone(), "__rpc_error") {
+        .Some(err) => {
+            let code = match btk.adapters.get(err.clone(), "code") {
+                .Some(v) => match v {
+                    std.json.Value.Number { value } => std.num.parse_i64(value.text.trim()) catch { _ => -32603i64 },
+                    _ => -32603i64,
+                },
+                .None => -32603i64,
+            }
+            let msg = btk.adapters.get_str(err, "message") ?? "internal error".clone()
+            write_line(error_reply(id, code, msg))
+        },
+        .None => write_line(result_reply(id, outcome)),
+    }
+}
+
+/// The MCP layer entry point. Reads newline-delimited JSON-RPC frames from stdin until EOF and
+/// writes each response as one line on stdout. A broken read or write ends the loop quietly.
+pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let pending = "".clone()
+    let eof = false
+    while !eof {
+        let chunk = std.bytes.Bytes.new()
+        let n = std.sys.Stdio.read_in(mut chunk) catch { _ => 0u64 }
+        if n == 0u64 {
+            eof = true
+        } else {
+            let text = chunk.to_str() catch { _ => "".clone() }
+            pending = "${pending}${text}"
+        }
+        let nl: u64 = std.text.find(pending, "\n") catch { _ => pending.len() }
+        while nl < pending.len() {
+            let line = pending[0u64..nl].clone()
+            pending = pending[nl + 1u64..pending.len()].clone()
+            handle_line(line)
+            nl = std.text.find(pending, "\n") catch { _ => pending.len() }
+        }
+        if eof && !pending.trim().is_empty() {
+            handle_line(pending.clone())
+            pending = "".clone()
+        }
+    }
+    btk.cli.Reply { text: "".clone(), code: 0u8 }
+}

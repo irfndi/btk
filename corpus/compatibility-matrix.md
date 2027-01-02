@@ -440,7 +440,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `adapters.factory_droid` | adapters | Adapter for Factory Droid: hooks.json, customModels baseUrl, AGENTS.md, MCP, sessions. | e2e | in-progress | 1 |
 | `adapters.plugin_harnesses` | adapters | Adapters for plugin-based harnesses (opencode, Kilo Code, Amp, Cline SDK, Pi/OMP, Hermes, OpenClaw). | integration, e2e | implemented | 7 |
 | `adapters.rules_only` | adapters | Rules-file fallback for harnesses without shell hooks: instruction block tells the agent to prefer btk commands. | integration, e2e | implemented | 5 |
-| `adapters.mcp_register` | adapters | Register the BTK MCP server/skill in each harness's MCP config without clobbering existing servers. | integration, e2e | planned | 21 |
+| `adapters.mcp_register` | adapters | Register the BTK MCP server/skill in each harness's MCP config without clobbering existing servers. | integration, e2e | implemented | 21 |
 | `adapters.proxy_base_url` | adapters | `btk init --proxy` wires Claude Code (ANTHROPIC_BASE_URL), Codex (model_providers base_url) and OpenCode (provider baseURL) to the loopback proxy, preserving secrets and file permissions, and uninstall removes it. | integration, e2e | implemented | 3 |
 | `adapters.skill_file` | adapters | Install the BTK skill/instruction file so the agent knows the btk commands and recall tool. | integration, e2e | implemented | 23 |
 | `adapters.acp_relay` | adapters | Optional ACP relay that observes/rewrites prompts and tool updates for any ACP-speaking agent. | e2e | planned | 3 |
