@@ -184,6 +184,23 @@ test "cache-safe tool shaping keeps distinct log signals after the prefix" (seed
     assert proxy_json_valid(shaped.output)
 }
 
+test "cache-safe tool shaping keeps source text when line capping emits only a marker" {
+    let first = proxy_repeat(88u8, 1500u64)
+    let last = proxy_repeat(89u8, 1500u64)
+    let output = "START $first\n$last END"
+    let body = proxy_anthropic_body("old", output)
+    let cfg = btk.proxy.editor.EditConfig {
+        max_tool_result_bytes: 512u64,
+        trim_head_bytes: 128u64,
+        trim_tail_bytes: 128u64,
+    }
+    let shaped = btk.proxy.editor.edit_request(body, "anthropic", cfg)
+    assert shaped.edited
+    assert shaped.output.contains("START ")
+    assert shaped.output.contains(" END")
+    assert shaped.output.contains("[btk trimmed tool result:")
+}
+
 test "dedupe and prune markers are one line and only edit after the boundary" {
     let dup = proxy_repeat(67u8, 200u64)
     let body = "{\"model\":\"m\",\"messages\":[{\"role\":\"tool\",\"content\":\"x\"},{\"role\":\"tool\",\"content\":\"$dup\"},{\"role\":\"tool\",\"content\":\"$dup\"}]}"

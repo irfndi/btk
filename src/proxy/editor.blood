@@ -248,8 +248,13 @@ fn capped_text(text: str, cfg: EditConfig) -> Option<str> {
 fn reduced_text(text: str, cfg: EditConfig) -> Option<str> {
     if cfg.shape_tool_results && text.contains("\n") {
         let shaped = btk.exec.shape.fail_open(btk.exec.classify.Kind.Generic, text, cfg.max_tool_result_bytes)
-        if shaped.len() > 0u64 && shaped.len() < text.len() && shaped.len() <= cfg.max_tool_result_bytes {
-            return .Some(shaped)
+        if shaped.len() < text.len() && shaped.len() <= cfg.max_tool_result_bytes {
+            for line in shaped.lines() {
+                let trimmed = line.trim()
+                if !trimmed.is_empty() && !btk.exec.shape.is_marker(trimmed) {
+                    return .Some(shaped)
+                }
+            }
         }
     }
     capped_text(text, cfg)
