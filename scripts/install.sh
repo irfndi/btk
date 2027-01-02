@@ -47,7 +47,7 @@ die() {
 }
 
 is_glibc() {
-    if command -v getconf >/dev/null 2>&1 && getconf GNU_LIBC_VERSION >/dev/null 2>&1; then
+    if command -v getconf >/dev/null 2>&1 && getconf GNU_LIBC_VERSION 2>/dev/null | grep -q '^glibc [0-9]'; then
         return 0
     fi
     if command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi 'gnu libc'; then
@@ -128,11 +128,23 @@ install_files() {
     corpus_src="${2:-}"
     skill_src="${3:-}"
     mkdir -p "$INSTALL_DIR"
-    cp "$bin_src" "$INSTALL_DIR/btk"
-    chmod 0755 "$INSTALL_DIR/btk"
-    if ! "$INSTALL_DIR/btk" version >/dev/null 2>&1; then
-        die "installed $INSTALL_DIR/btk but it failed to run on this system" \
+    staged="$(mktemp "$INSTALL_DIR/.btk.tmp.XXXXXX")" || die "could not stage btk in $INSTALL_DIR"
+    if ! cp "$bin_src" "$staged"; then
+        rm -f "$staged"
+        die "could not copy btk into $INSTALL_DIR"
+    fi
+    if ! chmod 0755 "$staged"; then
+        rm -f "$staged"
+        die "could not make staged btk executable in $INSTALL_DIR"
+    fi
+    if ! "$staged" version >/dev/null 2>&1; then
+        rm -f "$staged"
+        die "staged btk binary failed to run on this system" \
             "prebuilt Linux binaries require glibc (built on Ubuntu 24.04); on older glibc or musl, build from source with Blood and Clang"
+    fi
+    if ! mv -f "$staged" "$INSTALL_DIR/btk"; then
+        rm -f "$staged"
+        die "could not install btk at $INSTALL_DIR/btk"
     fi
     if [ -n "$corpus_src" ] && [ -f "$corpus_src" ]; then
         mkdir -p "$DATA_DIR"
@@ -233,7 +245,7 @@ MISSING=0
 if ! command -v blood >/dev/null 2>&1; then
     MISSING=1
     error "Blood is required to build btk from source, but 'blood' was not found" \
-        "install Blood 0.0.30 (pinned in package.blood): curl -fsSL https://blood-lang.org/install.sh | sh" \
+        "install Blood 0.0.30 (pinned in package.blood): curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.30" \
         "then add it to PATH: export PATH=\"$BLOOD_HOME/bin:\$PATH\""
 fi
 if ! command -v clang >/dev/null 2>&1 && [ -z "${BLOOD_CC:-}" ]; then

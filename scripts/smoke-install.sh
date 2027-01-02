@@ -19,7 +19,7 @@ say() { printf '%s\n' "$*"; }
 fail() { printf 'smoke-install: %s\n' "$*" >&2; exit 1; }
 
 is_glibc() {
-    if command -v getconf >/dev/null 2>&1 && getconf GNU_LIBC_VERSION >/dev/null 2>&1; then
+    if command -v getconf >/dev/null 2>&1 && getconf GNU_LIBC_VERSION 2>/dev/null | grep -q '^glibc [0-9]'; then
         return 0
     fi
     if command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi 'gnu libc'; then
@@ -170,6 +170,38 @@ cp -R "$REL" "$NOENTRY"
 awk -v name="$ASSET" '$2 != name' "$REL/SHA256SUMS" > "$NOENTRY/SHA256SUMS"
 expect_fail "missing asset entry" "file://$NOENTRY" "$HOME_DIR/noentry-bin" "$HOME_DIR/noentry-data" \
     "has no entry for $ASSET"
+
+BADREL="$WORK/bad-runtime-release"
+mkdir -p "$BADREL"
+cat > "$BADREL/$ASSET" <<'EOF'
+#!/bin/sh
+exit 42
+EOF
+chmod 0755 "$BADREL/$ASSET"
+cp "$ROOT/corpus/capabilities.yaml" "$BADREL/capabilities.yaml"
+cp "$ROOT/skills/btk/SKILL.md" "$BADREL/SKILL.md"
+( cd "$BADREL" && for f in "$ASSET" capabilities.yaml SKILL.md; do
+    printf '%s  %s\n' "$(sha256_of "$f")" "$f"
+done > SHA256SUMS )
+expect_fail "runtime validation failure" "file://$BADREL" "$HOME_DIR/runtime-bin" "$HOME_DIR/runtime-data" "failed to run"
+
+EXPECTED="$WORK/existing-btk"
+cat > "$EXPECTED" <<'EOF'
+#!/bin/sh
+echo existing-btk
+EOF
+chmod 0755 "$EXPECTED"
+mkdir -p "$HOME_DIR/preserve-bin"
+cp "$EXPECTED" "$HOME_DIR/preserve-bin/btk"
+if run_install "file://$BADREL" "$HOME_DIR/preserve-bin" "$HOME_DIR/preserve-data" > "$WORK/preserve.log" 2>&1; then
+    fail "installer accepted a binary that failed runtime validation"
+fi
+grep -q "failed to run" "$WORK/preserve.log" || {
+    cat "$WORK/preserve.log" >&2
+    fail "runtime validation failure did not report the validation error"
+}
+cmp -s "$EXPECTED" "$HOME_DIR/preserve-bin/btk" || fail "runtime validation failure replaced an existing btk"
+say "ok: runtime validation failure preserves an existing btk"
 
 EMPTY="$WORK/empty-release"
 mkdir -p "$EMPTY"

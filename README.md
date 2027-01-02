@@ -205,7 +205,7 @@ MCP registration, proxy base-URL wiring, `btk doctor` live hook verification, le
 ## Build from source
 
 ```sh
-curl -fsSL https://blood-lang.org/install.sh | sh   # Blood toolchain, 0.0.30 (pinned in package.blood)
+curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.30   # Blood toolchain (pinned in package.blood)
 export PATH="$HOME/.blood/bin:$PATH"
 sudo apt-get update && sudo apt-get install -y git clang   # Debian/Ubuntu; clang 16+
 blood check && blood test && blood build -o ./btk
