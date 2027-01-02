@@ -1,0 +1,8 @@
+Completed 120 KiB
+Waiting for instance i-0abc123 to be ready
+  State: running
+  Status: ok
+INSTANCES  10
+i-0abc123  t3.micro  running  us-east-1a  api-prod
+i-0def456  t3.micro  stopped  us-east-1b  worker-prod
+StatusReason: Client.UserInitiatedShutdown

@@ -1,5 +1,17 @@
 # Exec filter packs
 
+Inspect, validate and verify packs from the CLI:
+
+```sh
+btk filters list                      # effective packs, with builtin/user/project provenance
+btk filters validate [path]           # parse every pack or one file; non-zero on errors
+btk filters test <pack> --file out.txt --command "gh pr view"
+```
+
+Embedded packs cover git, tests (cargo/go/pytest/jest/playwright/vitest), builds
+(npm/pnpm/bun/pip/uv), lint (ruff/mypy/eslint), cloud/infra (docker/kubectl/terraform/aws),
+gh, search, listings, logs and net.
+
 BTK embeds these defaults in the binary, so it works without an installed
 `filters/` directory. To customize a pack, copy its TOML file to
 `$BTK_HOME/filters/` (or `$XDG_CONFIG_HOME/btk/filters/`, defaulting to

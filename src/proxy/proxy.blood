@@ -242,6 +242,16 @@ fn record_usage(flight: Flight) needs { std.sys.Env, std.sys.Fs, std.sys.Clock }
             uncached_in,
         )
     }
+    if u.cache_creation > 0u64 {
+        let _ = btk.ledger.record(
+            flight.harness.clone(),
+            flight.session.clone(),
+            flight.route.clone(),
+            "proxy.usage.cache_write",
+            u.cache_creation,
+            u.cache_creation,
+        )
+    }
     if u.output > 0u64 {
         let _ = btk.ledger.record(
             flight.harness.clone(),

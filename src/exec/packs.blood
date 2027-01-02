@@ -294,10 +294,74 @@ drop_pytest_passes = true
 keep_prefixes = ["> ", "assert ", "Captured "]
 "#),
         ("npm.toml", r#"name = "npm"
-kinds = ["build"]
-commands = [["npm"], ["pnpm"]]
-drop_prefixes = ["npm info using ", "npm info ok", "npm verbose cli ", "npm verbose title ", "npm verbose argv ", "npm verbose cwd ", "npm verbose exit 0", "npm http fetch GET 200 ", "npm http fetch GET 304 ", "Progress: resolved "]
-keep_contains = ["vulnerabilit"]
+commands = [["npm"], ["pnpm"], ["bun"]]
+drop_prefixes = ["npm info using ", "npm info ok", "npm verbose cli ", "npm verbose title ", "npm verbose argv ", "npm verbose cwd ", "npm verbose exit 0", "npm http fetch GET 200 ", "npm http fetch GET 304 ", "Progress: resolved ", "Progress: resolved ", "Scope: all ", "Packages: +", "Packages: -", "audited ", "found 0 vulnerabilities", "Saved lockfile", "Lockfile is up to date", "Resolving dependencies", "Resolved ", "Fetched ", "Installing dependencies", "installed "]
+keep_contains = ["vulnerabilit", "error", "Error"]
+"#),
+        ("gh.toml", r#"name = "gh"
+commands = [["gh"]]
+drop_blank = true
+drop_dividers = true
+drop_prefixes = ["- Fetching ", "Refreshing ", "  Determining projects", "  Getting ", "✓ Fetched ", "  ✓ "]
+keep_prefixes = ["Pull request", "state:", "title:", "checks:", "✓", "✗", "X "]
+"#),
+        ("kubectl.toml", r#"name = "kubectl"
+commands = [["kubectl"], ["oc"]]
+drop_blank = true
+drop_dividers = true
+drop_prefixes = ["  Normal  ", "  Warning  ", "I0102 ", "E0102 "]
+keep_contains = ["Error", "error", "CrashLoop", "ImagePull"]
+"#),
+        ("terraform.toml", r#"name = "terraform"
+commands = [["terraform"], ["tofu"]]
+drop_blank = true
+drop_dividers = true
+drop_prefixes = ["Initializing ", "Checking for available ", "Finding latest version of ", "Installing ", "Downloading ", "Still creating...", "Still modifying...", "Still destroying...", "Refreshing state..."]
+keep_prefixes = ["Plan:", "Changes to Outputs:", "Error:", "Terraform will perform"]
+"#),
+        ("aws.toml", r#"name = "aws"
+commands = [["aws"]]
+drop_blank = true
+drop_dividers = true
+drop_prefixes = ["Completed ", "Waiting for ", "  State: ", "  Status: ", "  LaunchTime: "]
+keep_contains = ["error", "Error", "FAILED", "failed", "StatusReason"]
+"#),
+        ("jest.toml", r#"name = "jest"
+kinds = ["test"]
+commands = [["jest"], ["npx", "jest"], ["pnpm", "jest"], ["yarn", "jest"], ["bun", "test"]]
+drop_blank = true
+drop_dividers = true
+drop_prefixes = ["PASS ", "Test Suites:", "Tests:", "Snapshots:", "Time:", "Ran all test suites", "  console.log", "      at "]
+keep_prefixes = ["FAIL ", "● ", "Expected:", "Received:", "  ✕ ", "  ✓ "]
+"#),
+        ("playwright.toml", r#"name = "playwright"
+kinds = ["test"]
+commands = [["playwright"], ["npx", "playwright"], ["pnpm", "exec", "playwright"], ["bunx", "playwright"]]
+drop_blank = true
+drop_dividers = true
+drop_prefixes = ["Running ", "  ✓ ", "✓ ", "  1 passed (", "  2 passed (", "  Slow test file"]
+keep_prefixes = ["  ✘ ", "Error:", "Failed", "  -   ", "expect("]
+"#),
+        ("ruff.toml", r#"name = "ruff"
+commands = [["ruff"]]
+drop_blank = true
+drop_dividers = true
+drop_prefixes = ["Found ", "All checks passed!", "warning: The top-level linter settings", "  |", "   |"]
+keep_prefixes = ["-->", "error:", "warning:"]
+"#),
+        ("mypy.toml", r#"name = "mypy"
+commands = [["mypy"], ["python", "-m", "mypy"], ["python3", "-m", "mypy"]]
+drop_blank = true
+drop_dividers = true
+drop_prefixes = ["Success: no issues found", "Found ", "Collected ", "Daemon started"]
+keep_prefixes = ["error:", "note:"]
+"#),
+        ("pip-uv.toml", r#"name = "pip-uv"
+commands = [["pip"], ["pip3"], ["python", "-m", "pip"], ["python3", "-m", "pip"], ["uv"], ["uvx"]]
+drop_blank = true
+drop_dividers = true
+drop_prefixes = ["Collecting ", "  Downloading ", "  Using cached ", "Requirement already satisfied: ", "Installing collected packages: ", "Successfully installed ", "Resolved ", "Prepared ", "Installed ", "Uninstalled ", "Using CPython", "Creating virtual environment", "  + ", " - "]
+keep_contains = ["ERROR:", "error:", "WARNING:"]
 "#),
     ]
     for i in 0..docs.len() {
@@ -306,6 +370,12 @@ keep_contains = ["vulnerabilit"]
         out.push(pack)
     }
     out
+}
+
+/// One package in the effective layering, tagged with where it came from.
+pub struct PackEntry {
+    pub pack: Pack,
+    pub source: str,
 }
 
 fn replace(mut packs: Vec<Pack>, move pack: Pack) {
@@ -318,25 +388,86 @@ fn replace(mut packs: Vec<Pack>, move pack: Pack) {
     packs.push(pack)
 }
 
-fn read(path: str) -> Option<Pack> needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_regular_bounded(path, 65536u64) catch { _ => return .None }
-    let decoded = text.to_str() catch { _ => return .None }
-    let pack = parse(decoded, path) catch { _ => return .None }
-    .Some(pack)
+fn replace_entry(mut entries: Vec<PackEntry>, move pack: Pack, source: str) {
+    for i in 0..entries.len() {
+        if entries[i].pack.name == pack.name {
+            entries[i] = PackEntry { pack: pack, source: source.clone() }
+            return
+        }
+    }
+    entries.push(PackEntry { pack: pack, source: source.clone() })
 }
 
-fn overlay(mut packs: Vec<Pack>, dir: str) needs { std.sys.Fs } {
-    let entries = std.sys.Fs.list(dir) catch { _ => return }
+/// Parse one pack file from disk, surfacing a typed error instead of falling back.
+pub fn read_file(path: str) -> Result<Pack, PackError> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_regular_bounded(path, 65536u64) catch { _ => return .Err(invalid(path, "cannot read filter pack")) }
+    let decoded = text.to_str() catch { _ => return .Err(invalid(path, "filter pack is not valid UTF-8")) }
+    let pack = parse(decoded, path) catch { e => return .Err(e) }
+    .Ok(pack)
+}
+
+fn read(path: str) -> Option<Pack> needs { std.sys.Fs } {
+    match read_file(path) {
+        .Ok(pack) => .Some(pack),
+        .Err(_) => .None,
+    }
+}
+
+fn pack_paths(dir: str) -> Vec<str> needs { std.sys.Fs } {
     let names = Vec.new<str>()
+    let entries = std.sys.Fs.list(dir) catch { _ => return names }
     for i in 0..entries.len() {
         let name = entries[i].name
         if name.ends_with(".toml") { names.push(name.clone()) }
     }
     names.sort()
+    let paths = Vec.new<str>()
     for i in 0..names.len() {
-        let path = std.path.join(dir, names[i])
-        if read(path) is .Some(pack) { replace(mut packs, pack) }
+        paths.push(std.path.join(dir, names[i]))
     }
+    paths
+}
+
+fn overlay_entries(mut entries: Vec<PackEntry>, dir: str, source: str) needs { std.sys.Fs } {
+    for path in pack_paths(dir) {
+        match read(path) {
+            .Some(pack) => replace_entry(mut entries, pack, source.clone()),
+            .None => (),
+        }
+    }
+}
+
+fn overlay(mut packs: Vec<Pack>, dir: str) needs { std.sys.Fs } {
+    for path in pack_paths(dir) {
+        match read(path) {
+            .Some(pack) => replace(mut packs, pack),
+            .None => (),
+        }
+    }
+}
+
+/// The effective pack stack with provenance: embedded defaults, then user, then project.
+pub fn load_layered() -> Vec<PackEntry> needs { std.sys.Fs, std.sys.Env } {
+    let entries = Vec.new<PackEntry>()
+    let docs = builtins()
+    for i in 0..docs.len() {
+        entries.push(PackEntry { pack: docs[i].clone(), source: "builtin".clone() })
+    }
+    let config = btk.core.paths.resolve().config_file
+    let root = std.path.parent(config) catch { _ => "." }
+    overlay_entries(mut entries, std.path.join(root, "filters"), "user".clone())
+    overlay_entries(mut entries, ".btk/filters", "project".clone())
+    entries
+}
+
+/// Directory list for user and project filter packs, in load order.
+pub fn source_dirs() -> Vec<str> needs { std.sys.Env } {
+    let dirs = Vec.new<str>()
+    let config = btk.core.paths.resolve().config_file
+    let root = std.path.parent(config) catch { _ => ".".clone() }
+    dirs.push(std.path.join(root, "filters"))
+    dirs.push(".btk/filters".clone())
+    dirs
 }
 
 pub fn load() -> Vec<Pack> needs { std.sys.Fs, std.sys.Env } {

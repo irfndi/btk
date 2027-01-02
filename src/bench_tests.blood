@@ -137,8 +137,8 @@ test "e2e: btk bench reports pinned and live measurements plus separate session 
             + btk.ledger.estimate_tokens(packed_push) + btk.ledger.estimate_tokens(packed_dogfood)
         let categories = Vec.new<str>()
         for row in report.categories { categories.push(row.category.clone()) }
-        assert categories == ["git", "tests", "files", "build", "logs"]
-        assert report.overall.fixtures >= 17u64
+        assert categories == ["git", "tests", "files", "build", "logs", "cli", "cloud", "lint"]
+        assert report.overall.fixtures >= 31u64
         assert report.overall.saved_pct_x10.btk > 0u64
         assert report.overall.tokens.raw > report.overall.tokens.btk
         assert report.overall.tokens.rtk > 0u64 && report.overall.tokens.tokf > 0u64

@@ -1,0 +1,6 @@
+name = "ruff"
+commands = [["ruff"]]
+drop_blank = true
+drop_dividers = true
+drop_prefixes = ["Found ", "All checks passed!", "warning: The top-level linter settings", "  |", "   |"]
+keep_prefixes = ["-->", "error:", "warning:"]

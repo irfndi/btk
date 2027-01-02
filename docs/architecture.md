@@ -49,6 +49,7 @@ Core files (`src/core/`):
 | `btk exec [--] <command> [args]` | `exec` | shipped | run a command through output shaping |
 | `btk bypass -- <command> [args]` | `exec` | shipped | run a command unfiltered, preserving stdout/stderr/exit and recording a zero-saved `exec.bypass` ledger row |
 | `btk recall <id>` / `--list` / `--prune` | `exec` | shipped | print a stored original, list entries, apply TTL and caps |
+| `btk filters <list|validate|test>` | `exec` | shipped | inspect, validate and test TOML filter packs |
 | `btk proxy --port <p> ...` | `proxy` | shipped | local gateway for Anthropic/OpenAI-compatible traffic |
 | `btk proxy service install\|uninstall\|status\|start\|stop` | `proxy` | shipped | user-level systemd/launchd unit for the loopback proxy |
 | `btk launch <claude\|codex\|opencode> [args...]` | `launch` | shipped | run a harness with the loopback base URL exported to that child |

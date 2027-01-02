@@ -1,0 +1,6 @@
+name = "pip-uv"
+commands = [["pip"], ["pip3"], ["python", "-m", "pip"], ["python3", "-m", "pip"], ["uv"], ["uvx"]]
+drop_blank = true
+drop_dividers = true
+drop_prefixes = ["Collecting ", "  Downloading ", "  Using cached ", "Requirement already satisfied: ", "Installing collected packages: ", "Successfully installed ", "Resolved ", "Prepared ", "Installed ", "Uninstalled ", "Using CPython", "Creating virtual environment", "  + ", " - "]
+keep_contains = ["ERROR:", "error:", "WARNING:"]

@@ -1,0 +1,7 @@
+npm info using npm@12.1.0
+npm info ok
+npm verbose cli /usr/bin/node /usr/bin/npm
+npm http fetch GET 200 https://registry.npmjs.org/toml 20ms
+added 142 packages in 4s
+audited 143 packages in 3s
+found 0 vulnerabilities

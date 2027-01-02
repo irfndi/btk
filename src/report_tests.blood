@@ -156,6 +156,32 @@ j=json.loads(r.stdout)
 assert r.returncode==0 and j['status']=='would_file', (r.returncode,r.stdout,r.stderr)
 assert SECRET not in r.stdout and '[REDACTED]' in j['body'], j
 assert len(reqs())==before, reqs()
+r=run(home6,['--dry-run'],token=HOST_SECRET)
+assert r.returncode==0 and 'nothing to report' in r.stdout.lower(), (r.returncode,r.stdout,r.stderr)
+r=run(home6,['--dry-run','--json'],token=HOST_SECRET)
+j=json.loads(r.stdout)
+assert j['status']=='nothing_to_report', j
+assert len(reqs())==3, reqs()
+r=run(home6,['--title','only title','--yes'])
+assert r.returncode==2, (r.returncode,r.stdout,r.stderr)
+r=run(home6,['--dry-run','--title','Manual defect','--body','failed at '+os.path.join(HOME_DIR,'project')+' for alice@example.com '+SK],token=HOST_SECRET)
+assert r.returncode==0 and 'dry run' in r.stdout, (r.returncode,r.stdout,r.stderr)
+assert '[REDACTED]' in r.stdout and SK not in r.stdout and 'alice@example.com' not in r.stdout, r.stdout
+r=run(home4,['--yes','--title','manual disabled','--body','body'])
+assert r.returncode!=0 and 'disabled' in r.stderr, (r.returncode,r.stdout,r.stderr)
+r=run(home6,['--title','manual trip','--body','body'],stdin='\\n')
+assert r.returncode!=0 and len(reqs())==3, (r.returncode,r.stdout,r.stderr)
+r=run(home6,['--yes','--title','Manual defect','--body','failed at '+os.path.join(HOME_DIR,'project')+' for alice@example.com '+SK])
+assert r.returncode==0 and 'filed' in r.stdout, (r.stdout,r.stderr)
+rq=reqs(); assert len(rq)==4, rq
+mp=json.loads(rq[-1]['body'])
+assert mp['title'].startswith('Manual defect'), mp
+assert '[REDACTED]' in rq[-1]['body'] and SK not in rq[-1]['body'], rq[-1]['body']
+assert os.path.join(HOME_DIR,'project') not in rq[-1]['body'] and 'alice@example.com' not in rq[-1]['body'], rq[-1]['body']
+r=run(home6,['--yes','--title','Manual defect','--body','failed at '+os.path.join(HOME_DIR,'project')+' for alice@example.com '+SK])
+assert 'skipped duplicate' in r.stdout and len(reqs())==4, (r.stdout,r.stderr)
+r=run(home2,['--yes','--title','Manual capped','--body','distinct manual body'])
+assert 'daily filing cap' in r.stdout and len(reqs())==4, (r.stdout,r.stderr)
 stub.terminate()
 print('OK')
 """

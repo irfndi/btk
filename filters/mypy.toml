@@ -1,0 +1,6 @@
+name = "mypy"
+commands = [["mypy"], ["python", "-m", "mypy"], ["python3", "-m", "mypy"]]
+drop_blank = true
+drop_dividers = true
+drop_prefixes = ["Success: no issues found", "Found ", "Collected ", "Daemon started"]
+keep_prefixes = ["error:", "note:"]

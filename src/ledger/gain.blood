@@ -20,6 +20,39 @@ pub struct SessionSummary {
 }
 
 @derive(std.Json)
+pub struct ExecEstimate {
+    pub events: u64,
+    pub tokens_before: u64,
+    pub tokens_after: u64,
+    pub saved: u64,
+    pub basis: str,
+}
+
+@derive(std.Json)
+pub struct ProviderUsageSummary {
+    pub events: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub uncached_input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_hit_pct_x10: u64,
+}
+
+@derive(std.Json)
+pub struct DailySummary {
+    pub day: str,
+    pub events: u64,
+    pub tokens_before: u64,
+    pub tokens_after: u64,
+    pub saved: u64,
+    pub exec_saved: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub uncached_input_tokens: u64,
+    pub output_tokens: u64,
+}
+
+@derive(std.Json)
 pub struct GainReport {
     pub since: i64,
     pub until: i64,
@@ -28,8 +61,29 @@ pub struct GainReport {
     pub tokens_before: u64,
     pub tokens_after: u64,
     pub saved: u64,
+    pub estimated_exec: ExecEstimate,
+    pub provider_usage: ProviderUsageSummary,
     pub commands: Vec<CommandSummary>,
     pub session_list: Vec<SessionSummary>,
+    pub daily: Vec<DailySummary>,
+}
+
+@derive(std.Json)
+pub struct GainExport {
+    pub schema: str,
+    pub since: i64,
+    pub until: i64,
+    pub events: u64,
+    pub sessions: u64,
+    pub tokens_before: u64,
+    pub tokens_after: u64,
+    pub saved: u64,
+    pub estimated_exec: ExecEstimate,
+    pub provider_usage: ProviderUsageSummary,
+    pub commands: Vec<CommandSummary>,
+    pub session_list: Vec<SessionSummary>,
+    pub daily: Vec<DailySummary>,
+    pub rows: Vec<Event>,
 }
 
 /// Parse a `--since` span: `N` (epoch seconds), `30s`, `15m`, `24h`, `7d`, `2w`. Returns the
@@ -90,17 +144,120 @@ fn find_session(list: Vec<SessionSummary>, session_id: str) -> Option<u64> {
     .None
 }
 
+fn is_provider_usage_kind(kind: str) -> bool {
+    kind == "proxy.usage.input" || kind == "proxy.usage.cache_write" || kind == "proxy.output"
+}
+
+fn day_key(ts: i64) -> str {
+    let day = if ts >= 0i64 { ts / 86400i64 } else { (ts - 86399i64) / 86400i64 }
+    let clamped = std.num.max(day, std.time.CIVIL_MIN_DAY)
+    let bounded = std.num.min(clamped, std.time.CIVIL_MAX_DAY)
+    std.time.format_date(std.time.civil_from_days(bounded))
+}
+
+fn find_day(list: Vec<DailySummary>, day: str) -> Option<u64> {
+    for i in 0..list.len() {
+        if list[i].day == day { return .Some(i) }
+    }
+    .None
+}
+
+fn hit_pct(cache_read: u64, uncached: u64) -> u64 {
+    let total = cache_read + uncached
+    if total == 0u64 { return 0u64 }
+    (cache_read * 1000u64) / total
+}
+
+struct Tally {
+    exec_events: u64,
+    exec_before: u64,
+    exec_after: u64,
+    exec_saved: u64,
+    usage_events: u64,
+    cache_read: u64,
+    cache_write: u64,
+    uncached: u64,
+    output: u64,
+}
+
+fn tally_event(e: btk.ledger.Event, mut t: Tally) -> Tally {
+    if e.kind == "proxy.usage.input" {
+        t.usage_events += 1u64
+        t.cache_read += e.saved
+        t.uncached += e.tokens_after
+    } else if e.kind == "proxy.usage.cache_write" {
+        t.usage_events += 1u64
+        t.cache_write += e.tokens_before
+    } else if e.kind == "proxy.output" {
+        t.usage_events += 1u64
+        t.output += e.tokens_before
+    } else if is_provider_usage_kind(e.kind) {
+        t.usage_events += 1u64
+    } else {
+        t.exec_events += 1u64
+        t.exec_before += e.tokens_before
+        t.exec_after += e.tokens_after
+        t.exec_saved += e.saved
+    }
+    t
+}
+
+fn add_day(mut days: Vec<DailySummary>, e: btk.ledger.Event) -> Vec<DailySummary> {
+    let key = day_key(e.ts)
+    let usage = is_provider_usage_kind(e.kind)
+    match find_day(days, key) {
+        .Some(i) => {
+            days[i].events += 1u64
+            days[i].tokens_before += e.tokens_before
+            days[i].tokens_after += e.tokens_after
+            days[i].saved += e.saved
+            if !usage { days[i].exec_saved += e.saved }
+            if e.kind == "proxy.usage.input" {
+                days[i].cache_read_tokens += e.saved
+                days[i].uncached_input_tokens += e.tokens_after
+            } else if e.kind == "proxy.usage.cache_write" {
+                days[i].cache_write_tokens += e.tokens_before
+            } else if e.kind == "proxy.output" {
+                days[i].output_tokens += e.tokens_before
+            }
+        },
+        .None => {
+            let entry = DailySummary {
+                day: key,
+                events: 1u64,
+                tokens_before: e.tokens_before,
+                tokens_after: e.tokens_after,
+                saved: e.saved,
+                exec_saved: if usage { 0u64 } else { e.saved },
+                cache_read_tokens: if e.kind == "proxy.usage.input" { e.saved } else { 0u64 },
+                cache_write_tokens: if e.kind == "proxy.usage.cache_write" { e.tokens_before } else { 0u64 },
+                uncached_input_tokens: if e.kind == "proxy.usage.input" { e.tokens_after } else { 0u64 },
+                output_tokens: if e.kind == "proxy.output" { e.tokens_before } else { 0u64 },
+            }
+            days.push(entry)
+        },
+    }
+    days.clone()
+}
+
 /// Fold a list of events into the report `btk gain` prints.
 pub fn summarize(events: Vec<Event>, since: i64, until: i64) -> GainReport {
     let commands: Vec<CommandSummary> = []
     let session_list: Vec<SessionSummary> = []
+    let daily: Vec<DailySummary> = []
     let total_before = 0u64
     let total_after = 0u64
     let total_saved = 0u64
+    let counts = Tally {
+        exec_events: 0u64, exec_before: 0u64, exec_after: 0u64, exec_saved: 0u64,
+        usage_events: 0u64, cache_read: 0u64, cache_write: 0u64, uncached: 0u64, output: 0u64,
+    }
     for e in events {
         total_before += e.tokens_before
         total_after += e.tokens_after
         total_saved += e.saved
+        counts = tally_event(e.clone(), mut counts)
+        daily = add_day(mut daily, e.clone())
         match find_route(commands, e.route) {
             .Some(i) => {
                 commands[i].events += 1u64
@@ -141,8 +298,24 @@ pub fn summarize(events: Vec<Event>, since: i64, until: i64) -> GainReport {
         tokens_before: total_before,
         tokens_after: total_after,
         saved: total_saved,
+        estimated_exec: ExecEstimate {
+            events: counts.exec_events,
+            tokens_before: counts.exec_before,
+            tokens_after: counts.exec_after,
+            saved: counts.exec_saved,
+            basis: "bytes/4".clone(),
+        },
+        provider_usage: ProviderUsageSummary {
+            events: counts.usage_events,
+            cache_read_tokens: counts.cache_read,
+            cache_write_tokens: counts.cache_write,
+            uncached_input_tokens: counts.uncached,
+            output_tokens: counts.output,
+            cache_hit_pct_x10: hit_pct(counts.cache_read, counts.uncached),
+        },
         commands: commands,
         session_list: session_list,
+        daily: daily,
     }
 }
 
@@ -153,19 +326,27 @@ fn percent(saved_tokens: u64, before: u64) -> u64 {
     (saved_tokens * 100u64) / before
 }
 
-fn render_text(r: GainReport) -> str {
+fn render_text(r: GainReport, show_daily: bool, only_commands: bool) -> str {
     let out = std.bytes.Bytes.new()
     out.push_str("btk gain\n")
     out.push_str("events: ${r.events}\n")
     out.push_str("sessions: ${r.sessions}\n")
     out.push_str("tokens: ${r.tokens_before} -> ${r.tokens_after} (saved ${r.saved}, ${percent(r.saved, r.tokens_before)}%)\n")
+    out.push_str("estimated exec savings: ${r.estimated_exec.saved} tokens (${r.estimated_exec.basis})\n")
+    out.push_str("provider usage: cache_read ${r.provider_usage.cache_read_tokens}, cache_write ${r.provider_usage.cache_write_tokens}, uncached ${r.provider_usage.uncached_input_tokens}, output ${r.provider_usage.output_tokens} (cache hit ${r.provider_usage.cache_hit_pct_x10 / 10u64}.${r.provider_usage.cache_hit_pct_x10 % 10u64}%)\n")
     if r.commands.len() > 0u64 {
         out.push_str("by command:\n")
         for c in r.commands {
             out.push_str("  ${c.route}: ${c.events} events, ${c.tokens_before} -> ${c.tokens_after}, saved ${c.saved}\n")
         }
     }
-    if r.session_list.len() > 0u64 {
+    if show_daily && r.daily.len() > 0u64 {
+        out.push_str("by day:\n")
+        for d in r.daily {
+            out.push_str("  ${d.day}: ${d.events} events, saved ${d.saved}, exec ${d.exec_saved}, cache_read ${d.cache_read_tokens}, cache_write ${d.cache_write_tokens}, uncached ${d.uncached_input_tokens}\n")
+        }
+    }
+    if !only_commands && r.session_list.len() > 0u64 {
         out.push_str("by session:\n")
         for s in r.session_list {
             out.push_str("  ${s.session_id} [${s.harness}]: ${s.events} events, saved ${s.saved}\n")
@@ -176,18 +357,82 @@ fn render_text(r: GainReport) -> str {
 
 fn usage() -> btk.cli.Reply {
     btk.cli.Reply {
-        text: "usage: btk gain [--since <N|30s|15m|24h|7d|2w>] [--harness <name>] [--json]\n",
+        text: "usage: btk gain [--since <N|30s|15m|24h|7d|2w>] [--harness <name>] [--json] [--export json|csv] [--daily] [--by-command]\n",
         code: 2u8,
     }
 }
 
-/// `btk gain`: summarise the ledger per command and per session.
+fn csv_cell(s: str) -> str {
+    let quote = false
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 44u8 || b == 34u8 || b == 10u8 || b == 13u8 {
+            quote = true
+            break
+        }
+    }
+    if !quote { return s.clone() }
+    let out = std.bytes.Bytes.new()
+    out.push_byte(34u8)
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 34u8 { out.push_byte(34u8) }
+        out.push_byte(b)
+    }
+    out.push_byte(34u8)
+    try { out.to_str()? } catch { _ => "" }
+}
+
+fn export_csv(report: GainReport, raw: Vec<btk.ledger.Event>, daily: bool, by_command: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    if daily {
+        out.push_str("day,events,tokens_before,tokens_after,saved,exec_saved,cache_read,cache_write,uncached_input,output\n")
+        for d in report.daily {
+            out.push_str("${d.day},${d.events},${d.tokens_before},${d.tokens_after},${d.saved},${d.exec_saved},${d.cache_read_tokens},${d.cache_write_tokens},${d.uncached_input_tokens},${d.output_tokens}\n")
+        }
+    } else if by_command {
+        out.push_str("route,events,tokens_before,tokens_after,saved\n")
+        for c in report.commands {
+            out.push_str("${csv_cell(c.route)},${c.events},${c.tokens_before},${c.tokens_after},${c.saved}\n")
+        }
+    } else {
+        out.push_str("ts,harness,session_id,route,kind,tokens_before,tokens_after,saved\n")
+        for e in raw {
+            out.push_str("${e.ts},${csv_cell(e.harness)},${csv_cell(e.session_id)},${csv_cell(e.route)},${csv_cell(e.kind)},${e.tokens_before},${e.tokens_after},${e.saved}\n")
+        }
+    }
+    try { out.to_str()? } catch { _ => "" }
+}
+
+fn export_report(report: GainReport, raw: Vec<btk.ledger.Event>) -> GainExport {
+    GainExport {
+        schema: "btk.gain.export.v1".clone(),
+        since: report.since,
+        until: report.until,
+        events: report.events,
+        sessions: report.sessions,
+        tokens_before: report.tokens_before,
+        tokens_after: report.tokens_after,
+        saved: report.saved,
+        estimated_exec: report.estimated_exec.clone(),
+        provider_usage: report.provider_usage.clone(),
+        commands: report.commands.clone(),
+        session_list: report.session_list.clone(),
+        daily: report.daily.clone(),
+        rows: raw.clone(),
+    }
+}
+
+/// `btk gain`: summarise the ledger per command and per session. Export never sends anything off-machine.
 pub fn run_gain(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let now = btk.core.clock.now_secs()
     let since_ts = 0i64
     let until_ts = now
     let harness: Option<str> = .None
     let as_json = false
+    let export_fmt: Option<str> = .None
+    let show_daily = false
+    let by_command = false
     let i = 0u64
     for _k in 0..args.len() {
         if i >= args.len() {
@@ -197,11 +442,23 @@ pub fn run_gain(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, s
         if a == "--json" {
             as_json = true
             i += 1u64
+        } else if a == "--daily" {
+            show_daily = true
+            i += 1u64
+        } else if a == "--by-command" {
+            by_command = true
+            i += 1u64
+        } else if a == "--export" {
+            if i + 1u64 >= args.len() {
+                return usage()
+            }
+            export_fmt = .Some(args[i + 1u64].clone())
+            i += 2u64
+        } else if a.starts_with("--export=") {
+            export_fmt = .Some(a[9u64..a.len()].clone())
+            i += 1u64
         } else if a == "--help" || a == "-h" {
-            let out = std.bytes.Bytes.new()
-            out.push_str("usage: btk gain [--since <N|30s|15m|24h|7d|2w>] [--harness <name>] [--json]\n")
-            let text = try { out.to_str()? } catch { _ => "" }
-            return btk.cli.Reply { text: text, code: 0u8 }
+            return btk.cli.Reply { text: "usage: btk gain [--since <N|30s|15m|24h|7d|2w>] [--harness <name>] [--json] [--export json|csv] [--daily] [--by-command]\n", code: 0u8 }
         } else if a == "--since" {
             if i + 1u64 >= args.len() {
                 return usage()
@@ -235,14 +492,24 @@ pub fn run_gain(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, s
     }
     let raw = btk.ledger.query(since_ts, until_ts, harness)
     let event_count = raw.len()
-    let report = summarize(raw, since_ts, until_ts)
+    let report = summarize(raw.clone(), since_ts, until_ts)
     let filled = report
     filled.events = event_count
+    if export_fmt is .Some(fmt) {
+        if fmt == "json" {
+            let doc = export_report(filled, raw)
+            return btk.cli.Reply { text: "${std.json.encode(doc)}\n", code: 0u8 }
+        }
+        if fmt == "csv" {
+            return btk.cli.Reply { text: export_csv(filled, raw, show_daily, by_command), code: 0u8 }
+        }
+        return btk.cli.Reply { text: "btk gain: unsupported --export format '$fmt' (use json or csv)\n", code: 2u8 }
+    }
     let text = if as_json {
         let encoded = std.json.encode(filled)
         "$encoded\n"
     } else {
-        render_text(filled)
+        render_text(filled, show_daily, by_command)
     }
     btk.cli.Reply { text: text, code: 0u8 }
 }

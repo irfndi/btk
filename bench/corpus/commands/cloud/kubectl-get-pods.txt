@@ -1,0 +1,7 @@
+NAMESPACE     NAME                          READY   STATUS             RESTARTS   AGE
+default       api-7d9c8b6f5d-2xk4m          1/1     Running            0          4h
+default       worker-6c5d4b9f8-9q2lp        0/1     CrashLoopBackOff   7          22m
+kube-system   coredns-5d78c9869d-abcde      1/1     Running            0          12d
+  Normal  Scheduled   pod/api created successfully
+  Normal  Pulling     Pulling image "ghcr.io/acme/api:1.4.2"
+  Warning BackOff     Back-off restarting failed container worker

@@ -105,6 +105,21 @@ pub fn collect(now: i64) -> Option<Failure> needs {
     })
 }
 
+/// Build a manual report from user-supplied title and body. Both fields are redacted and clipped
+/// before they can leave this module.
+pub fn manual(title: str, body: str, now: i64) -> Failure needs { std.sys.Env } {
+    let home = btk.core.paths.home_dir()
+    let raw_harness = std.sys.Env.var("BTK_HARNESS") ?? "manual"
+    let harness = if raw_harness.trim().len() == 0u64 { "manual".clone() } else { raw_harness.trim().clone() }
+    Failure {
+        harness: redact(harness, home),
+        route: "manual".clone(),
+        kind: clip(redact(title.trim(), home), 120u64),
+        ts: now,
+        excerpt: clip(redact(body, home), 8192u64),
+    }
+}
+
 /// The normalized error signature a report is keyed on. It deliberately excludes version, OS and
 /// arch so the same defect dedupes across releases, and includes the redacted excerpt so distinct
 /// failures on one route stay distinct.

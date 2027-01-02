@@ -1,0 +1,6 @@
+name = "gh"
+commands = [["gh"]]
+drop_blank = true
+drop_dividers = true
+drop_prefixes = ["- Fetching ", "Refreshing ", "  Determining projects", "  Getting ", "✓ Fetched ", "  ✓ "]
+keep_prefixes = ["Pull request", "state:", "title:", "checks:", "✓", "✗", "X "]

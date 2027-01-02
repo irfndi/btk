@@ -1,0 +1,7 @@
+name = "playwright"
+kinds = ["test"]
+commands = [["playwright"], ["npx", "playwright"], ["pnpm", "exec", "playwright"], ["bunx", "playwright"]]
+drop_blank = true
+drop_dividers = true
+drop_prefixes = ["Running ", "  ✓ ", "✓ ", "  1 passed (", "  2 passed (", "  Slow test file"]
+keep_prefixes = ["  ✘ ", "Error:", "Failed", "  -   ", "expect("]

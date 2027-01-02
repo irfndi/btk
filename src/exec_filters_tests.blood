@@ -1,0 +1,96 @@
+namespace btk.tests
+
+fn filters_run_shell(script: str) -> (u8, str, str) needs { std.sys.Process, std.sys.Env } {
+    let output = std.sys.Process.run_status(std.sys.shell_command(script)) catch {
+        _ => return (255u8, "".clone(), "spawn failed".clone())
+    }
+    let code = match output.status {
+        std.sys.Exit.Code { code } => code,
+        _ => 254u8,
+    }
+    (code, output.stdout.clone(), output.stderr.clone())
+}
+
+fn filters_test_binary(tmp_path: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match std.sys.Env.var("BTK_TEST_BIN") {
+        .Some(p) => return .Ok(p),
+        .None => (),
+    }
+    let local = "./btk"
+    let present = std.sys.Fs.exists(local) catch { _ => false }
+    if present {
+        let pwd = std.sys.Env.var("PWD") ?? ".".clone()
+        return .Ok(std.path.join(pwd, "btk"))
+    }
+    let built = std.path.join(tmp_path, "btk-filters-e2e-bin")
+    let output = std.sys.Process.run_status(std.sys.shell_command("blood build -o $built")) catch {
+        _ => return .Err("blood build could not run".clone())
+    }
+    let ok = match output.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        _ => false,
+    }
+    if ok { .Ok(built) } else { .Err("blood build failed".clone()) }
+}
+
+/// Integration: custom project packs are listed with provenance, validated with typed errors,
+/// testable with the CLI, and never echo rule contents in list output.
+test "filters cli lists, validates and tests custom packs" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-filters")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let home = std.path.join(dir, "home")
+        let project = std.path.join(dir, "project")
+        let pack_dir = std.path.join(project, ".btk/filters")
+        std.sys.Fs.make_dir_all(pack_dir.clone()) catch { _ => () }
+        std.sys.Fs.make_dir_all(home.clone()) catch { _ => () }
+        let bin = match filters_test_binary(dir) {
+            .Ok(b) => b,
+            .Err(msg) => {
+                dbg(msg)
+                assert false
+                return
+            },
+        }
+        let good = std.path.join(pack_dir.clone(), "demo.toml")
+        std.sys.write_text(good.clone(), "name = 'custom-demo'\ncommands = [['demo']]\ndrop_prefixes = ['noise: ', 'PRIVATE_RULE_LITERAL']\n") catch { _ => () }
+        let run = "cd $project && BTK_HOME=$home $bin"
+        let (lc, lout, lerr) = filters_run_shell("$run filters list")
+        if lc != 0u8 { dbg(lerr) }
+        assert lc == 0u8
+        assert lout.contains("custom-demo")
+        assert lout.contains("[project, enabled]")
+        assert !lout.contains("PRIVATE_RULE_LITERAL")
+
+        let (vc, vout, verr) = filters_run_shell("$run filters validate")
+        if vc != 0u8 {
+            dbg(verr)
+            dbg(vout.clone())
+        }
+        assert vc == 0u8
+        assert vout.contains("ok")
+
+        let input_file = std.path.join(dir, "input.txt")
+        std.sys.write_text(input_file.clone(), "noise: one\nkeep signal\nnoise: two\n") catch { _ => () }
+        let (tc, tout, terr) = filters_run_shell("$run filters test custom-demo --command 'demo run' --file $input_file")
+        if tc != 0u8 { dbg(terr) }
+        assert tc == 0u8
+        assert tout.contains("keep signal")
+        assert !tout.contains("noise: one")
+        assert tout.len() <= 34u64
+
+        let bad = std.path.join(pack_dir.clone(), "broken.toml")
+        std.sys.write_text(bad.clone(), "name = [\n") catch { _ => () }
+        let (bc, bout, _berr) = filters_run_shell("$run filters validate")
+        assert bc != 0u8
+        assert _berr.contains("broken.toml") || bout.contains("broken.toml")
+
+        let (mx, _mout, _merr) = filters_run_shell("$run filters test missing-pack --file $input_file")
+        assert mx == 2u8
+
+        let (ec, eout, _eerr) = filters_run_shell("$run filters validate $good")
+        assert ec == 0u8
+        assert eout.contains("ok")
+    }
+}

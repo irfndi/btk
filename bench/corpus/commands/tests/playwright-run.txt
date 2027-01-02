@@ -1,0 +1,7 @@
+Running 4 tests using 2 workers
+  ✓  1 login.spec.ts:4:1 › signs in (1.2s)
+  ✓  2 login.spec.ts:9:1 › rejects bad password (900ms)
+  ✘  3 checkout.spec.ts:18:1 › applies coupon (2.1s)
+Error: expect(locator).toBeVisible() failed
+  -   "coupon applied"
+  expect(received).toContain(expected)

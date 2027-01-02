@@ -1,0 +1,6 @@
+Collecting requests
+  Downloading requests-2.32.3-py3-none-any.whl (64 kB)
+  Using cached charset_normalizer-3.4.0-cp312-cp312-manylinux.whl
+Requirement already satisfied: idna in /usr/lib/python3/dist-packages
+Installing collected packages: requests, urllib3, idna
+Successfully installed requests-2.32.3 urllib3-2.2.3 idna-3.7
