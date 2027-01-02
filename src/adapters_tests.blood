@@ -1462,3 +1462,135 @@ test "plugin harnesses install Pi, Hermes and OpenClaw plugins" {
     assert !adp_exists("$home/.openclaw/plugins/btk/package.json")
     }
 }
+/// e2e: `btk init --mcp` registers an absolute btk MCP entry into each harness's own shape
+/// without clobbering user servers, keeps live file permissions, survives symlinked configs, and
+/// fails closed on hardlinks and dangling symlinks. `uninstall` removes only BTK's entry.
+test "init --mcp registers MCP idempotently and refuses unsafe config targets" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-mcp")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let claude_mcp = "$home/.claude/mcp.json"
+    let codex_cfg = "$home/.codex/config.toml"
+    let opencode_cfg = "$home/.config/opencode/opencode.json"
+    let zed_cfg = "$home/.config/zed/settings.json"
+    let setup = "mkdir -p $home/.claude $home/.codex $home/.config/opencode $home/.config/zed $home/.cursor && printf '%s' '{\"mcpServers\":{\"existing\":{\"command\":\"foo\"}},\"permissions\":{\"allow\":[\"Bash(ls)\"]}}' > $claude_mcp && chmod 600 $claude_mcp && printf '%s' '[mcp_servers.other]' > $codex_cfg && printf '\\ncommand = \"other\"\\n' >> $codex_cfg && printf '%s' '{\"mcpServers\":{\"user\":{\"command\":\"bar\"}}}' > $opencode_cfg && printf '%s' '{\"theme\":\"dark\"}' > $zed_cfg"
+    let (sc, _, _) = adp_run_shell(setup)
+    assert sc == 0u8
+    let env = "HOME=$home XDG_CONFIG_HOME=$home/.config XDG_DATA_HOME=$home/.local/share CLAUDE_CONFIG_DIR=$home/.claude CODEX_HOME=$home/.codex CLINE_DIR=$home/.cline GEMINI_CLI_HOME=$home BTK_HOME=$home/.btk"
+
+    // dry-run writes nothing and never prints raw config contents.
+    let (dc, dout, _) = adp_run_shell("$env $bin init --agent claude-code --agent opencode --mcp --dry-run --json")
+    assert dc == 0u8
+    assert dout.contains("\"dry_run\":true")
+    assert dout.contains("\"detail\":\"mcp server btk\"")
+    assert adp_read_file(claude_mcp).contains("\"existing\"")
+    assert !adp_read_file(claude_mcp).contains("\"btk\"")
+    assert !dout.contains("permissions")
+
+    let (ic, iout, _) = adp_run_shell("$env $bin init --agent claude-code --agent codex --agent opencode --agent zed --mcp --json")
+    assert ic == 0u8
+    assert !iout.contains("\"action\":\"error\"")
+    let claude = adp_read_file(claude_mcp)
+    assert adp_is_valid_json(claude)
+    assert claude.contains("\"existing\"")
+    assert claude.contains("\"btk\"")
+    assert claude.contains("\"command\": \"/")
+    assert claude.contains("\"args\": [")
+    let (mc, mode, _) = adp_run_shell("stat -c '%a' $claude_mcp")
+    assert mc == 0u8
+    assert mode.trim() == "600"
+    let codex = adp_read_file(codex_cfg)
+    assert codex.contains("[mcp_servers.other]")
+    assert codex.contains("[mcp_servers.btk]")
+    assert codex.contains("command = \"/")
+    let opencode = adp_read_file(opencode_cfg)
+    assert adp_is_valid_json(opencode)
+    assert opencode.contains("\"user\"")
+    assert opencode.contains("\"type\": \"local\"")
+    assert opencode.contains("\"mcp\"")
+    let zed = adp_read_file(zed_cfg)
+    assert adp_is_valid_json(zed)
+    assert zed.contains("context_servers")
+    assert zed.contains("theme")
+    assert zed.contains("\"path\": \"/")
+
+    // rerun is idempotent: no paths change and no duplicate entries appear.
+    let claude_before = adp_read_file(claude_mcp)
+    let codex_before = adp_read_file(codex_cfg)
+    let (rc, rout, _) = adp_run_shell("$env $bin init --agent claude-code --agent codex --agent opencode --agent zed --mcp --json")
+    assert rc == 0u8
+    assert rout.contains("\"changed\":0")
+    assert adp_read_file(claude_mcp) == claude_before
+    assert adp_read_file(codex_cfg) == codex_before
+    let (kc, kount, _) = adp_run_shell("grep -c 'mcp_servers.btk' $codex_cfg")
+    assert kc == 0u8
+    assert kount.trim() == "1"
+
+    // uninstall removes only BTK's MCP entry everywhere.
+    let (uc, _, _) = adp_run_shell("$env $bin uninstall --agent claude-code --agent codex --agent opencode --agent zed --json")
+    assert uc == 0u8
+    let claude_after = adp_read_file(claude_mcp)
+    assert claude_after.contains("\"existing\"")
+    assert claude_after.contains("Bash(ls)")
+    assert !claude_after.contains("\"btk\"")
+    let codex_after = adp_read_file(codex_cfg)
+    assert codex_after.contains("[mcp_servers.other]")
+    assert !codex_after.contains("[mcp_servers.btk]")
+    let opencode_after = adp_read_file(opencode_cfg)
+    assert opencode_after.contains("\"user\"")
+    assert !opencode_after.contains("\"btk\"")
+    let zed_after = adp_read_file(zed_cfg)
+    assert zed_after.contains("theme")
+    assert !zed_after.contains("context_servers")
+
+    // A symlinked config is rewritten through its target and stays a symlink.
+    let s_home = tmp.join("sym-home")?
+    let s_real = tmp.join("sym-real")?
+    let (ssc, _, _) = adp_run_shell("mkdir -p $s_home/.claude $s_real && printf '%s' '{\"mcpServers\":{\"existing\":{\"command\":\"foo\"}}}' > $s_real/mcp.json && ln -s $s_real/mcp.json $s_home/.claude/mcp.json")
+    assert ssc == 0u8
+    let senv = "HOME=$s_home XDG_CONFIG_HOME=$s_home/.config XDG_DATA_HOME=$s_home/.local/share CLAUDE_CONFIG_DIR=$s_home/.claude BTK_HOME=$s_home/.btk"
+    let (lc, lout, _) = adp_run_shell("$senv $bin init --agent claude-code --mcp --json")
+    assert lc == 0u8
+    assert !lout.contains("\"action\":\"error\"")
+    let (tc, tflag, _) = adp_run_shell("test -L $s_home/.claude/mcp.json && echo yes")
+    assert tc == 0u8
+    assert tflag.trim() == "yes"
+    assert adp_read_file("$s_real/mcp.json").contains("\"btk\"")
+
+    // Hardlinked config fails closed in both dry-run and apply; the file stays untouched.
+    let h_home = tmp.join("hard-home")?
+    let (hsc, _, _) = adp_run_shell("mkdir -p $h_home/.claude && printf '%s' '{\"mcpServers\":{}}' > $h_home/.claude/mcp.json && ln $h_home/.claude/mcp.json $h_home/hardcopy")
+    assert hsc == 0u8
+    let henv = "HOME=$h_home XDG_CONFIG_HOME=$h_home/.config XDG_DATA_HOME=$h_home/.local/share CLAUDE_CONFIG_DIR=$h_home/.claude BTK_HOME=$h_home/.btk"
+    let (hc1, _, he1) = adp_run_shell("$henv $bin init --agent claude-code --mcp --dry-run --json")
+    assert hc1 == 1u8
+    assert he1.contains("\"action\":\"error\"")
+    assert he1.contains("hardlinked")
+    let (hc2, _, he2) = adp_run_shell("$henv $bin init --agent claude-code --mcp --json")
+    assert hc2 == 1u8
+    assert he2.contains("\"action\":\"error\"")
+    assert !adp_read_file("$h_home/.claude/mcp.json").contains("\"btk\"")
+
+    // Dangling symlink fails closed in both dry-run and apply; the symlink is preserved.
+    let d_home = tmp.join("dang-home")?
+    let (dsc, _, _) = adp_run_shell("mkdir -p $d_home/.claude && ln -s $d_home/missing.json $d_home/.claude/mcp.json")
+    assert dsc == 0u8
+    let denv = "HOME=$d_home XDG_CONFIG_HOME=$d_home/.config XDG_DATA_HOME=$d_home/.local/share CLAUDE_CONFIG_DIR=$d_home/.claude BTK_HOME=$d_home/.btk"
+    let (dc1, _, de1) = adp_run_shell("$denv $bin init --agent claude-code --mcp --dry-run --json")
+    assert dc1 == 1u8
+    assert de1.contains("dangling")
+    let (dc2, _, de2) = adp_run_shell("$denv $bin init --agent claude-code --mcp --json")
+    assert dc2 == 1u8
+    assert de2.contains("dangling")
+    let (dchk, _, _) = adp_run_shell("test -L $d_home/.claude/mcp.json")
+    assert dchk == 0u8
+    }
+}

@@ -4881,8 +4881,13 @@ capabilities:
   - integration
   - e2e
   evidence_refs:
-  notes: 'No MCP server or harness MCP registration exists yet.'
-  status: planned
+  - src/mcp/mcp.blood
+  - src/adapters/mcp.blood
+  - src/adapters/files.blood
+  - src/mcp_tests.blood
+  - src/adapters_tests.blood
+  notes: '`btk mcp` serves JSON-RPC 2.0 over stdio; `btk init --mcp` registers the resolved absolute binary into JSON/TOML MCP configs idempotently and `btk uninstall` removes only the btk entry. 0600 permissions survive, symlinks are preserved, and hardlinks/dangling symlinks fail closed.'
+  status: implemented
   harness_support:
     claude-code:
       support: full

@@ -23,6 +23,7 @@ pub struct InitReport {
 struct Options {
     agent: Vec<str>,
     all: bool,
+    mcp: bool,
     dry_run: bool,
     json: bool,
     proxy: bool,
@@ -33,6 +34,7 @@ struct Options {
 fn parse_options(rest: [str]) -> Result<Options, str> {
     let agent: Vec<str> = Vec.new()
     let all = false
+    let mcp = false
     let dry_run = false
     let json = false
     let proxy = false
@@ -62,6 +64,9 @@ fn parse_options(rest: [str]) -> Result<Options, str> {
         } else if a == "--all" {
             all = true
             i += 1u64
+        } else if a == "--mcp" {
+            mcp = true
+            i += 1u64
         } else if a == "--dry-run" {
             dry_run = true
             i += 1u64
@@ -81,6 +86,7 @@ fn parse_options(rest: [str]) -> Result<Options, str> {
     .Ok(Options {
         agent: agent,
         all: all,
+        mcp: mcp,
         dry_run: dry_run,
         json: json,
         proxy: proxy,
@@ -100,11 +106,12 @@ changes it (<file>.btk.bak).
 """
     } else {
         """
-usage: btk init [--agent <id>]... [--all] [--dry-run] [--json] [--proxy]
+usage: btk init [--agent <id>]... [--all] [--mcp] [--dry-run] [--json] [--proxy]
 
 Detect installed coding-agent harnesses and wire BTK into them idempotently.
   --agent <id>   wire one harness (claude-code, codex, gemini-cli, opencode)
   --all          wire every detected harness with an adapter
+  --mcp          also register the BTK MCP server in each harness's MCP config
   --dry-run      show every planned file change without writing anything
   --json         machine-readable report
   --proxy        also point Claude Code, Codex and OpenCode at the loopback
@@ -368,7 +375,7 @@ pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sy
     let binary_needed = false
     for id in unique.clone() {
         match spec_for(id.clone()) {
-            .Some(spec) => if !spec.settings.is_empty() || !spec.plugin.is_empty() {
+            .Some(spec) => if !spec.settings.is_empty() || !spec.plugin.is_empty() || opts.mcp {
                 binary_needed = true
             },
             .None => (),
@@ -394,8 +401,16 @@ pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sy
             .Some(spec) => {
                 if command == "uninstall" {
                     plan_uninstall_with_proxy(spec.clone(), unique.clone(), proxy_base.clone(), mut plans)
+                    plan_mcp_uninstall(spec.id.clone(), mut plans)
                 } else {
                     plan_install_with_proxy(spec.clone(), resolved_btk.clone(), proxy_base.clone(), mut plans)
+                    if opts.mcp {
+                        let btk_bin = match resolved_btk.clone() {
+                            .Some(path) => path,
+                            .None => mcp_binary_path(),
+                        }
+                        plan_mcp_install(spec.id.clone(), btk_bin, mut plans)
+                    }
                 }
                 if !spec.trust_note.is_empty() {
                     notes.push(spec.trust_note.clone())

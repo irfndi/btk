@@ -19,6 +19,7 @@ and registered in `src/cli.blood`.
 | `src/adapters/` | `btk.adapters` | harness detection, config installation, `init`, `uninstall` | shipped |
 | `src/hooks/` | `btk.hooks` | `btk hook` event entry point (shaping and memory context) | shipped |
 | `src/report/` | `btk.report` | opt-in, redacted, deduped defect reporting | shipped |
+| `src/mcp/` | `btk.mcp` | stdio MCP server (recall, memory, context, gain) | shipped |
 
 Core files (`src/core/`):
 
@@ -56,6 +57,7 @@ Core files (`src/core/`):
 | `btk memory <add\|search\|...>` | `memory` | shipped | local session memory store |
 | `btk context [--budget <n>]` / `checkpoint\|handoff\|resume` | `memory` | shipped | assemble budgeted context; checkpoint and resume |
 | `btk report [--dry-run] [--json] [--yes]` | `reporting` | shipped | opt-in, redacted, deduped defect report |
+| `btk mcp` | `mcp` | shipped | stdio JSON-RPC 2.0 MCP server with redacted recall, memory, context and gain tools |
 
 Exit codes: `0` success, `1` a problem the command reported (validation failure, stale matrix,
 ledger write failure), `2` usage error (unknown command, bad flag). Layers put their text in
