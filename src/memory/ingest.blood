@@ -724,7 +724,7 @@ pub fn infer_harness(path: str) -> str {
         "crush".clone()
     } else if l.contains("cline") {
         "cline".clone()
-    } else if l.contains("codex") {
+    } else if l.contains("codex") || l.contains("rollout-") {
         "codex".clone()
     } else if l.contains("gemini") {
         "gemini-cli".clone()

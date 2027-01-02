@@ -331,6 +331,8 @@ test "codex rollout payload unwraps messages, shell calls and outputs" {
     assert all.contains("We decided to keep rollout ingest harness-agnostic")
     assert all.contains("/home/user/project")
     assert fail_is_error
+    assert btk.memory.infer_harness("rollout-2027-01-02T01-27-22-01a2d402-2f2e-7411-9796-02b86e01f71e.jsonl") == "codex"
+    assert btk.memory.infer_harness("notes.jsonl") == "generic"
 }
 
 test "codex rollout e2e: real redacted fixture ingests and searches" {
@@ -360,6 +362,16 @@ test "codex rollout e2e: real redacted fixture ingests and searches" {
     assert sout.contains("git log -n 25 --stat")
     assert sout.contains("01a2d402-2f2e-7411-9796-02b86e01f71e")
     assert !sout.contains("environment_context")
+
+    // A rollout imported from a neutral path without --harness still keys by session UUID.
+    let copy = tmp.join("rollout-2027-01-02T01-27-22-01a2d402-2f2e-7411-9796-02b86e01f71e.jsonl")?
+    let _cp = run_shell("cp $fixture $copy")
+    let home2 = tmp.join("home2")?
+    let (ic2, _, _) = run_shell("BTK_HOME=$home2 $bin memory ingest --path $copy")
+    assert ic2 == 0u8
+    let (sc2, sout2, _) = run_shell("BTK_HOME=$home2 $bin memory search git --json")
+    assert sc2 == 0u8
+    assert sout2.contains("01a2d402-2f2e-7411-9796-02b86e01f71e")
 
     let (lc, lout, _) = run_shell("BTK_HOME=$home $bin memory list --limit 50")
     assert lc == 0u8
