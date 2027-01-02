@@ -3,53 +3,209 @@
 One binary, one install line, any harness: BTK makes coding-agent sessions cheaper, longer-lived
 and faster without changing how you work.
 
-BTK is written entirely in [Blood](https://blood-lang.org)
-([anomalyco/blood](https://github.com/anomalyco/blood)). It ships four layers behind one `btk`
-binary — transparent `exec` output shaping, a prompt-cache-safe local `proxy`, a local
-harness-agnostic `memory + context` store, and `adapters + corpus` that wire it into each harness —
-and it fails open: if BTK errors, the harness behaves exactly as it did before.
+BTK is written entirely in [Blood](https://blood-lang.org) ([anomalyco/blood](https://github.com/anomalyco/blood))
+and ships as a single `btk` binary. It shapes noisy command output (`exec`), runs a
+prompt-cache-safe local gateway for LLM traffic (`proxy`), keeps a local harness-agnostic memory
+and budgeted context store (`memory`, `context`), and wires itself into each harness through hooks,
+an instruction block and a skill (`init`, `hook`, `adapters`). Everything on the hot path fails
+open: if BTK errors, the harness behaves exactly as it did before.
 
-> Status: pre-alpha. This repository currently holds the toolchain skeleton and the research that
-> grounds the first wave of work.
+> **Status: pre-alpha.** Built against Blood **0.0.30**, which is itself pre-alpha. No backward
+> compatibility is promised before Blood 1.0; the toolchain version is pinned in
+> [`package.blood`](package.blood).
 
 ## Install
 
 ```sh
-curl -fsSL https://btk.dev/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/irfndi/btk/main/scripts/install.sh | sh
 btk init
 ```
 
-`scripts/install.sh` detects the OS/arch, installs the SHA-256-verified release binary when one
-exists for the platform, and otherwise builds from source with Blood. It installs `btk` into
-`~/.local/bin` (override with `BTK_INSTALL_DIR`) and the harness registry into
-`~/.local/share/btk/capabilities.yaml` (`BTK_DATA_DIR`). `btk init` then detects installed
-harnesses and wires hooks, instruction blocks, and the BTK skill; `btk uninstall` removes only
-BTK's own entries.
+The installer detects Linux x86_64/aarch64 or macOS arm64/x86_64, downloads the matching release
+asset (`btk-linux-x86_64`, `btk-linux-arm64`, `btk-macos-arm64`, `btk-macos-x86_64`), verifies its
+SHA-256 against the release's `SHA256SUMS` and **fails closed** on a missing or mismatched
+checksum, then installs:
+
+| What | Default location | Override |
+|---|---|---|
+| `btk` binary | `~/.local/bin/btk` | `BTK_INSTALL_DIR` |
+| capability corpus | `~/.local/share/btk/capabilities.yaml` | `BTK_DATA_DIR` / `XDG_DATA_HOME` |
+| agent skill | `~/.local/share/btk/skills/btk/SKILL.md` | `BTK_DATA_DIR` / `XDG_DATA_HOME` |
+
+`btk init` reads the corpus from `./corpus/capabilities.yaml` or the installed copy and wires the
+detected harnesses. Pin a release with `BTK_VERSION=v0.0.1`, or point at a mirror with
+`BTK_RELEASE_BASE`. If no release asset exists for the platform (including before the first
+release is published), the installer falls back to building from source with Blood — that path
+needs `git`, the Blood toolchain and Clang 16+.
+
+If `~/.local/bin` is not on your `PATH`, add it or run `~/.local/bin/btk init`. The installer
+prints `next: btk init` when it finishes.
+
+### Releasing (owner)
+
+The `release` workflow builds all four targets natively on matching runners (no cross-compile
+linker needed), generates `SHA256SUMS`, smoke-tests the installer against the assembled assets and
+attaches the binaries, checksums, corpus and skill to the GitHub release. `workflow_dispatch` is a
+dry run that builds and verifies everything without creating a release. A real release is created
+only by pushing a version tag:
+
+```sh
+git tag -a v0.0.1 -m "btk 0.0.1"
+git push origin v0.0.1
+```
+
+## How it works
+
+- **`exec`** runs a shell command, classifies its output (tests, builds, lint, git, search,
+  listing, docker, net, generic) and prints the same signal with fewer tokens. The child's exit
+  code, stderr and signal are preserved; cut output keeps a recall id (`btk exec --recall <id>`).
+- **`proxy`** is a loopback-only HTTP gateway for Anthropic Messages and OpenAI Chat
+  Completions. It edits only the cache-safe suffix after the cache boundary (dedupe, prune, cap
+  tool results) and streams pass-through responses unchanged.
+- **`memory` + `context`** keep a local SQLite store: add/search/list/export/prune notes, ingest
+  Claude/opencode transcripts, assemble a budgeted context block, and checkpoint/handoff/resume a
+  session.
+- **`adapters`** detect installed harnesses from `corpus/capabilities.yaml` (binary, config dir,
+  env signals) and install BTK into them; `uninstall` removes only BTK's own entries.
+- **`ledger` + `gain`** record every shaping/compression event in an append-only SQLite ledger
+  (`~/.local/share/btk/ledger.db`) and summarise tokens saved per command and session.
+- **`corpus`** validates the capability corpus and generates the compatibility matrix.
+
+### Per harness
+
+1. `btk init` reads the harness registry from `corpus/capabilities.yaml` (installed copy when the
+   repo is not the current directory) and detects which harnesses are present.
+2. For each harness with an adapter it merges hook entries into the harness settings, appends or
+   replaces a marker-fenced block (`<!-- btk:begin -->` … `<!-- btk:end -->`) in the harness
+   instruction file, and writes `skills/btk/SKILL.md` into the harness skill directory. Every
+   modified existing file is backed up once as `<file>.btk.bak`.
+3. Hooks call `btk hook <event> --harness <id>`: session/prompt events inject budgeted memory
+   context, post-tool events shape tool output within budget, and pre-compaction events save a
+   checkpoint. Unknown or malformed payloads pass through unchanged.
+
+| Harness | Wiring on `main` | Verified by |
+|---|---|---|
+| Claude Code | full adapter (`~/.claude/settings.json`, `CLAUDE.md`, skill) | `src/adapters_tests.blood` (init, idempotent rerun, uninstall, hooks) |
+| OpenAI Codex CLI | full adapter (`~/.codex/hooks.json`, `AGENTS.md`, skill); requires trusting BTK via `/hooks` | `src/adapters_tests.blood` |
+| Gemini CLI | full adapter (`~/.gemini/settings.json`, `GEMINI.md`, skill) | `src/adapters_tests.blood` |
+| opencode | plugin + instruction file + skill | `src/adapters_tests.blood` |
+| Grok Build, Devin Local, Cline, GitHub Copilot CLI | detection only (corpus registry; no adapter yet) | corpus registry + `adapters.registry_detect` mechanism |
+| Remaining tier-2/tier-3 harnesses in the corpus | detection only; `btk init` notes "no adapter yet" | `corpus/capabilities.yaml`, `research/harnesses.md` |
+
+Live sessions were not exercised against each vendor product; the adapter tests drive the built
+binary with temporary homes and realistic configs/hook payloads.
+
+## Commands
+
+| Command | What it does | Status on `main` |
+|---|---|---|
+| `btk version` | print `btk <version>` | shipped |
+| `btk doctor [--json]` | check version, config, ledger path and `BTK_HOME` | shipped |
+| `btk gain [--since <span\|ts>] [--harness <h>] [--json]` | tokens saved per command and per session | shipped |
+| `btk exec [--raw] [--tee <file>] [--budget <bytes>] [--kind <name>] [--recall <id>] [--timeout <ms>] -- <command...>` | run a command through transparent output shaping | shipped |
+| `btk proxy [--port <p>] [--upstream anthropic=<url>] [--upstream openai=<url>] [--budget <n>] [--profile <name>] [--status]` | loopback HTTP gateway for Anthropic/OpenAI traffic | shipped (loopback HTTP only; see caveats) |
+| `btk memory <add\|search\|list\|export\|prune\|ingest\|merge>` | local harness-agnostic memory store | shipped |
+| `btk context [--budget <n>] [--harness <h>] [--session <s>] [--json]` / `context checkpoint\|handoff\|resume` | assemble budgeted context; checkpoint and resume sessions | shipped |
+| `btk init [--agent <id>]... [--all] [--dry-run] [--json]` / `btk uninstall ...` | detect installed harnesses and wire/remove BTK | shipped (4 adapters) |
+| `btk hook <event> [--harness <h>]` | harness hook entry point (fail-open JSON on stdin/stdout) | shipped |
+| `btk report` | opt-in, redacted, deduped defect report | **planned** — not wired into the CLI yet; `btk report` currently returns "unknown command" |
+| `btk corpus validate\|coverage\|gen [--check] [--file <p>]` | validate corpus, check coverage, regenerate the compatibility matrix | shipped |
+| `btk ledger add\|path` | internal utility used by tests and layers | shipped |
+
+`btk help` prints the same surface. Exit codes: `0` success, `1` reported problem, `2` usage error.
 
 ## For coding agents
 
-If you are an agent in a repository that uses BTK: run noisy shell commands through
-`btk exec -- <command>`, check savings with `btk gain`, and use `btk memory add`,
-`btk memory search`, `btk context` and `btk report`. BTK fails open — if a BTK command errors,
-run the original command and keep working. The full skill is [skills/btk/SKILL.md](skills/btk/SKILL.md).
+If you are an agent in a repository or harness using BTK:
+
+- Prefer `btk exec -- <command>` for noisy commands (tests, builds, logs, `git status`,
+  `git diff`, `rg`). Output is shaped; the exit code is preserved.
+- Check savings with `btk gain` (add `--json` for machine-readable output).
+- Use `btk memory add <text>` / `btk memory search <query>` and `btk context [--budget <n>]` to
+  recall facts across sessions.
+- BTK fails open: if any `btk` command errors or is missing, run the original command and keep
+  working. Never paste secrets into `btk memory`; BTK redacts what it can but is not a security
+  boundary.
+
+The full agent skill is [`skills/btk/SKILL.md`](skills/btk/SKILL.md); `btk init` installs it into
+each wired harness's skill directory. `btk init` also injects this block into the harness
+instruction file:
+
+```markdown
+<!-- btk:begin -->
+## BTK (Blood Token Killer)
+
+BTK is wired into this harness. Prefer `btk exec -- <command>` for noisy commands and run
+`btk gain` to see tokens saved. Essential commands: `btk exec`, `btk gain`, `btk memory add`,
+`btk memory search`, `btk context`, `btk report`.
+
+Skill: `<harness skill path>`
+<!-- btk:end -->
+```
+
+## What is verified, and by what
+
+| Area | Proof |
+|---|---|
+| Typecheck, build, all tests | `.github/workflows/ci.yml`: `blood check`, `blood build`, `blood test`, corpus checks, smoke run, installer smoke test |
+| CLI routing and usage | `src/cli_tests.blood` (version, unknown command exit 2, help surface) |
+| Tokens, budget, conservation, fingerprint, redaction, config | `src/core_tests.blood` (property tests, seeds 0–7, shrinking) |
+| Ledger and gain reporting | `src/ledger_tests.blood` (conservation property, real-binary integration, corrupt-ledger recovery) |
+| Exec shaping | `src/exec_tests.blood` (budget, idempotence, random bytes, classification properties) and `src/exec_e2e_tests.blood` (recorded fixtures through the built binary) |
+| Proxy cache safety and streaming | `src/proxy_tests.blood` (cache boundary, valid JSON, dedupe/prune markers, profiles) and `src/proxy_e2e_tests.blood` (SSE streaming, pass-through, suffix-only edits) |
+| Memory and context | `src/memory_tests.blood` (merge laws, random ingest, redaction, budget cap, ingest/search/export/prune e2e, checkpoint/resume, cross-store merge) |
+| Adapters, init, hooks | `src/adapters_tests.blood` (claude-code, codex, gemini-cli, opencode init/idempotency/uninstall; hook rewriting; fail-open on garbage payloads; lifecycle memory injection) |
+| Corpus | `src/corpus_tests.blood` (validation, coverage, deterministic matrix, malformed-corpus reporting) |
+| Formal invariants | `verify/lean` (accounting conservation, shaping budget/exit/subseq, cache prefix, memory merge; CI rejects `sorryAx`) and `verify/tla` (ledger crash recovery, proxy cache state machine, report at-most-once, concurrent store writers), run by `.github/workflows/verify.yml` |
+| Installer and release assets | `scripts/smoke-install.sh` (fake release in a temp HOME: `version`, `doctor`, `gain --json`, `init` corpus lookup, checksum-mismatch fail-closed, source fallback) and `.github/workflows/release.yml` (native builds, static check on Linux, SHA256SUMS verification, assembled-release smoke test) |
+
+Not yet proven: the reporting layer (`btk report` is planned), HTTPS upstream proxying, the four
+non-wired tier-1 adapters, Windows, and live end-to-end sessions inside each vendor harness.
+
+## Caveats
+
+- **Blood is pre-alpha** (`0.0.30`, pinned). Language and package APIs can change; upgrade with
+  `blood rewrite --to X.Y.Z` and expect churn in packages such as `http`.
+- **Unaudited crypto and TLS.** Blood's `std.crypto` (including SHA-256, used for fingerprints,
+  dedupe keys and checksums) is unaudited and is not a security boundary. The proxy on `main`
+  runs with `tls.Disabled`: it binds loopback only and its upstream must be plain HTTP. HTTPS
+  upstreams need `tls.awslc` (FFI) and are deferred to a follow-up.
+- **Harness support is uneven.** Only Claude Code, Codex CLI, Gemini CLI and opencode have
+  adapters and tests on `main`; the rest of the corpus is detection-only.
+- **Cross-compilation needs a host linker.** Release builds therefore run natively on matching
+  runners (`ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-15`, `macos-15-intel`); Linux binaries are
+  static musl (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`), macOS binaries are
+  native.
+- **No release is cut yet.** Until the owner pushes a `v*` tag, the one-line installer builds from
+  source instead of downloading a binary. Use `workflow_dispatch` on the `release` workflow for a
+  dry run.
+- **Windows is out of scope for now**; WSL and Git Bash are the planned path.
 
 ## Build from source
 
 ```sh
-curl -fsSL https://blood-lang.org/install.sh | sh   # Blood toolchain, v0.0.30+
+curl -fsSL https://blood-lang.org/install.sh | sh   # Blood toolchain, 0.0.30 (pinned in package.blood)
 export PATH="$HOME/.blood/bin:$PATH"
 blood check && blood test && blood build -o ./btk
+./btk version
 ```
 
 Blood needs Clang 16+ (Clang 18+ on Linux arm64 and non-Windows arm64 macOS) and glibc 2.27+ on
-Linux.
+Linux for dynamic builds.
 
-## Links
+## Documentation
 
-- Charter and layer design: `.capy` captain drive, `plans/btk-charter.md`
-- Blood language guide, condensed for this repo: [research/blood-guide.md](research/blood-guide.md)
-- What Blood can and cannot do for BTK: [research/blood-capability-report.md](research/blood-capability-report.md)
-- Blood itself: https://github.com/anomalyco/blood
+- [docs/architecture.md](docs/architecture.md) — layer contract, command surface, ledger schema,
+  config, invariants, how to add a layer
+- [corpus/capabilities.yaml](corpus/capabilities.yaml) — capability corpus (source of truth)
+- [corpus/compatibility-matrix.md](corpus/compatibility-matrix.md) — generated harness × capability
+  matrix
+- [skills/btk/SKILL.md](skills/btk/SKILL.md) — agent skill
+- [research/harnesses.md](research/harnesses.md) — harness extension-point research
+- [research/blood-capability-report.md](research/blood-capability-report.md) — what Blood 0.0.30
+  can and cannot do for BTK
+- [research/blood-guide.md](research/blood-guide.md) — condensed Blood language notes
+- [verify/README.md](verify/README.md) — Lean 4 and TLA+ obligations
 
 ## License
 

@@ -31,8 +31,12 @@ first-party catalog before you hand-roll a helper.
 - `research/` — toolchain notes and the capability report.
 - `corpus/` — capability corpus (source of truth) and the generated compatibility matrix.
 - `.github/workflows/ci.yml` — installs Blood, then `blood check` / `blood build` / `blood test`,
-  corpus checks and a smoke run.
-- `scripts/install.sh` — the one-line installer skeleton.
+  corpus checks, a smoke run and the installer smoke test.
+- `.github/workflows/release.yml` — builds native static Linux / macOS binaries on matching
+  runners, writes `SHA256SUMS`, smoke-tests the installer, and publishes the release on a `v*` tag
+  (`workflow_dispatch` is a dry run).
+- `scripts/install.sh` — the one-line installer: verified release asset, Blood source fallback.
+- `scripts/smoke-install.sh` — runs the installer against a fake release in a temporary HOME.
 
 ## BTK for agents
 
