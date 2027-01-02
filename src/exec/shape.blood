@@ -111,7 +111,11 @@ fn pack_candidate(
     for i in 0..original.len() {
         let line = original[i]
         let trimmed = line.trim()
-        let kept = diagnostic(trimmed) || is_kept(file_rows, i)
+        // Structural noise (a backtrace frame is one even when its symbols say `panic`,
+        // an empty test-suite result is one even though it says `failed`) is noise no
+        // matter what the diagnostic substring heuristic says; an explicit pack keep
+        // rule still wins, as everywhere.
+        let kept = (diagnostic(trimmed) || is_kept(file_rows, i)) && !test_noise_always(line, trimmed, run_completed(original))
         let drop = false
         for j in 0..active.len() {
             let pack = packs[active[j]]
@@ -271,6 +275,7 @@ fn filter_with_keeps(kind: btk.exec.classify.Kind, lines: Vec<str>, keep: Vec<bo
         .Listing => listing_filter(lines, keep),
         .Docker => if packed { drop_where(lines, keep, buildkit_progress) } else { drop_where(lines, keep, docker_noise) },
         .Net => drop_where(lines, keep, net_noise),
+        .Log => drop_where(lines, keep, log_noise),
         _ => keep_all(lines),
     }
 }
@@ -462,10 +467,48 @@ fn short_sha(line: str) -> str {
     if cut > 0u64 && rest.is_char_boundary(cut) { rest[0u64..cut].clone() } else { rest.clone() }
 }
 
+/// A passing blood-test pair is a name line (`... (depth 0, Direct) vm`) followed by its
+/// `pass cases=N` line. Both go only when the pair is whole: a failure leaves the name behind,
+/// which is exactly what a reader needs.
+fn blood_name_line(line: str) -> bool {
+    line.contains("(depth ") && line.ends_with(") vm")
+}
+
+fn blood_pass_line(trimmed: str) -> bool {
+    if !trimmed.starts_with("pass cases=") { return false }
+    let rest = trimmed[11u64..trimmed.len()]
+    if rest.is_empty() { return false }
+    for i in 0..rest.len() {
+        let b = rest.byte(i)
+        if b < 48u8 || b > 57u8 { return false }
+    }
+    true
+}
+
+/// True when the run printed its end-of-run summary (`test result: ...`, pytest's short
+/// summary). Only then are per-test FAILED/SKIPPED progress lines redundant with the
+/// failure block and summary; in a crashed run they are the only evidence and stay.
+fn run_completed(lines: Vec<str>) -> bool {
+    for i in 0..lines.len() {
+        let t = lines[i].trim()
+        if t.starts_with("test result:") || t.contains("short test summary info") { return true }
+    }
+    false
+}
+
 fn test_filter(lines: Vec<str>, keep: Vec<bool>) -> Filtered {
     let out = Vec.new<str>()
     let dropped = 0u64
     let diagnostics = false
+    let complete = run_completed(lines)
+    let skip = Vec.new<bool>()
+    for i in 0..lines.len() { skip.push(false) }
+    for i in 0..lines.len() {
+        if blood_name_line(lines[i]) && i + 1u64 < lines.len() && blood_pass_line(lines[i + 1u64].trim()) {
+            skip[i] = true
+            skip[i + 1u64] = true
+        }
+    }
     for i in 0u64..lines.len() {
         let l = lines[i]
         let t = l.trim()
@@ -473,7 +516,7 @@ fn test_filter(lines: Vec<str>, keep: Vec<bool>) -> Filtered {
             || t.contains(" ERRORS ") || t.starts_with("error:") {
             diagnostics = true
         }
-        if !diagnostics && !is_kept(keep, i) && test_noise(l) {
+        if skip[i] || (!is_kept(keep, i) && (test_noise_always(l, t, complete) || (!diagnostics && test_noise(l)))) {
             dropped += 1u64
         } else {
             out.push(l.clone())
@@ -482,13 +525,75 @@ fn test_filter(lines: Vec<str>, keep: Vec<bool>) -> Filtered {
     Filtered { lines: out, dropped }
 }
 
+/// Noise even inside a failure block: backtrace frames and their location lines (the panic
+/// line already names where the test failed), pytest's blank `E` continuations and its
+/// truncation notice. Kept pack rules still win over this, as everywhere.
+fn test_noise_always(l: str, t: str, complete: bool) -> bool {
+    if t == "stack backtrace:" || backtrace_frame(l, t) || backtrace_location(l, t) { return true }
+    if t.starts_with("note: Some details are omitted") || t.starts_with("note: run with `RUST_BACKTRACE=1`") { return true }
+    if t == "E" || t.contains("...Full output truncated") { return true }
+    // pytest verbose-diff expansion lines: decoration around a diff pytest itself truncates.
+    if t.starts_with("E ") && pytest_diff_line(t) { return true }
+    // cargo: the result line of a suite that ran nothing at all.
+    if t.starts_with("test result: ok. 0 passed; 0 failed;") { return true }
+    if !complete { return false }
+    // Per-test progress lines duplicate what the failure block and the summary already
+    // say when the run completes: `test a::b ... FAILED`, `x.py::test_y FAILED [100%]`.
+    if t.starts_with("test ") && t.ends_with("... FAILED") { return true }
+    if t.contains("::") && (t.contains(" FAILED ") || t.contains(" SKIPPED ")) && t.ends_with("%]") { return true }
+    false
+}
+
+/// Inside a pytest `E` block, the `Full diff:` header and its bracketed/added/removed
+/// expansion lines — never the `E       AssertionError: ...` line itself.
+fn pytest_diff_line(t: str) -> bool {
+    let rest = t[1u64..t.len()].trim_start()
+    if rest == "Full diff:" { return true }
+    if rest.is_empty() { return false }
+    let first = rest.byte(0u64)
+    if first == 91u8 || first == 93u8 { return true }
+    if rest.starts_with("+ ") || rest.starts_with("- ") { return true }
+    false
+}
+
+/// An indented cargo backtrace frame, `   4: core::panicking::panic_fmt`: digits after the
+/// leading whitespace, then a colon. The frame's location lines are caught separately.
+fn backtrace_frame(l: str, t: str) -> bool {
+    if !l.starts_with(" ") && !l.starts_with("\t") { return false }
+    let i = 0u64
+    while i < t.len() && t.byte(i) >= 48u8 && t.byte(i) <= 57u8 { i += 1u64 }
+    i > 0u64 && i + 1u64 < t.len() && t.byte(i) == 58u8 && t.byte(i + 1u64) == 32u8
+}
+
+/// The `at /rustc/...` / `at ./src/...` location line under a backtrace frame: indented,
+/// so pytest's `E` blocks and source snippets never match.
+fn backtrace_location(l: str, t: str) -> bool {
+    if !l.starts_with(" ") && !l.starts_with("\t") { return false }
+    t.starts_with("at /") || t.starts_with("at ./")
+}
+
+/// `running 48 tests`: cargo's per-suite progress header.
+fn cargo_running(t: str) -> bool {
+    if !t.starts_with("running ") || !t.ends_with(" tests") { return false }
+    let mid = t[8u64..t.len() - 6u64]
+    if mid.is_empty() { return false }
+    for i in 0..mid.len() {
+        let b = mid.byte(i)
+        if b < 48u8 || b > 57u8 { return false }
+    }
+    true
+}
+
 fn test_noise(l: str) -> bool {
     let t = l.trim()
-    if t.is_empty() || t.contains(" FAILED ") || t.contains(" ERROR ") { return false }
+    if t.is_empty() || t.contains(" ERROR ") { return false }
+    if t.contains(" FAILED ") { return false }
     // cargo: `test a::b ... ok`
     if t.starts_with("test ") && (t.ends_with("... ok") || t.ends_with("... ignored")) { return true }
     if t.starts_with("Compiling ") || t.starts_with("Downloading ") || t.starts_with("Updating crates.io")
         || t.starts_with("Blocking waiting") { return true }
+    // cargo suite bookkeeping: progress headers, empty doc-test suites.
+    if cargo_running(t) || t.starts_with("Doc-tests ") { return true }
     // go test: `ok  pkg 0.1s`
     if t.starts_with("ok  ") || t.starts_with("ok\t") { return true }
     // jest / vitest: `✓ name (3 ms)`, `PASS src/a.test.ts`
@@ -910,6 +1015,24 @@ fn buildkit_progress(line: str) -> bool {
 fn net_noise(l: str) -> bool {
     let t = l.trim()
     if t.starts_with("* Trying ") || t.starts_with("* Connected ") || t.starts_with("* Connection #") { return true }
+    false
+}
+
+/// Braille glyphs (U+2800..U+28FF) encode as E2 A0..A3 xx: a line led by one is a spinner
+/// frame, not content.
+fn spinner_led(t: str) -> bool {
+    if t.len() < 3u64 { return false }
+    t.byte(0u64) == 226u8 && t.byte(1u64) >= 160u8 && t.byte(1u64) <= 163u8
+}
+
+/// CI progress residue: spinner frames, group markers, and step-completion ticks. A failure
+/// in the log never looks like any of these, so the outcome always survives.
+fn log_noise(l: str) -> bool {
+    let t = l.trim()
+    if t.is_empty() { return false }
+    if spinner_led(t) { return true }
+    if t.starts_with("::group::") || t.starts_with("::endgroup::") { return true }
+    if (t.starts_with("✓") || t.starts_with("✔")) && t.ends_with(" complete") { return true }
     false
 }
 

@@ -31,14 +31,23 @@ test "benchmark shapes captured cargo failures without dropping diagnostics" {
         assert !shaped.contains("test tests::dispatch_queue_01 ... ok")
         assert shaped.contains("orders with equal priority should remain FIFO")
         assert shaped.contains("expired requests must not be dispatched")
-        assert shaped.contains("stack backtrace:")
+        assert shaped.contains("panicked at src/lib.rs:56:9")
         assert shaped.contains("48 passed; 2 failed")
+        // Backtrace machinery adds nothing past the panic location and assertion: dropped.
+        assert !shaped.contains("stack backtrace:")
+        assert !shaped.contains("panicking.rs")
+        // In a completed run the FAILED progress line repeats the failures list and summary.
+        assert !shaped.contains("test tests::keeps_fifo_for_equal_priority ... FAILED")
+        assert shaped.contains("tests::keeps_fifo_for_equal_priority")
         let pytest = std.sys.Fs.read_text("bench/corpus/commands/tests/pytest-mixed.txt")?
         let mixed = btk.bench.shape_output("test", pytest)
         assert mixed.contains("test_dispatch_order")
-        assert mixed.contains("test_windows_dispatch SKIPPED")
+        assert mixed.contains("At index 1 diff: 'settled' != 'paid'")
         assert mixed.contains("AssertionError")
+        assert mixed.contains("1 failed, 16 passed, 1 skipped")
         assert !mixed.contains("test_dispatch_01 PASSED")
+        assert !mixed.contains("test_dispatch.py::test_dispatch_order FAILED")
+        assert !mixed.contains("Full output truncated")
 
         let push = std.sys.Fs.read_text("bench/corpus/commands/git/git-push-verbose.txt")?
         let progress = btk.bench.shape_output("git", push)

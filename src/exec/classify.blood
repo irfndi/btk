@@ -15,6 +15,7 @@ pub enum Kind {
     Listing,
     Docker,
     Net,
+    Log,
     Generic,
 }
 
@@ -32,6 +33,7 @@ pub fn name(kind: Kind) -> str {
         .Listing => "listing",
         .Docker => "docker",
         .Net => "net",
+        .Log => "log",
         .Generic => "generic",
     }
 }
@@ -50,6 +52,7 @@ pub fn parse(name: str) -> Option<Kind> {
         "listing" => .Some(.Listing),
         "docker" => .Some(.Docker),
         "net" => .Some(.Net),
+        "log" => .Some(.Log),
         "generic" => .Some(.Generic),
         _ => .None,
     }
@@ -211,10 +214,32 @@ fn go_kind(argv: [str], at: u64) -> Kind {
 fn docker_kind(argv: [str], at: u64) -> Kind {
     match subcommand(argv, at + 1u64) {
         .Some(sub) => match sub {
-            "build" | "buildx" | "compose" | "run" | "pull" | "push" | "ps" | "images" => .Docker,
+            "logs" => .Log,
+            "compose" => match subcommand(argv, index_of(argv, at + 1u64, sub) + 1u64) {
+                .Some(inner) => if inner == "logs" { .Log } else { .Docker },
+                .None => .Docker,
+            },
             _ => .Docker,
         },
         .None => .Docker,
+    }
+}
+
+fn kube_kind(argv: [str], at: u64) -> Kind {
+    match subcommand(argv, at + 1u64) {
+        .Some(sub) => if sub == "logs" { .Log } else { .Generic },
+        .None => .Generic,
+    }
+}
+
+fn blood_kind(argv: [str], at: u64) -> Kind {
+    match subcommand(argv, at + 1u64) {
+        .Some(sub) => match sub {
+            "test" => .Test,
+            "build" | "check" => .Build,
+            _ => .Generic,
+        },
+        .None => .Generic,
     }
 }
 
@@ -288,6 +313,9 @@ fn by_program(prog: str, argv: [str], at: u64) -> Kind {
         "go" => go_kind(argv, at),
         "git" => git_kind(argv, at),
         "docker" | "podman" => docker_kind(argv, at),
+        "kubectl" | "oc" => kube_kind(argv, at),
+        "blood" => blood_kind(argv, at),
+        "journalctl" => .Log,
         "npm" | "pnpm" | "yarn" | "bun" | "deno" => pkg_kind(argv, at),
         "npx" | "bunx" => match nth(argv, at + 1u64) {
             .Some(inner) => by_program(inner, argv, at + 1u64),

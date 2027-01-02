@@ -13,6 +13,17 @@ test "filter pack keep rules take priority over benchmark refinements" {
     assert !shaped.contains("unimportant_passing_case")
 }
 
+test "the log pack drops spinners, group markers and info chatter while errors stay visible" {
+    let raw = "::group::install toolchain\n⠋ install toolchain: waiting for worker\n✓ install toolchain complete\n::endgroup::\n{\"level\": \"info\", \"path\": \"/health\", \"status\": 200}\n{\"level\": \"error\", \"path\": \"/checkout\", \"status\": 503, \"msg\": \"dependency unavailable\"}\n"
+    let packs = btk.exec.packs.builtins()
+    let shaped = btk.exec.shape.fail_open_with_packs(.Log, ["journalctl", "-u", "api"], packs, raw, std.u64.MAX)
+    assert shaped.len() < raw.len()
+    assert shaped.contains("dependency unavailable")
+    assert !shaped.contains("waiting for worker")
+    assert !shaped.contains("::group::")
+    assert !shaped.contains("\"/health\"")
+}
+
 test "filter packs keep shaping bounded, idempotent and never worse" (seed: u64, mut random: std.Tape) {
     let kind = draw_kind(mut random)
     let name = btk.exec.classify.name(kind)

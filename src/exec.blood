@@ -19,7 +19,7 @@ flags:
                       below 256 are raised to 256 so the cut marker and recall
                       pointer always fit)
   --kind <name>       force a filter: git-status git-diff git-log git test build lint
-                      search listing docker net generic
+                      search listing docker net log generic
   --recall <id>       print the full original output btk stored under <id>
   --timeout <ms>      kill the child after this many milliseconds (default 300000)
   -h, --help          print this message

@@ -332,7 +332,7 @@
       "capability": [
         "exec.output_transform"
       ],
-      "filter": "generic",
+      "filter": "log",
       "rtk_filter": "log",
       "tokf_filter": null,
       "rtk": {
@@ -352,7 +352,7 @@
       "capability": [
         "exec.output_transform"
       ],
-      "filter": "generic",
+      "filter": "log",
       "rtk_filter": "log",
       "tokf_filter": null,
       "rtk": {

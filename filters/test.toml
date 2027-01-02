@@ -3,4 +3,4 @@ kinds = ["test"]
 drop_blank = true
 drop_dividers = true
 drop_prefixes = ['Finished `test` profile ', "RUN  v", "Start at  ", "Duration  ", "Running unittests ", "Time: "]
-keep_prefixes = ["test result:", "Test Files", "Tests  ", "--- FAIL:", "short test summary info"]
+keep_prefixes = ["test result: FAILED", "Test Files", "Tests  ", "--- FAIL:", "short test summary info"]

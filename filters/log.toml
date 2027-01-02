@@ -1,0 +1,5 @@
+name = "log"
+kinds = ["log"]
+drop_blank = true
+drop_prefixes = ["::group::", "::endgroup::", "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+drop_contains = ['"level": "info"', '"level":"info"', '"level": "debug"', '"level":"debug"', "level=info ", "level=debug "]
