@@ -6,6 +6,7 @@ pub enum Kind {
     GitStatus,
     GitDiff,
     GitLog,
+    GitLogFiles,
     Git,
     Test,
     Build,
@@ -22,7 +23,7 @@ pub fn name(kind: Kind) -> str {
     match kind {
         .GitStatus => "git-status",
         .GitDiff => "git-diff",
-        .GitLog => "git-log",
+        .GitLog | .GitLogFiles => "git-log",
         .Git => "git",
         .Test => "test",
         .Build => "build",
@@ -35,7 +36,7 @@ pub fn name(kind: Kind) -> str {
     }
 }
 
-/// The inverse of `name`: `--kind <name>` forces a filter, `.None` when unknown.
+/// The filter selected by `--kind <name>`, or `.None` when unknown.
 pub fn parse(name: str) -> Option<Kind> {
     match name {
         "git-status" => .Some(.GitStatus),
@@ -147,12 +148,25 @@ fn any_flag(argv: [str], start: u64, word: str) -> bool {
     false
 }
 
+fn git_log_kind(argv: [str], start: u64) -> Kind {
+    for i in start..argv.len() {
+        let arg = argv[i]
+        if arg == "--" { break }
+        if arg == "--stat" || arg.starts_with("--stat=") || arg == "--numstat"
+            || arg == "--name-only" || arg == "--name-status" {
+            return .GitLogFiles
+        }
+    }
+    .GitLog
+}
+
 fn git_kind(argv: [str], at: u64) -> Kind {
     match subcommand(argv, at + 1u64) {
         .Some(sub) => match sub {
             "status" => .GitStatus,
             "diff" | "show" | "stash" => .GitDiff,
-            "log" | "shortlog" | "reflog" => .GitLog,
+            "log" => git_log_kind(argv, at + 1u64),
+            "shortlog" | "reflog" => .GitLog,
             _ => .Git,
         },
         .None => .Git,

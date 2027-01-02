@@ -29,9 +29,14 @@ fn already_shaped(lines: Vec<str>) -> bool {
 /// The engine refuses its own answer: anything that is not a bounded, marker-tagged refinement of
 /// the input comes back as the input. This is the fail-open seam the run pipeline calls.
 pub fn fail_open(kind: btk.exec.classify.Kind, input: str, budget: u64) -> str {
-    let out = shape(kind, input, budget)
+    let out = if kind == .GitLogFiles {
+        shape(kind, input, std.num.max(budget, input.len()))
+    } else {
+        shape(kind, input, budget)
+    }
     if out.len() > budget { return input.clone() }
     if out.len() > input.len() { return input.clone() }
+    if kind == .GitLogFiles && out.contains(CAP_MARKER) { return input.clone() }
     out
 }
 
@@ -131,7 +136,8 @@ fn filter(kind: btk.exec.classify.Kind, lines: Vec<str>) -> Filtered {
     match kind {
         .GitStatus => drop_where(lines, git_status_noise),
         .GitDiff => git_diff(lines),
-        .GitLog => git_log(lines),
+        .GitLog => git_log(lines, false),
+        .GitLogFiles => git_log(lines, true),
         .Test => drop_where(lines, test_noise),
         .Build => drop_where(lines, build_noise),
         .Lint => drop_where(lines, lint_noise),
@@ -191,26 +197,42 @@ fn git_diff(lines: Vec<str>) -> Filtered {
     Filtered { lines: out, dropped: dropped }
 }
 
-fn git_log(lines: Vec<str>) -> Filtered {
+fn git_log(lines: Vec<str>, keep_files: bool) -> Filtered {
     let out = Vec.new<str>()
     let dropped = 0u64
     let pending = ""
     let awaiting = false
+    let seen_commit = false
+    let file_section = false
     for i in 0..lines.len() {
         let l = lines[i]
         if l.starts_with("commit ") {
+            seen_commit = true
             pending = short_sha(l)
             awaiting = true
+            file_section = false
             dropped = dropped + 1u64
         } else if awaiting && !l.trim().is_empty() && !l.starts_with("Author:") && !l.starts_with("Date:")
             && !l.starts_with("Merge:") && !l.starts_with("AuthorDate:") {
-            out.push("$pending ${l.trim()}")
+            if keep_files && !l.starts_with("    ") {
+                out.push(pending.clone())
+                out.push(l.clone())
+                file_section = true
+            } else {
+                out.push("$pending ${l.trim()}")
+                dropped = dropped + 1u64
+            }
             awaiting = false
+        } else if keep_files && !awaiting && l.is_empty() {
+            file_section = true
             dropped = dropped + 1u64
+        } else if keep_files && file_section && !l.is_empty() {
+            out.push(l.clone())
         } else {
             dropped = dropped + 1u64
         }
     }
+    if keep_files && !seen_commit { return keep_all(lines) }
     if awaiting && !pending.is_empty() { out.push(pending.clone()) }
     Filtered { lines: out, dropped: dropped }
 }
