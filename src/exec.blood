@@ -2,6 +2,8 @@ namespace btk.exec
 
 pub const DEFAULT_BUDGET: u64 = 16000u64
 pub const DEFAULT_TIMEOUT_MS: u64 = 300_000u64
+/// Smallest effective stdout cap: the cut marker and recall pointer must always fit.
+pub const MIN_BUDGET: u64 = 256u64
 
 pub const USAGE: str = """
 usage: btk exec [flags] -- <command...>
@@ -12,7 +14,10 @@ The child's exit code, its stderr and its signal always survive untouched.
 flags:
   --raw               run the command and print its stdout untouched
   --tee <file>        also write the full untransformed stdout to <file>
-  --budget <bytes>    cap for the shaped stdout (default 16000)
+  --budget <bytes>    cap for the shaped stdout (default 16000, or [exec]
+                      max_output_bytes from config; 0 disables the cap, values
+                      below 256 are raised to 256 so the cut marker and recall
+                      pointer always fit)
   --kind <name>       force a filter: git-status git-diff git-log git test build lint
                       search listing docker net generic
   --recall <id>       print the full original output btk stored under <id>
@@ -27,10 +32,11 @@ struct Opts {
     raw: bool,
     tee: Option<str>,
     recall: Option<str>,
-    budget: u64,
+    budget: Option<u64>,
     kind: Option<btk.exec.classify.Kind>,
     timeout_ms: u64,
     help: bool,
+    error: Option<str>,
 }
 
 fn nth(args: [str], i: u64) -> Option<str> {
@@ -44,10 +50,11 @@ fn parse(args: [str]) -> Opts {
         raw: false,
         tee: .None,
         recall: .None,
-        budget: DEFAULT_BUDGET,
+        budget: .None,
         kind: .None,
         timeout_ms: DEFAULT_TIMEOUT_MS,
         help: false,
+        error: .None,
     }
     let i = 0u64
     let done = false
@@ -69,8 +76,16 @@ fn parse(args: [str]) -> Opts {
             o.recall = nth(args, i + 1u64)
             i = i + 2u64
         } else if t == "--budget" {
-            let v = nth(args, i + 1u64) ?? "0"
-            o.budget = std.num.parse_u64(v) ?? DEFAULT_BUDGET
+            match nth(args, i + 1u64) {
+                .Some(v) => {
+                    let parsed: Option<u64> = try { .Some(std.num.parse_u64(v)?) } catch { _ => .None }
+                    match parsed {
+                        .Some(b) => o.budget = .Some(b),
+                        .None => o.error = .Some("--budget expects a non-negative integer, got '$v'".clone()),
+                    }
+                },
+                .None => o.error = .Some("--budget expects a value".clone()),
+            }
             i = i + 2u64
         } else if t == "--timeout" {
             let v = nth(args, i + 1u64) ?? "0"
@@ -112,6 +127,10 @@ pub fn run(args: [str]) -> btk.cli.Reply
     for i in 1..args.len() { rest.push(args[i].clone()) }
     let o = parse(rest)
     if o.help { return out(USAGE) }
+    if o.error is .Some(msg) {
+        write_stderr("btk: $msg\n")?
+        return err("")
+    }
 
     if o.recall is .Some(id) {
         if btk.exec.store.load(id) is .Some(full) {
@@ -127,16 +146,26 @@ pub fn run(args: [str]) -> btk.cli.Reply
         return err("")
     }
 
+    let requested_budget = match o.budget {
+        .Some(b) => b,
+        .None => {
+            let (b, warning) = configured_budget()
+            if warning is .Some(w) { write_stderr(w)? }
+            b
+        },
+    }
+
     let timer = std.time.Timer.start()
     let ran: Result<std.sys.Output, std.sys.IoError> = try exec_child(o.cmd, o.timeout_ms)
     match ran {
         .Ok(result) => {
             if !result.stderr.is_empty() { write_stderr(result.stderr)? }
             if o.tee is .Some(path) { spill(path, result.stdout)? }
+            let stdout_len = result.stdout.len()
             let shaped = if o.raw || result.stdout.is_empty() {
                 result.stdout.clone()
             } else {
-                shape_stdout(o.cmd, result.stdout, o.budget, o.kind, o.tee)?
+                shape_stdout(o.cmd, result.stdout, effective_budget(requested_budget, stdout_len), o.kind, o.tee)?
             }
             write_stdout(shaped)?
             btk.cli.Reply { text: "", code: exit_code(result.status) }
@@ -215,9 +244,11 @@ fn shape_stdout(
         .Some(path) => tee_line(path.clone(), full.len()),
         .None => pointer_line(id.clone(), full.len()),
     }
-    let reserve = if budget > pointer.len() + 1u64 { pointer.len() + 1u64 } else { 0u64 }
+    let no_cap = budget >= full.len()
+    let reserve = if no_cap { 0u64 } else { pointer.len() + 2u64 }
+    let inner = if budget > reserve { budget - reserve } else { 0u64 }
     let packs = btk.exec.packs.load()
-    let shaped = btk.exec.shape.fail_open_with_packs(kind, argv, packs, full, budget - reserve)
+    let shaped = btk.exec.shape.fail_open_with_packs(kind, argv, packs, full, inner)
     let session = std.sys.Env.var("BTK_SESSION") ?? ""
     let body = if session.is_empty() {
         shaped
@@ -231,7 +262,7 @@ fn shape_stdout(
         btk.dedup.apply(session, key, full, shaped)
     }
     let output = if body == shaped && body != full && body.contains(btk.exec.shape.CAP_MARKER) {
-        let joined = "$body\n$pointer"
+        let joined = "$body\n$pointer\n"
         if joined.len() <= budget && joined.len() <= full.len() {
             let _ = btk.exec.store.save(full) ?? ""
             joined
@@ -251,6 +282,38 @@ fn shape_stdout(
     let _ = btk.ledger.record(harness, session, "exec", btk.exec.classify.name(kind), before, after)
 
     output
+}
+
+/// The byte cap from `[exec] max_output_bytes`, or the built-in 16000 when the config file does
+/// not set it. A malformed or unreadable config keeps the default and hands back its diagnostic.
+fn configured_budget() -> (u64, Option<str>) needs { std.sys.Env, std.sys.Fs } {
+    let loaded: Result<btk.core.config.Config, btk.core.config.ConfigError> = try {
+        .Ok(btk.core.config.load()?)
+    } catch {
+        e => .Err(e),
+    }
+    match loaded {
+        .Ok(cfg) => {
+            if cfg.max_output_bytes == btk.core.config.defaults().max_output_bytes {
+                (DEFAULT_BUDGET, .None)
+            } else {
+                (cfg.max_output_bytes, .None)
+            }
+        },
+        .Err(e) => (DEFAULT_BUDGET, .Some(btk.core.config.message(e))),
+    }
+}
+
+/// `--budget 0` disables the cap; any other value below the floor is raised to it so the cut
+/// marker and recall pointer always fit.
+fn effective_budget(requested: u64, full_len: u64) -> u64 {
+    if requested == 0u64 {
+        full_len
+    } else if requested < MIN_BUDGET {
+        MIN_BUDGET
+    } else {
+        requested
+    }
 }
 
 fn tee_line(path: str, bytes: u64) -> str {

@@ -1,0 +1,7 @@
+HTTP/2 503
+date: Sat, 24 May 2025 09:17:00 GMT
+content-type: application/json
+retry-after: 60
+cache-control: no-store
+
+{"error":"service temporarily unavailable","retry_in_seconds":60}

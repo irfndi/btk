@@ -1,0 +1,4 @@
+name = "go-test"
+kinds = ["test"]
+commands = [["go", "test"]]
+drop_prefixes = ["=== RUN   ", "=== PAUSE ", "=== CONT  ", "--- PASS: "]

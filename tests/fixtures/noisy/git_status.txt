@@ -1,0 +1,30 @@
+On branch feature/report-cache
+Your branch is ahead of 'origin/feature/report-cache' by 2 commits.
+  (use "git push" to publish your local commits)
+
+Changes to be committed:
+  (use "git restore --staged <file>..." to unstage)
+	modified:   src/reporting/parse.rs
+	modified:   src/reporting/resolve.rs
+	modified:   src/reporting/load.rs
+	modified:   src/reporting/serialize.rs
+
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   src/reporting/validate.rs
+	modified:   src/reporting/normalize.rs
+	modified:   src/reporting/snapshot.rs
+	modified:   src/reporting/merge.rs
+	modified:   src/reporting/compute.rs
+	modified:   src/reporting/compare.rs
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	tests/reporting/format.rs
+	tests/reporting/convert.rs
+	tests/reporting/read.rs
+	tests/reporting/write.rs
+
+	it took 2.48 seconds to enumerate untracked files.
+	See 'git help status' for information on how to improve this.

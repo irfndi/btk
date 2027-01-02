@@ -15,6 +15,9 @@ pub struct EditConfig {
     pub trim_head_bytes: u64 = 1024u64,
     pub trim_tail_bytes: u64 = 512u64,
     pub openai_implicit_safe: bool = true,
+    pub cache_breakpoints: bool = true,
+    pub max_cache_breakpoints: u64 = 4u64,
+    pub shape_tool_results: bool = true,
 }
 
 pub fn default_config() -> EditConfig {
@@ -26,6 +29,7 @@ pub struct EditResult {
     pub boundary: u64,
     pub edited: bool,
     pub edits: u64,
+    pub breakpoints_added: u64,
     pub session: str,
     pub tokens_before: u64,
     pub tokens_after: u64,
@@ -47,6 +51,12 @@ struct Repl {
     pub end: u64,
     pub text: str,
     pub recall: Option<str>,
+}
+
+fn compare_replacements(a: Repl, b: Repl) -> std.Ordering {
+    if a.start < b.start { return .Less }
+    if a.start > b.start { return .Greater }
+    .Equal
 }
 
 fn tool_text(src: str, doc: btk.proxy.json.Doc, content_idx: u32) -> Option<str> {
@@ -237,6 +247,94 @@ fn capped_text(text: str, cfg: EditConfig) -> Option<str> {
     .Some(text)
 }
 
+fn reduced_text(text: str, cfg: EditConfig) -> Option<str> {
+    if cfg.shape_tool_results && text.contains("\n") {
+        let shaped = btk.exec.shape.fail_open(btk.exec.classify.Kind.Generic, text, cfg.max_tool_result_bytes)
+        if shaped.len() < text.len() && shaped.len() <= cfg.max_tool_result_bytes {
+            for line in shaped.lines() {
+                let trimmed = line.trim()
+                if !trimmed.is_empty() && !btk.exec.shape.is_marker(trimmed) {
+                    return .Some(shaped)
+                }
+            }
+        }
+    }
+    capped_text(text, cfg)
+}
+
+fn last_field_item(body: str, doc: btk.proxy.json.Doc, parent: u32, field: str) -> u32 {
+    if btk.proxy.json.field(body, doc, parent, field) is .Some(arr) {
+        let nd = btk.proxy.json.node(doc, arr)
+        if nd.kind == btk.proxy.json.K_ARRAY {
+            return nd.last
+        }
+    }
+    btk.proxy.json.NONE
+}
+
+fn history_block(body: str, doc: btk.proxy.json.Doc, root: u32) -> u32 {
+    let Some(messages) = btk.proxy.json.field(body, doc, root, "messages") else { return btk.proxy.json.NONE }
+    let message = btk.proxy.json.first_item(doc, messages)
+    while message != btk.proxy.json.NONE {
+        let next = btk.proxy.json.next_sibling(doc, message)
+        if next != btk.proxy.json.NONE && btk.proxy.json.next_sibling(doc, next) == btk.proxy.json.NONE {
+            return last_field_item(body, doc, message, "content")
+        }
+        message = next
+    }
+    btk.proxy.json.NONE
+}
+
+fn try_breakpoint(body: str, doc: btk.proxy.json.Doc, idx: u32, boundary: u64, mut repls: Vec<Repl>) -> bool {
+    if idx == btk.proxy.json.NONE { return false }
+    let nd = btk.proxy.json.node(doc, idx)
+    if nd.kind != btk.proxy.json.K_OBJECT || nd.start < boundary || nd.end <= boundary {
+        return false
+    }
+    if btk.proxy.json.field(body, doc, idx, "cache_control") is .Some(_) { return false }
+    for r in repls {
+        if nd.start < r.end && r.start < nd.end { return false }
+    }
+    let text = if nd.first == btk.proxy.json.NONE {
+        "\"cache_control\":{\"type\":\"ephemeral\"}"
+    } else {
+        ",\"cache_control\":{\"type\":\"ephemeral\"}"
+    }
+    let pos = nd.end - 1u64
+    repls.push(Repl { start: pos, end: pos, text: text.clone(), recall: .None })
+    true
+}
+
+fn deferred_tool(body: str, doc: btk.proxy.json.Doc, tool: u32) -> bool {
+    if tool == btk.proxy.json.NONE { return false }
+    let Some(value) = btk.proxy.json.field(body, doc, tool, "defer_loading") else { return false }
+    let nd = btk.proxy.json.node(doc, value)
+    body[nd.start..nd.end] == "true"
+}
+
+fn add_breakpoints(body: str, doc: btk.proxy.json.Doc, root: u32, boundary: u64, max_count: u64, mut repls: Vec<Repl>) -> u64 {
+    let existing = btk.proxy.json.count_marked(body, doc, root, "cache_control")
+    let added = 0u64
+    if existing >= max_count { return added }
+    if existing == 0u64 {
+        let tool = last_field_item(body, doc, root, "tools")
+        if !deferred_tool(body, doc, tool) && try_breakpoint(body, doc, tool, boundary, mut repls) {
+            added += 1u64
+        }
+    }
+    if added < max_count - existing {
+        if try_breakpoint(body, doc, last_field_item(body, doc, root, "system"), boundary, mut repls) {
+            added += 1u64
+        }
+    }
+    if added < max_count - existing {
+        if try_breakpoint(body, doc, history_block(body, doc, root), boundary, mut repls) {
+            added += 1u64
+        }
+    }
+    added
+}
+
 fn prune_marker(len: u64) -> str {
     "[btk pruned tool result: $len bytes]"
 }
@@ -273,6 +371,7 @@ fn fallback_result(body: str, api: str, maybe_session: str) -> EditResult {
         boundary: 0u64,
         edited: false,
         edits: 0u64,
+        breakpoints_added: 0u64,
         session: maybe_session.clone(),
         tokens_before: tokens,
         tokens_after: tokens,
@@ -331,27 +430,32 @@ fn edit_doc(body: str, api: str, cfg: EditConfig, doc: btk.proxy.json.Doc) -> Ed
                     replacement = .Some(marker)
                 }
             } else if cfg.cap && original_len > cfg.max_tool_result_bytes {
-                replacement = capped_text(unit.text, cfg)
+                replacement = reduced_text(unit.text, cfg)
             }
         }
         if replacement is .Some(new_text) {
             let encoded = std.json.encode(new_text)
             repls.push(Repl { start: unit.content_start, end: unit.content_end, text: encoded, recall: raw })
             last_end = unit.content_end
-            result.edits += 1u64
         } else {
             seen.push(unit.text.clone())
         }
     }
+    let added = if api == "anthropic" && cfg.cache_breakpoints && cfg.max_cache_breakpoints > 0u64 {
+        add_breakpoints(body, doc, root, boundary, cfg.max_cache_breakpoints, mut repls)
+    } else {
+        0u64
+    }
     if repls.len() == 0u64 {
         return result
     }
+    repls.sort_by { a, b => compare_replacements(a, b) }
     let parts: Vec<str> = Vec.new()
     let recall: Vec<str> = Vec.new()
     let cursor = 0u64
     for r in repls {
         if r.start < boundary || r.start < cursor {
-            continue
+            return result
         }
         let seg = body[cursor..r.start]
         parts.push(seg.clone())
@@ -370,6 +474,7 @@ fn edit_doc(body: str, api: str, cfg: EditConfig, doc: btk.proxy.json.Doc) -> Ed
     result.edited = true
     result.tokens_after = btk.core.tokens.estimate(result.output)
     result.edits = repls.len()
+    result.breakpoints_added = added
     result
 }
 

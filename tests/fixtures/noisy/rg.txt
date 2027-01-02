@@ -1,0 +1,14 @@
+src/cache/restore.rs
+17:pub fn restore_session(checkpoint: &Checkpoint, expiry: Duration) -> Result<Session> {
+23:    let expiry = checkpoint.expiry().unwrap_or(expiry);
+28:    Ok(Session::restore(checkpoint, expiry))
+
+src/cache/session.rs
+71:    pub fn restore(checkpoint: &Checkpoint, expiry: Duration) -> Self {
+81:            expiry: expiry.as_secs(),
+88:    pub fn expiry(&self) -> Duration {
+
+tests/cache_roundtrip.rs
+19:    let expiry = Duration::from_secs(1800);
+24:    let session = restore_session(&checkpoint, expiry).unwrap();
+29:    assert_eq!(expiry, session.expiry());

@@ -49,7 +49,9 @@ pub fn shape_with_packs(
         return out
     }
     if budget < 6u64 { return "" }
-    clamp_bytes("[btk] output truncated\n$out", budget)
+    let lines = clean_lines(out)
+    let marker = marker_line(lines.len(), lines.len(), budget)
+    if marker.len() <= budget { marker } else { "".clone() }
 }
 
 pub fn fail_open_with_packs(
@@ -75,7 +77,7 @@ fn diagnostic(line: str) -> bool {
     let t = std.text.ascii_lower_str(line)
     t.contains("error") || t.contains("fail") || t.contains("fatal") || t.contains("panic")
         || t.contains("exception") || t.contains("warning") || t.contains("not found")
-        || t.starts_with("test result:")
+        || t.contains("warn:") || t.contains("warn ") || t.starts_with("test result:")
 }
 
 fn pack_candidate(
@@ -88,6 +90,12 @@ fn pack_candidate(
     let lines = Vec.new<str>()
     let keep = Vec.new<bool>()
     let removed = 0u64
+    let context: Option<u64> = .None
+    for i in 0..active.len() {
+        if packs[active[i]].max_diff_context is .Some(limit) {
+            context = .Some(std.num.min(context ?? limit, limit))
+        }
+    }
     for i in 0..original.len() {
         let line = original[i]
         let trimmed = line.trim()
@@ -105,7 +113,7 @@ fn pack_candidate(
             keep.push(kept)
         }
     }
-    let filtered = filter_with_keeps(kind, lines, keep)
+    let filtered = filter_with_keeps(kind, lines, keep, true, context ?? 1u64)
     let collapsed = collapse(filtered.lines)
     let noted = with_note(kind, collapsed, removed + filtered.dropped, true)
     if !collapsed.is_empty() && joined_len(noted) > input.len() && joined_len(collapsed) <= budget {
@@ -207,24 +215,26 @@ fn keep_all(lines: Vec<str>) -> Filtered {
 }
 
 fn filter(kind: btk.exec.classify.Kind, lines: Vec<str>) -> Filtered {
-    filter_with_keeps(kind, lines, Vec.new<bool>())
+    filter_with_keeps(kind, lines, Vec.new<bool>(), false, 1u64)
 }
 
 fn is_kept(keep: Vec<bool>, at: u64) -> bool {
     at < keep.len() && keep[at]
 }
 
-fn filter_with_keeps(kind: btk.exec.classify.Kind, lines: Vec<str>, keep: Vec<bool>) -> Filtered {
+fn filter_with_keeps(kind: btk.exec.classify.Kind, lines: Vec<str>, keep: Vec<bool>, packed: bool,
+    context: u64,
+) -> Filtered {
     match kind {
         .GitStatus => drop_where(lines, keep, git_status_noise),
-        .GitDiff => git_diff(lines, keep),
-        .GitLog => git_log(lines, keep),
+        .GitDiff => git_diff(lines, keep, packed, context),
+        .GitLog => git_log(lines, keep, packed),
         .Test => drop_where(lines, keep, test_noise),
         .Build => drop_where(lines, keep, build_noise),
         .Lint => drop_where(lines, keep, lint_noise),
         .Search => drop_where(lines, keep, search_noise),
         .Listing => drop_where(lines, keep, listing_noise),
-        .Docker => drop_where(lines, keep, docker_noise),
+        .Docker => if packed { drop_where(lines, keep, buildkit_progress) } else { drop_where(lines, keep, docker_noise) },
         .Net => drop_where(lines, keep, net_noise),
         _ => keep_all(lines),
     }
@@ -254,10 +264,11 @@ fn git_status_noise(l: str) -> bool {
     false
 }
 
-fn git_diff(lines: Vec<str>, keep: Vec<bool>) -> Filtered {
+fn git_diff(lines: Vec<str>, keep: Vec<bool>, packed: bool, context: u64) -> Filtered {
     let out = Vec.new<str>()
     let dropped = 0u64
     let context_run = 0u64
+    let hunk = false
     for i in 0..lines.len() {
         let l = lines[i]
         let header = l.starts_with("@@") || l.starts_with("diff --git") || l.starts_with("index ")
@@ -268,17 +279,24 @@ fn git_diff(lines: Vec<str>, keep: Vec<bool>) -> Filtered {
         if header || body || meta {
             out.push(l.clone())
             context_run = 0u64
+            if l.starts_with("diff --git") { hunk = false }
+            if l.starts_with("@@") { hunk = true }
+        } else if is_kept(keep, i) || (packed && (!hunk || !l.starts_with(" "))) {
+            out.push(l.clone())
         } else if l.trim().is_empty() {
             dropped = dropped + 1u64
         } else {
             context_run = context_run + 1u64
-            if context_run <= 1u64 || is_kept(keep, i) { out.push(l.clone()) } else { dropped = dropped + 1u64 }
+            if context_run <= context { out.push(l.clone()) } else { dropped = dropped + 1u64 }
         }
     }
     Filtered { lines: out, dropped: dropped }
 }
 
-fn git_log(lines: Vec<str>, keep: Vec<bool>) -> Filtered {
+fn git_log(lines: Vec<str>, keep: Vec<bool>, packed: bool) -> Filtered {
+    if packed && (lines.is_empty() || !lines[0u64].starts_with("commit ")) {
+        return keep_all(lines)
+    }
     let out = Vec.new<str>()
     let dropped = 0u64
     let pending = ""
@@ -290,11 +308,17 @@ fn git_log(lines: Vec<str>, keep: Vec<bool>) -> Filtered {
             awaiting = true
             if is_kept(keep, i) { out.push(l.clone()) } else { dropped = dropped + 1u64 }
         } else if awaiting && !l.trim().is_empty() && !l.starts_with("Author:") && !l.starts_with("Date:")
-            && !l.starts_with("Merge:") && !l.starts_with("AuthorDate:") {
-            out.push("$pending ${l.trim()}")
+            && !l.starts_with("Merge:") && !l.starts_with("AuthorDate:")
+            && !(packed && (l.starts_with("Commit:") || l.starts_with("CommitDate:"))) {
+            if is_kept(keep, i) {
+                out.push(pending.clone())
+                out.push(l.clone())
+            } else {
+                out.push("$pending ${l.trim()}")
+                dropped = dropped + 1u64
+            }
             awaiting = false
-            dropped = dropped + 1u64
-        } else if is_kept(keep, i) {
+        } else if is_kept(keep, i) || (packed && l.starts_with("    ") && !l.trim().is_empty()) {
             out.push(l.clone())
         } else {
             dropped = dropped + 1u64
@@ -385,6 +409,29 @@ fn docker_noise(l: str) -> bool {
     false
 }
 
+fn buildkit_progress(line: str) -> bool {
+    let t = line.trim()
+    if !t.starts_with("#") { return false }
+    let at = 1u64
+    while at < t.len() && t.byte(at) >= 48u8 && t.byte(at) <= 57u8 { at += 1u64 }
+    if at == 1u64 || at == t.len() || t.byte(at) != 32u8 { return false }
+    let step = t[at + 1u64..t.len()]
+    if step.starts_with("DONE ") || step == "CACHED" || step == "CANCELED"
+        || step.starts_with("building with ") || step.starts_with("transferring ")
+        || step.starts_with("resolve ") || step.starts_with("extracting ")
+        || step.starts_with("exporting ") || step.starts_with("[internal] ")
+        || step.starts_with("[") && step.contains("] ") {
+        return true
+    }
+    let timestamp = step.find(" ") ?? 0u64
+    if timestamp == 0u64 { return false }
+    for i in 0..timestamp {
+        let b = step.byte(i)
+        if b != 46u8 && (b < 48u8 || b > 57u8) { return false }
+    }
+    step[timestamp + 1u64..step.len()].starts_with("npm http fetch GET 200 ")
+}
+
 fn net_noise(l: str) -> bool {
     let t = l.trim()
     if t.starts_with("* Trying ") || t.starts_with("* Connected ") || t.starts_with("* Connection #") { return true }
@@ -420,16 +467,19 @@ fn joined_len(lines: Vec<str>) -> u64 {
     n
 }
 
-/// Head and tail over budget: keep what fits from both ends and say exactly how many lines went.
+/// Head and tail over budget: keep whole lines that fit from both ends, state exactly how many
+/// went, and never cut a line in half. The marker is emitted at every budget it fits in; when even
+/// the marker cannot fit, the answer is empty rather than a silent mid-line cut.
 fn cap(lines: Vec<str>, budget: u64) -> str {
     let total = joined_len(lines)
     if total <= budget { return std.text.join(lines, "\n") }
-    let reserve = 160u64
-    if budget <= reserve + 32u64 { return clamp_bytes(std.text.join(lines, "\n"), budget) }
-    let usable = budget - reserve
+    let k = lines.len()
+    let marker_upper = marker_line(k, k, budget)
+    let marker_len = marker_upper.len()
+    if budget < marker_len { return "".clone() }
+    let usable = budget - marker_len
     let head_cap = usable / 2u64
     let tail_cap = usable - head_cap
-    let k = lines.len()
     let head_n = 0u64
     let used = 0u64
     let go = true
@@ -448,10 +498,9 @@ fn cap(lines: Vec<str>, budget: u64) -> str {
     let dropped = k - head_n - tail_n
     let out = Vec.new<str>()
     for i in 0..head_n { out.push(lines[i].clone()) }
-    let marker = marker_line(dropped, k, budget)
-    out.push(marker)
+    out.push(marker_line(dropped, k, budget))
     for i in 0..tail_n { out.push(lines[k - tail_n + i].clone()) }
-    clamp_bytes(std.text.join(out, "\n"), budget)
+    std.text.join(out, "\n")
 }
 
 fn marker_line(dropped: u64, total: u64, budget: u64) -> str {
@@ -465,9 +514,4 @@ fn marker_line(dropped: u64, total: u64, budget: u64) -> str {
     s
 }
 
-fn clamp_bytes(s: str, budget: u64) -> str {
-    if s.len() <= budget { return s.clone() }
-    let i = budget
-    while i > 0u64 && !s.is_char_boundary(i) { i = i - 1u64 }
-    s[0u64..i].clone()
-}
+

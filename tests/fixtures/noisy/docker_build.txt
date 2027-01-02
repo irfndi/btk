@@ -1,0 +1,76 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load Dockerfile
+#1 DONE 0.0s
+
+#2 [internal] load .dockerignore
+#2 DONE 0.1s
+
+#3 [internal] load context
+#3 DONE 0.2s
+
+#4 [internal] load build definition
+#4 DONE 0.3s
+
+#5 [internal] load metadata for docker.io/library/node:22-alpine
+#5 DONE 0.4s
+
+#6 [internal] load metadata for docker.io/library/nginx:1.27-alpine
+#6 DONE 0.0s
+
+#7 [build 1/9] FROM docker.io/library/node:22-alpine
+#7 CACHED
+
+#8 [build 2/9] WORKDIR /app
+#8 DONE 0.7s
+
+#9 [build 3/9] COPY package.json package-lock.json ./
+#9 DONE 0.7s
+
+#10 [build 4/9] RUN npm ci
+#10 1.101 npm http fetch GET 200 https://registry.npmjs.org/vite 42ms (cache miss)
+#10 1.102 npm http fetch GET 200 https://registry.npmjs.org/typescript 42ms (cache miss)
+#10 1.103 npm http fetch GET 200 https://registry.npmjs.org/vitest 42ms (cache miss)
+#10 1.104 npm http fetch GET 200 https://registry.npmjs.org/eslint 42ms (cache miss)
+#10 1.105 npm http fetch GET 200 https://registry.npmjs.org/resolve 42ms (cache miss)
+#10 1.106 npm http fetch GET 200 https://registry.npmjs.org/picomatch 42ms (cache miss)
+#10 1.107 npm http fetch GET 200 https://registry.npmjs.org/rollup 42ms (cache miss)
+#10 1.108 npm http fetch GET 200 https://registry.npmjs.org/acorn 42ms (cache miss)
+#10 1.109 npm http fetch GET 200 https://registry.npmjs.org/undici-types 42ms (cache miss)
+#10 1.110 npm http fetch GET 200 https://registry.npmjs.org/chokidar 42ms (cache miss)
+#10 1.111 npm http fetch GET 200 https://registry.npmjs.org/form-data 42ms (cache miss)
+#10 1.112 npm http fetch GET 200 https://registry.npmjs.org/esbuild 42ms (cache miss)
+#10 1.113 npm http fetch GET 200 https://registry.npmjs.org/zod 42ms (cache miss)
+#10 1.114 npm http fetch GET 200 https://registry.npmjs.org/@types/node 42ms (cache miss)
+#10 1.115 npm http fetch GET 200 https://registry.npmjs.org/@typescript-eslint/parser 42ms (cache miss)
+#10 1.116 npm http fetch GET 200 https://registry.npmjs.org/@typescript-eslint/eslint-plugin 42ms (cache miss)
+#10 CACHED
+
+#11 [build 5/9] COPY . .
+#11 DONE 0.7s
+
+#12 [build 6/9] RUN npm run build
+#12 DONE 0.7s
+
+#13 [build 7/9] RUN npm test
+#13 CACHED
+
+#14 [build 8/9] RUN npm prune --omit=dev
+#14 DONE 0.7s
+
+#15 [build 9/9] RUN node scripts/generate-routes.js
+#15 0.416 Error: route manifest is missing: public/routes.json
+#15 0.416     at openManifest (/app/scripts/generate-routes.js:17:11)
+#15 ERROR: process "/bin/sh -c node scripts/generate-routes.js" did not complete successfully: exit code: 1
+------
+ > [build 9/9] RUN node scripts/generate-routes.js:
+0.416 Error: route manifest is missing: public/routes.json
+0.416     at openManifest (/app/scripts/generate-routes.js:17:11)
+------
+Dockerfile:15
+--------------------
+  13 |     RUN npm test
+  14 |     RUN npm prune --omit=dev
+  15 | >>> RUN node scripts/generate-routes.js
+--------------------
+ERROR: failed to solve: process "/bin/sh -c node scripts/generate-routes.js" did not complete successfully: exit code: 1

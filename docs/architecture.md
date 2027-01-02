@@ -1,8 +1,8 @@
 # BTK architecture — the working spec
 
 This is the contract every BTK layer codes against. It is intentionally small: one binary, one
-ledger schema, one config file, one way to add a command. The layer modules named "later" below
-are built by other threads against this spec; they do not change the foundation files.
+ledger schema, one config file, one way to add a command. The layer modules below are built
+by other threads against this spec; they do not change the foundation files.
 
 ## 1. Module map
 
@@ -13,10 +13,11 @@ are built by other threads against this spec; they do not change the foundation 
 | `src/core/` | `btk.core.*` | paths, config, token estimator, budget arithmetic, redaction, fingerprint, clock, `doctor` | shipped |
 | `src/ledger/` | `btk.ledger` | append-only SQLite ledger, `ledger` utility, `gain` reporting | shipped |
 | `src/corpus/` | `btk.corpus` | capability corpus parse/validate/coverage, compatibility-matrix generation | shipped |
-| `src/exec/` | `btk.exec` | transparent command-output shaping | later |
-| `src/proxy/` | `btk.proxy` | local prompt-cache-safe LLM gateway | later |
-| `src/memory/` | `btk.memory` | harness-agnostic memory store, context assembly | later |
-| `src/adapters/` | `btk.adapters` | harness detection, hooks, `init`, `hook` | later |
+| `src/exec/` | `btk.exec` | transparent command-output shaping | shipped |
+| `src/proxy/` | `btk.proxy` | local prompt-cache-safe LLM gateway | shipped |
+| `src/memory/` | `btk.memory` | harness-agnostic memory store, context assembly | shipped |
+| `src/adapters/` | `btk.adapters` | harness detection, hooks, `init`, `hook` | shipped |
+| `src/report/` | `btk.report` | opt-in, redacted, deduped defect reporting | shipped |
 
 Core files (`src/core/`):
 
@@ -41,13 +42,13 @@ Core files (`src/core/`):
 | `btk corpus validate [--file <p>]` | `corpus` | shipped | schema + enum checks over `corpus/capabilities.yaml` |
 | `btk corpus gen [--file <p>] [--stdout] [--check]` | `corpus` | shipped | regenerate `corpus/compatibility-matrix.md` deterministically (`--check` fails when stale) |
 | `btk corpus coverage [--file <p>]` | `corpus` | shipped | fail when a capability has no evidence or harness mapping |
-| `btk init [--dry-run] ...` | `adapters` | later | detect harnesses and install wiring |
-| `btk hook <event> [--harness <h>]` | `adapters` | later | harness hook entry point |
-| `btk exec [--] <command> [args]` | `exec` | later | run a command through output shaping |
-| `btk proxy --port <p> ...` | `proxy` | later | local gateway for Anthropic/OpenAI-compatible traffic |
-| `btk memory <add\|search\|...>` | `memory` | later | local session memory store |
-| `btk context [--budget <n>]` | `memory` | later | assemble budgeted context |
-| `btk report` | `reporting` | later | opt-in, redacted, deduped defect report |
+| `btk init [--dry-run] ...` | `adapters` | shipped | detect harnesses and install wiring |
+| `btk hook <event> [--harness <h>]` | `adapters` | shipped | harness hook entry point |
+| `btk exec [--] <command> [args]` | `exec` | shipped | run a command through output shaping |
+| `btk proxy --port <p> ...` | `proxy` | shipped | local gateway for Anthropic/OpenAI-compatible traffic |
+| `btk memory <add\|search\|...>` | `memory` | shipped | local session memory store |
+| `btk context [--budget <n>]` | `memory` | shipped | assemble budgeted context |
+| `btk report [--dry-run] [--json] [--yes]` | `reporting` | shipped | opt-in, redacted, deduped defect report |
 
 Exit codes: `0` success, `1` a problem the command reported (validation failure, stale matrix,
 ledger write failure), `2` usage error (unknown command, bad flag). Layers put their text in
@@ -98,6 +99,10 @@ enabled = true
 [exec]
 max_output_bytes = 65536
 ```
+
+`[exec] max_output_bytes` is the default stdout budget for `btk exec` (16000 when the key is not
+set); `--budget` overrides it, `0` disables the cap, and values below 256 are raised to 256 so
+the truncation marker and recall pointer always fit.
 
 Paths:
 

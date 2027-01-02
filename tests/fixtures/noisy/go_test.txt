@@ -1,0 +1,109 @@
+=== RUN   TestParseWithEmptyInput
+--- PASS: TestParseWithEmptyInput (0.00s)
+=== RUN   TestResolveWithCompactOutput
+--- PASS: TestResolveWithCompactOutput (0.01s)
+=== RUN   TestLoadIgnoresUnknownFields
+--- PASS: TestLoadIgnoresUnknownFields (0.02s)
+=== RUN   TestSerializeWithNestedValues
+--- PASS: TestSerializeWithNestedValues (0.03s)
+=== RUN   TestValidatePreservesOrder
+--- PASS: TestValidatePreservesOrder (0.00s)
+=== RUN   TestNormalizeRoundTrips
+--- PASS: TestNormalizeRoundTrips (0.01s)
+=== RUN   TestSnapshotWithOptionalMetadata
+--- PASS: TestSnapshotWithOptionalMetadata (0.02s)
+=== RUN   TestMergeWithUnicodePaths
+--- PASS: TestMergeWithUnicodePaths (0.03s)
+=== RUN   TestComputeWithEmptyInput
+--- PASS: TestComputeWithEmptyInput (0.00s)
+=== RUN   TestCompareWithCompactOutput
+--- PASS: TestCompareWithCompactOutput (0.01s)
+=== RUN   TestFormatIgnoresUnknownFields
+--- PASS: TestFormatIgnoresUnknownFields (0.02s)
+=== RUN   TestConvertWithNestedValues
+--- PASS: TestConvertWithNestedValues (0.03s)
+=== RUN   TestReadPreservesOrder
+--- PASS: TestReadPreservesOrder (0.00s)
+=== RUN   TestWriteRoundTrips
+--- PASS: TestWriteRoundTrips (0.01s)
+=== RUN   TestRenderWithOptionalMetadata
+--- PASS: TestRenderWithOptionalMetadata (0.02s)
+=== RUN   TestQueryWithUnicodePaths
+--- PASS: TestQueryWithUnicodePaths (0.03s)
+=== RUN   TestPrepareWithEmptyInput
+--- PASS: TestPrepareWithEmptyInput (0.00s)
+=== RUN   TestRefreshWithCompactOutput
+--- PASS: TestRefreshWithCompactOutput (0.01s)
+=== RUN   TestInspectIgnoresUnknownFields
+--- PASS: TestInspectIgnoresUnknownFields (0.02s)
+=== RUN   TestScanWithNestedValues
+--- PASS: TestScanWithNestedValues (0.03s)
+=== RUN   TestRestorePreservesOrder
+--- PASS: TestRestorePreservesOrder (0.00s)
+=== RUN   TestVerifyRoundTrips
+--- PASS: TestVerifyRoundTrips (0.01s)
+=== RUN   TestCollectWithOptionalMetadata
+--- PASS: TestCollectWithOptionalMetadata (0.02s)
+=== RUN   TestRemoveWithUnicodePaths
+--- PASS: TestRemoveWithUnicodePaths (0.03s)
+=== RUN   TestUpdateWithEmptyInput
+--- PASS: TestUpdateWithEmptyInput (0.00s)
+=== RUN   TestCacheWithCompactOutput
+--- PASS: TestCacheWithCompactOutput (0.01s)
+=== RUN   TestIndexIgnoresUnknownFields
+--- PASS: TestIndexIgnoresUnknownFields (0.02s)
+=== RUN   TestEncodeWithNestedValues
+--- PASS: TestEncodeWithNestedValues (0.03s)
+=== RUN   TestDecodePreservesOrder
+--- PASS: TestDecodePreservesOrder (0.00s)
+=== RUN   TestDispatchRoundTrips
+--- PASS: TestDispatchRoundTrips (0.01s)
+=== RUN   TestListWithOptionalMetadata
+--- PASS: TestListWithOptionalMetadata (0.02s)
+=== RUN   TestReportWithUnicodePaths
+--- PASS: TestReportWithUnicodePaths (0.03s)
+=== RUN   TestParseWithNestedValues
+--- PASS: TestParseWithNestedValues (0.00s)
+=== RUN   TestResolvePreservesOrder
+--- PASS: TestResolvePreservesOrder (0.01s)
+=== RUN   TestLoadRoundTrips
+--- PASS: TestLoadRoundTrips (0.02s)
+=== RUN   TestSerializeWithOptionalMetadata
+--- PASS: TestSerializeWithOptionalMetadata (0.03s)
+=== RUN   TestValidateWithUnicodePaths
+--- PASS: TestValidateWithUnicodePaths (0.00s)
+=== RUN   TestNormalizeWithEmptyInput
+--- PASS: TestNormalizeWithEmptyInput (0.01s)
+=== RUN   TestSnapshotWithCompactOutput
+--- PASS: TestSnapshotWithCompactOutput (0.02s)
+=== RUN   TestMergeIgnoresUnknownFields
+--- PASS: TestMergeIgnoresUnknownFields (0.03s)
+=== RUN   TestComputeWithNestedValues
+--- PASS: TestComputeWithNestedValues (0.00s)
+=== RUN   TestComparePreservesOrder
+--- PASS: TestComparePreservesOrder (0.01s)
+=== RUN   TestFormatRoundTrips
+--- PASS: TestFormatRoundTrips (0.02s)
+=== RUN   TestConvertWithOptionalMetadata
+--- PASS: TestConvertWithOptionalMetadata (0.03s)
+=== RUN   TestReadWithUnicodePaths
+--- PASS: TestReadWithUnicodePaths (0.00s)
+=== RUN   TestWriteWithEmptyInput
+--- PASS: TestWriteWithEmptyInput (0.01s)
+=== RUN   TestRenderWithCompactOutput
+--- PASS: TestRenderWithCompactOutput (0.02s)
+=== RUN   TestQueryIgnoresUnknownFields
+--- PASS: TestQueryIgnoresUnknownFields (0.03s)
+=== RUN   TestPrepareWithNestedValues
+--- PASS: TestPrepareWithNestedValues (0.00s)
+=== RUN   TestRefreshPreservesOrder
+--- PASS: TestRefreshPreservesOrder (0.01s)
+=== RUN   TestInspectRoundTrips
+--- PASS: TestInspectRoundTrips (0.02s)
+=== RUN   TestScanWithOptionalMetadata
+--- PASS: TestScanWithOptionalMetadata (0.03s)
+=== RUN   TestRestorePreservesExpiry
+    cache_test.go:81: got expiry 3600, want 1800
+--- FAIL: TestRestorePreservesExpiry (0.00s)
+FAIL
+FAIL	example.com/reporting/cache	0.271s

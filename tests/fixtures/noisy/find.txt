@@ -1,0 +1,8 @@
+src
+src/cache
+src/cache/session.rs
+src/cache/restore.rs
+src/reporting
+src/reporting/json.rs
+tests/cache_roundtrip.rs
+tests/fixtures/cache.partial.json

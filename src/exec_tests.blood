@@ -85,6 +85,82 @@ test "a generic filter only ever removes or folds lines, never invents one" (see
     }
 }
 
+test "capping never cuts a line and always names what it dropped" (seed: u64, mut random: std.Tape) {
+    let budget = random.uint_span(btk.exec.MIN_BUDGET, 1200u64)
+    let n = random.uint_span(1u64, 120u64)
+    let text = "".clone()
+    let i = 0u64
+    while i < n {
+        text.push("line ")
+        std.text.push_u64(mut text, i)
+        text.push(" ")
+        std.text.push_u64(mut text, (i * 7919u64) % 100000u64)
+        text.push("\n")
+        i = i + 1u64
+    }
+    let shaped = btk.exec.shape.shape(.Generic, text, budget)
+    assert shaped.len() <= budget
+    let source = text.lines()
+    let produced = shaped.lines()
+    let saw_marker = false
+    for j in 0..produced.len() {
+        let line = produced[j]
+        if btk.exec.shape.is_marker(line) {
+            saw_marker = true
+            continue
+        }
+        let found = false
+        for k in 0..source.len() {
+            if source[k] == line { found = true }
+        }
+        assert found
+    }
+    let raw = std.text.join(text.lines(), "\n")
+    if raw.len() > budget {
+        assert saw_marker
+        assert shaped.contains(btk.exec.shape.CAP_MARKER)
+    }
+}
+
+test "small budgets keep the cut marker instead of clamping mid-line" {
+    let big = "".clone()
+    let i = 0u64
+    while i < 200u64 {
+        big.push("line ")
+        std.text.push_u64(mut big, i)
+        big.push(" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n")
+        i = i + 1u64
+    }
+    let budgets = [btk.exec.MIN_BUDGET, 300u64, 400u64]
+    for j in 0..budgets.len() {
+        let budget = budgets[j]
+        let shaped = btk.exec.shape.shape(.Generic, big, budget)
+        assert shaped.len() <= budget
+        assert shaped.contains(btk.exec.shape.CAP_MARKER)
+        let source = big.lines()
+        let produced = shaped.lines()
+        for k in 0..produced.len() {
+            let line = produced[k]
+            if btk.exec.shape.is_marker(line) { continue }
+            let found = false
+            for m in 0..source.len() {
+                if source[m] == line { found = true }
+            }
+            assert found
+        }
+    }
+}
+
+test "a single over-long line is cut with a marker, not mid-line" {
+    let one = "x".clone()
+    let i = 0u64
+    while i < 400u64 { one.push("a"); i = i + 1u64 }
+    let shaped = btk.exec.shape.shape(.Generic, one, btk.exec.MIN_BUDGET)
+    assert shaped.len() <= btk.exec.MIN_BUDGET
+    assert shaped.contains(btk.exec.shape.CAP_MARKER)
+    assert !shaped.contains("aaaa")
+}
+
 /// `x (×12)` -> `x`; the collapse marker is the only rewrite the generic filter performs.
 fn first_part(line: str) -> str {
     let at = line.find(" (×") ?? line.len()

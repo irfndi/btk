@@ -1,4 +1,4 @@
 name = "lint"
 kinds = ["lint"]
 drop_blank = true
-drop_prefixes = ["Linting ", "Checking formatting"]
+drop_prefixes = ["Linting ", "Checking formatting", "eslint:", 'level=info msg="[config_reader]', 'level=info msg="[runner]']
