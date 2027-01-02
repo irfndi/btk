@@ -98,6 +98,16 @@ test "redaction masks home, emails and secrets" {
     assert !no_pair.contains("supersecretvalue")
     let hex = btk.core.redact.secrets("0123456789abcdef0123456789abcdef")
     assert !hex.contains("0123456789abcdef0123456789abcdef")
+    let json = btk.core.redact.secrets("{\"api_key\":\"supersecret123\",\"password\": \"hunter2\",\"note\":\"plain\"}")
+    assert !json.contains("supersecret123")
+    assert !json.contains("hunter2")
+    assert json.contains("[REDACTED]")
+    assert json.contains("plain")
+    let colon = btk.core.redact.secrets("token: aheader and api_key: anothersecret")
+    assert !colon.contains("aheader")
+    assert !colon.contains("anothersecret")
+    let escaped = btk.core.redact.secrets("{\"password\":\"a\\\"bsecret\",\"ok\":true}")
+    assert !escaped.contains("bsecret")
 }
 
 test "config defaults, overrides and malformed errors" {

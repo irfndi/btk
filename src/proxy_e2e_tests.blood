@@ -99,6 +99,18 @@ try:
     assert resp==expected_resp, (resp, expected_resp)
     assert open(os.path.join(DIR,'req_base.bin'),'rb').read()==base_req
     assert secret in open(os.path.join(DIR,'hdr_base.txt')).read()
+    # An absolute-form request target must not become a forward proxy to another host.
+    raw_body=b'{"model":"m","messages":[]}'
+    s=socket.create_connection(('127.0.0.1',proxy_port),5)
+    s.sendall(b'POST http://127.0.0.1:1/v1/messages HTTP/1.1\\r\\nHost: 127.0.0.1:%d\\r\\nx-test-id: abs\\r\\nContent-Type: application/json\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n'%(proxy_port,len(raw_body))+raw_body)
+    raw=b''
+    while True:
+        chunk=s.recv(4096)
+        if not chunk: break
+        raw+=chunk
+    s.close()
+    assert raw.startswith(b'HTTP/1.1 200'), raw[:120]
+    assert open(os.path.join(DIR,'path_abs.txt')).read()=='/v1/messages', open(os.path.join(DIR,'path_abs.txt')).read()
     bad=b'not json at all {{"x":1}'
     st,resp=request('POST','/v1/messages',bad,{'x-test-id':'badjson'})
     assert st==200

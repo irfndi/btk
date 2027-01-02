@@ -143,15 +143,35 @@ fn trim_base(base: str) -> str {
     b[0u64..end].clone()
 }
 
-fn upstream_url(base: str, target: str) -> str {
-    if target.starts_with("http://") || target.starts_with("https://") {
+/// Reduce any request target to origin form. The gateway is a reverse proxy for its configured
+/// upstreams, never a forward proxy, so an absolute-form target (`POST http://evil/ HTTP/1.1`)
+/// keeps only its path and query and can never redirect the request or its Authorization header
+/// to another host.
+pub fn origin_target(target: str) -> str {
+    if !(target.starts_with("http://") || target.starts_with("https://")) {
         return target.clone()
     }
-    let trimmed = trim_base(base)
-    if target.starts_with("/") {
-        return "$trimmed$target"
+    let scheme_idx = target.find("://") catch { _ => 0u64 }
+    let scheme_end = scheme_idx + 3u64
+    let path = target[scheme_end..target.len()].clone()
+    let slash = path.find("/") catch { _ => 9_999_999_999u64 }
+    if slash < path.len() {
+        return path[slash..path.len()].clone()
     }
-    "$trimmed/$target"
+    let query = path.find("?") catch { _ => 9_999_999_999u64 }
+    if query < path.len() {
+        return "/${path[query..path.len()]}"
+    }
+    "/".clone()
+}
+
+fn upstream_url(base: str, target: str) -> str {
+    let path = origin_target(target)
+    let trimmed = trim_base(base)
+    if path.starts_with("/") {
+        return "$trimmed$path"
+    }
+    "$trimmed/$path"
 }
 
 fn header_valid(name: str, value: str) -> bool {
@@ -313,7 +333,7 @@ pub layer Gateway(cfg: btk.proxy.config.ProxyConfig): http.Exchange needs { std.
         if http.unmatched_response(req) is .Some(res) {
             return http.Outcome.Reply(move res)
         }
-        let route = target_of(req)
+        let route = origin_target(target_of(req))
         let api = api_of(route)
         let pairs = request_header_pairs(req)
         let body_slice: [u8] = req.body_bytes()
