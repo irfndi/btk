@@ -1,0 +1,87 @@
+namespace btk.proxy.budget
+
+/// Budget state for one request decision. `Ok` forwards with normal edit rules, `Warn`
+/// forwards after tightening pruning, and `Over` refuses the request with a clear 429.
+@derive(Eq, Show, Copy)
+pub enum BudgetState {
+    Ok,
+    Warn,
+    Over,
+}
+
+@derive(Eq, Show, Copy)
+pub struct Spend {
+    pub tokens: u64 = 0u64,
+    pub cost_micros: u64 = 0u64,
+}
+
+/// Convert a token count to micro-dollars using a price expressed in micro-dollars per
+/// million tokens.
+pub fn cost_micros(tokens: u64, price_micros_per_mtok: u64) -> u64 {
+    if tokens == 0u64 || price_micros_per_mtok == 0u64 {
+        return 0u64
+    }
+    let whole = tokens / 1_000_000u64
+    let rem = tokens % 1_000_000u64
+    whole * price_micros_per_mtok + (rem * price_micros_per_mtok) / 1_000_000u64
+}
+
+fn reached_ratio(used: u64, limit: u64, pct: u64) -> bool {
+    if limit == 0u64 {
+        return false
+    }
+    let p = if pct > 100u64 { 100u64 } else { pct }
+    let threshold = (limit / 100u64) * p + ((limit % 100u64) * p) / 100u64
+    used >= threshold
+}
+
+/// Decide the budget policy: hard limit first, then the warn threshold. Token and cost
+/// budgets are independent and both must be respected.
+pub fn state(used: Spend, token_limit: u64, cost_limit: u64, warn_pct: u64) -> BudgetState {
+    if token_limit > 0u64 && used.tokens >= token_limit {
+        return BudgetState.Over
+    }
+    if cost_limit > 0u64 && used.cost_micros >= cost_limit {
+        return BudgetState.Over
+    }
+    if reached_ratio(used.tokens, token_limit, warn_pct) || reached_ratio(used.cost_micros, cost_limit, warn_pct) {
+        return BudgetState.Warn
+    }
+    BudgetState.Ok
+}
+
+/// The tighten-pruning policy used once a session enters the warn band: turn all safe edits
+/// on and shrink windows and tool-result budgets. The editor still applies every edit after
+/// the provider cache boundary only.
+pub fn squeeze(cfg: btk.proxy.editor.EditConfig) -> btk.proxy.editor.EditConfig {
+    let out = cfg
+    out.prune = true
+    out.dedupe = true
+    out.cap = true
+    if out.window_messages > 4u64 {
+        out.window_messages = 4u64
+    }
+    if out.window_messages == 0u64 {
+        out.window_messages = 2u64
+    }
+    if out.max_tool_result_bytes > 1024u64 || out.max_tool_result_bytes == 0u64 {
+        out.max_tool_result_bytes = 1024u64
+    }
+    if out.trim_head_bytes > 256u64 {
+        out.trim_head_bytes = 256u64
+    }
+    if out.trim_tail_bytes > 128u64 {
+        out.trim_tail_bytes = 128u64
+    }
+    out.cache_breakpoints = true
+    out.shape_tool_results = true
+    out
+}
+
+/// Whether an event timestamp falls inside the rolling budget window (0 = whole session).
+pub fn in_window(ts: i64, now: i64, window_secs: u64) -> bool {
+    if window_secs == 0u64 {
+        return true
+    }
+    ts >= now - window_secs.to_i64()
+}

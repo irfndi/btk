@@ -106,6 +106,52 @@ max_output_bytes = 65536
 set); `--budget` overrides it, `0` disables the cap, and values below 256 are raised to 256 so
 the truncation marker and recall pointer always fit.
 
+`[proxy]` configures the local gateway. Unknown keys and malformed TOML fall back to defaults, so
+the gateway always starts:
+
+```toml
+[proxy]
+port = 8787                       # loopback listener port
+anthropic_upstream = "https://api.anthropic.com"
+openai_upstream = "https://api.openai.com"   # any OpenAI-compatible base (OpenRouter, Ollama, vLLM, ...)
+budget = 0                        # per-session token limit, 0 = unlimited
+budget_window_secs = 0            # rolling window in seconds, 0 = whole session
+budget_warn_pct = 80              # percent of either limit that tightens pruning
+budget_cost_micros = 0            # per-session cost limit in micro-dollars, 0 = unlimited
+input_price_micros_per_mtok = 0   # micro-dollars per million input tokens
+output_price_micros_per_mtok = 0  # micro-dollars per million output tokens
+
+[proxy.upstreams.openrouter]      # named provider, selected by [proxy.routes]
+kind = "openai-compatible"        # anthropic | openai | openai-compatible
+base_url = "https://openrouter.ai/api"
+model = "openai/gpt-4o-mini"      # optional model rewrite for requests routed here
+
+[proxy.upstreams.ollama]
+kind = "openai"
+base_url = "http://127.0.0.1:11434/v1"
+
+[proxy.routes]                    # requested model -> upstream (string or inline table)
+"claude-haiku-4-5" = "openrouter"
+"heavy-reads" = { upstream = "ollama", model = "llama3.1" }
+
+[proxy.profiles.cheap]            # [proxy.profiles.<name>] overrides any key above
+budget = 50000
+```
+
+Budget policy: at `budget_warn_pct` of either limit the gateway tightens pruning on the same
+cache-safe editor path (`window_messages <= 4`, `max_tool_result_bytes <= 1024`, all safe edits
+on) and keeps forwarding. At the hard token or cost limit it refuses the request with a clear
+`429` naming the session, limit, used amount and window, and records the refusal in the ledger.
+`btk proxy --status` prints the active budget line (`budget token_limit=... cost_limit=... window=...`)
+and one `budget <session> used_tokens=... used_cost_micros=... state=ok|warn-squeeze|over-refuse`
+line per session, computed from ledger usage events within the window.
+
+Model routing is fail-open: an unknown model, a missing upstream, a provider kind that does not
+match the request API, or any parse failure forwards the original body to the default upstream.
+Where a harness exposes a native request hook (`gemini-cli` `BeforeModel`, or the generic
+`model.request`/`beforeModel` command bridge), `btk hook` runs payloads through the same
+cache-safe editor and records a `proxy.hook_edit` ledger row; `AfterModel` stays passthrough.
+
 Paths:
 
 | Setting | Default | With `BTK_HOME=/x` |

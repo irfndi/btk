@@ -1,11 +1,38 @@
 namespace btk.proxy.config
 
+/// A named upstream endpoint. `kind` is `anthropic`, `openai`, or `openai-compatible`
+/// (OpenRouter, Ollama, vLLM, LM Studio, ...). `model`, when set, is the model name written
+/// into requests routed here.
+@derive(Eq, Show)
+pub struct Upstream {
+    pub name: str = "",
+    pub kind: str = "openai",
+    pub base_url: str = "",
+    pub model: str = "",
+}
+
+/// One row of the model routing table: a requested model name maps to a configured upstream
+/// and optionally to a different model name (for example a cheaper model on heavy reads).
+@derive(Eq, Show)
+pub struct ModelRoute {
+    pub model: str = "",
+    pub upstream: str = "",
+    pub target_model: str = "",
+}
+
 @derive(Eq, Show)
 pub struct ProxyConfig {
     pub port: u16 = 8787u16,
     pub anthropic_upstream: str = "https://api.anthropic.com",
     pub openai_upstream: str = "https://api.openai.com",
     pub budget: u64 = 0u64,
+    pub budget_window_secs: u64 = 0u64,
+    pub budget_warn_pct: u64 = 80u64,
+    pub budget_cost_micros: u64 = 0u64,
+    pub input_price_micros_per_mtok: u64 = 0u64,
+    pub output_price_micros_per_mtok: u64 = 0u64,
+    pub upstreams: Vec<Upstream> = Vec.new(),
+    pub routes: Vec<ModelRoute> = Vec.new(),
     pub edit: btk.proxy.editor.EditConfig = btk.proxy.editor.EditConfig {},
 }
 
@@ -34,11 +61,98 @@ fn get_str(t: toml.Value, key: str, fallback: str) -> str {
     }
 }
 
+fn parse_upstreams(t: toml.Value) -> Vec<Upstream> {
+    let out: Vec<Upstream> = Vec.new()
+    match t {
+        toml.Value.Table { entries } => {
+            for e in entries {
+                let base = get_str(e.value.clone(), "base_url", "")
+                if base.len() == 0u64 {
+                    continue
+                }
+                out.push(Upstream {
+                    name: e.key.clone(),
+                    kind: get_str(e.value.clone(), "kind", "openai"),
+                    base_url: base,
+                    model: get_str(e.value.clone(), "model", ""),
+                })
+            }
+        },
+        _ => (),
+    }
+    out
+}
+
+fn parse_routes(t: toml.Value) -> Vec<ModelRoute> {
+    let out: Vec<ModelRoute> = Vec.new()
+    match t {
+        toml.Value.Table { entries } => {
+            for e in entries {
+                match e.value.clone() {
+                    toml.Value.Str { v } => {
+                        out.push(ModelRoute {
+                            model: e.key.clone(),
+                            upstream: v.trim().clone(),
+                            target_model: "".clone(),
+                        })
+                    },
+                    toml.Value.Table { .. } => {
+                        let upstream = get_str(e.value.clone(), "upstream", "")
+                        if upstream.len() > 0u64 {
+                            out.push(ModelRoute {
+                                model: e.key.clone(),
+                                upstream: upstream,
+                                target_model: get_str(e.value.clone(), "model", ""),
+                            })
+                        }
+                    },
+                    _ => (),
+                }
+            }
+        },
+        _ => (),
+    }
+    out
+}
+
+fn upsert_upstream(mut dst: Vec<Upstream>, item: Upstream) {
+    let replaced = false
+    for i in 0..dst.len() {
+        if dst[i].name == item.name {
+            dst[i] = item.clone()
+            replaced = true
+            break
+        }
+    }
+    if !replaced {
+        dst.push(item.clone())
+    }
+}
+
+fn upsert_route(mut dst: Vec<ModelRoute>, item: ModelRoute) {
+    let replaced = false
+    for i in 0..dst.len() {
+        if dst[i].model == item.model {
+            dst[i] = item.clone()
+            replaced = true
+            break
+        }
+    }
+    if !replaced {
+        dst.push(item.clone())
+    }
+}
+
 fn apply_table(move c: ProxyConfig, t: toml.Value) -> ProxyConfig {
     c.port = get_u64(t, "port", c.port.to_u64()).to_u16()
     c.anthropic_upstream = get_str(t, "anthropic_upstream", c.anthropic_upstream)
     c.openai_upstream = get_str(t, "openai_upstream", c.openai_upstream)
     c.budget = get_u64(t, "budget", c.budget)
+    c.budget_window_secs = get_u64(t, "budget_window_secs", c.budget_window_secs)
+    c.budget_warn_pct = get_u64(t, "budget_warn_pct", c.budget_warn_pct)
+    c.budget_cost_micros = get_u64(t, "budget_cost_micros", c.budget_cost_micros)
+    c.input_price_micros_per_mtok = get_u64(t, "input_price_micros_per_mtok", c.input_price_micros_per_mtok)
+    c.output_price_micros_per_mtok = get_u64(t, "output_price_micros_per_mtok", c.output_price_micros_per_mtok)
     c.edit.enabled = get_bool(t, "enabled", c.edit.enabled)
     c.edit.prune = get_bool(t, "prune", c.edit.prune)
     c.edit.dedupe = get_bool(t, "dedupe", c.edit.dedupe)
@@ -51,11 +165,28 @@ fn apply_table(move c: ProxyConfig, t: toml.Value) -> ProxyConfig {
     c.edit.cache_breakpoints = get_bool(t, "cache_breakpoints", c.edit.cache_breakpoints)
     c.edit.max_cache_breakpoints = get_u64(t, "max_cache_breakpoints", c.edit.max_cache_breakpoints)
     c.edit.shape_tool_results = get_bool(t, "shape_tool_results", c.edit.shape_tool_results)
+    match t.get_table("upstreams") {
+        .Some(u) => {
+            for item in parse_upstreams(u) {
+                upsert_upstream(mut c.upstreams, item)
+            }
+        },
+        .None => (),
+    }
+    match t.get_table("routes") {
+        .Some(r) => {
+            for item in parse_routes(r) {
+                upsert_route(mut c.routes, item)
+            }
+        },
+        .None => (),
+    }
     c
 }
 
-/// Load `[proxy]` and `[proxy.profiles.<name>]` from the shared BTK config file. Missing files,
-/// malformed TOML and unknown keys all fall back to defaults so the gateway always starts.
+/// Load `[proxy]`, `[proxy.upstreams.<name>]`, `[proxy.routes]` and
+/// `[proxy.profiles.<name>]` from the shared BTK config file. Missing files, malformed TOML
+/// and unknown keys all fall back to defaults so the gateway always starts.
 pub fn load(path: str, profile: str) -> ProxyConfig needs { std.sys.Fs } {
     let c = defaults()
     let present = std.sys.Fs.exists(path) catch { _ => false }
@@ -85,4 +216,45 @@ fn base_has_profiles(root: toml.Value) -> Option<toml.Value> {
         .Some(p) => p.get_table("profiles"),
         .None => .None,
     }
+}
+
+/// Resolve a provider name to an upstream: built-in names `anthropic` and `openai` (with
+/// `openai-compatible` / `openai_compatible` aliases) first, then any configured
+/// `[proxy.upstreams.<name>]` entry. Later entries override earlier ones.
+pub fn find_upstream(cfg: ProxyConfig, name: str) -> Option<Upstream> {
+    if name == "anthropic" {
+        return .Some(Upstream {
+            name: "anthropic".clone(),
+            kind: "anthropic".clone(),
+            base_url: cfg.anthropic_upstream.clone(),
+            model: "".clone(),
+        })
+    }
+    if name == "openai" || name == "openai-compatible" || name == "openai_compatible" {
+        return .Some(Upstream {
+            name: name.clone(),
+            kind: "openai".clone(),
+            base_url: cfg.openai_upstream.clone(),
+            model: "".clone(),
+        })
+    }
+    let found: Option<Upstream> = .None
+    for u in cfg.upstreams {
+        if u.name == name {
+            found = .Some(u.clone())
+        }
+    }
+    found
+}
+
+/// Look up the route for a requested model name. Unknown models return `None` so the caller
+/// keeps the original upstream and request body (fail-open).
+pub fn find_route(cfg: ProxyConfig, model: str) -> Option<ModelRoute> {
+    let found: Option<ModelRoute> = .None
+    for r in cfg.routes {
+        if r.model == model {
+            found = .Some(r.clone())
+        }
+    }
+    found
 }
