@@ -1,0 +1,58 @@
+namespace btk.report.render
+
+@derive(Eq, Show, std.Json)
+pub struct IssuePayload {
+    pub title: str,
+    pub body: str,
+    pub labels: Vec<str>,
+}
+
+fn one_line(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for line in s.lines() {
+        let t = line.trim()
+        if t.len() > 0u64 {
+            if !out.is_empty() {
+                out.push_byte(32u8)
+            }
+            out.push_str(t)
+        }
+    }
+    try { out.to_str()? } catch { _ => s.clone() }
+}
+
+fn environment(home: str) -> str {
+    let os = match std.os.target() {
+        std.os.Os.Linux => "linux",
+        std.os.Os.MacOs => "macos",
+        std.os.Os.Windows => "windows",
+        std.os.Os.Wasm => "wasm",
+    }
+    let arch = match std.os.host_cpu() {
+        std.os.CpuArch.X86_64 => "x86_64",
+        std.os.CpuArch.Aarch64 => "aarch64",
+    }
+    btk.core.redact.text_with("$os $arch", home)
+}
+
+/// The issue title: one line, bounded, already redacted by `failure.collect`.
+pub fn title(f: btk.report.failure.Failure) -> str {
+    let base = "btk report: ${f.kind} on ${f.route}"
+    let flat = one_line(base)
+    btk.report.failure.clip(flat, 120u64)
+}
+
+/// The issue body template: fingerprint, version, environment, harness and redacted excerpt.
+pub fn body(f: btk.report.failure.Failure, fingerprint: str, version: str, home: str) -> str {
+    let env_line = environment(home)
+    let text = "### BTK defect report\n\n- fingerprint: `$fingerprint`\n- version: $version\n- environment: $env_line\n- harness: ${f.harness}\n- route: `${f.route}`\n- kind: `${f.kind}`\n\n#### Redacted excerpt\n\n~~~\n${f.excerpt}\n~~~\n\nFiled by `btk report` (opt-in). Secrets, e-mail addresses and home paths were redacted before upload.\n"
+    btk.core.redact.text_with(text, home)
+}
+
+pub fn payload(f: btk.report.failure.Failure, fingerprint: str, version: str, labels: Vec<str>, home: str) -> IssuePayload {
+    IssuePayload {
+        title: title(f),
+        body: body(f, fingerprint, version, home),
+        labels: labels.clone(),
+    }
+}

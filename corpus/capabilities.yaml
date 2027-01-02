@@ -5193,7 +5193,7 @@ capabilities:
   evidence:
   - integration
   - lean
-  status: planned
+  status: implemented
   harness_support: {}
   harness_independent: true
 - id: report.redaction
@@ -5202,7 +5202,7 @@ capabilities:
   evidence:
   - fuzz
   - integration
-  status: planned
+  status: implemented
   harness_support: {}
   harness_independent: true
 - id: report.opt_in_ratelimit
@@ -5211,7 +5211,7 @@ capabilities:
   evidence:
   - e2e
   - tla
-  status: planned
+  status: implemented
   harness_support: {}
   harness_independent: true
 - id: report.upstream_issue
@@ -5220,7 +5220,7 @@ capabilities:
   evidence:
   - e2e
   - tla
-  status: planned
+  status: implemented
   harness_support: {}
   harness_independent: true
 - id: install.script
