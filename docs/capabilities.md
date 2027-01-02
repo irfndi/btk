@@ -2,7 +2,7 @@
 
 > Generated 2027-01-02 from `corpus/capabilities.yaml` by `btk corpus docs`. Do not edit by hand.
 
-Totals: 79 capabilities — 59 implemented, 12 in-progress, 8 planned.
+Totals: 79 capabilities — 59 implemented, 13 in-progress, 7 planned.
 
 Every implemented capability must name at least one evidence artefact; `btk corpus coverage` and CI enforce it. The harness × capability matrix is in [`compatibility-matrix.md`](compatibility-matrix.md).
 
@@ -18,7 +18,7 @@ Every implemented capability must name at least one evidence artefact; `btk corp
 | `exec.generic.cap` | implemented | Unfiltered commands get a fail-safe cap/dedupe/group pass that never prints more than the raw output. | e2e, fuzz, lean | `src/exec/shape.blood`, `verify/lean/BTK/Shaping.lean#shape_budget`, `src/exec_tests.blood`, `src/fuzz_tests.blood`, `src/exec_packs_tests.blood` |
 | `exec.output_transform` | implemented | Non-shell tool results (Read/Grep/MCP) are shaped where a harness can rewrite tool output. | integration, e2e, fuzz | `src/hooks/hooks.blood`, `src/adapters_tests.blood`, `tests/fixtures/replay/claude_post_tool_use.json` |
 | `exec.fail_safe` | implemented | Every hook fails open: errors, timeouts or malformed input leave the command untouched; exit code, stderr and signal survive. | fuzz, lean, e2e | `src/exec/shape.blood#fail_open`, `verify/lean/BTK/Shaping.lean#shape_selection`, `src/exec_tests.blood`, `src/adapters_tests.blood`, `tests/fixtures/replay/codex_post_tool_use.json`, `src/exec_e2e_tests.blood`, `src/fuzz_tests.blood` |
-| `exec.lossy_summary` | planned | Opt-in lossy summaries declare what was dropped and how to recover the original. | e2e, fuzz | — |
+| `exec.lossy_summary` | in-progress | Opt-in lossy summaries declare what was dropped and how to recover the original. | e2e, fuzz | `src/exec/shape.blood (SUMMARY_MARKER, summarize_*)`, `src/exec_packs_tests.blood (lossy summary integration + property tests)`, `src/exec_e2e_tests.blood (lossy summaries cut bytes and recall restores the original byte for byte)` |
 | `exec.recall` | in-progress | Retrieve the original command/tool output from a local content-addressed store by id or path with TTL. | integration, e2e | `src/exec/store.blood`, `src/exec.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/replay/exec_pytest.txt` |
 | `exec.bypass` | planned | Run one command unfiltered with `btk bypass`, still counted in the ledger. | integration, e2e | — |
 | `exec.tee` | implemented | Spill the full output to a local artifact and emit only a pointer when output exceeds the cap. | e2e | `src/exec.blood`, `src/exec_e2e_tests.blood`, `src/exec_e2e_tests.blood` |

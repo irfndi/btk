@@ -1,4 +1,5 @@
 name = "git-diff"
 kinds = ["git-diff"]
 max_diff_context = 0
+summary = "git-diff"
 keep_prefixes = ["diff --git ", "@@", "Binary files"]

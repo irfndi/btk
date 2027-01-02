@@ -1203,8 +1203,11 @@ capabilities:
   - e2e
   - fuzz
   evidence_refs:
-  notes: 'No opt-in lossy summariser or dropped-content manifest yet; cuts are declared only through the cap marker and recall pointer.'
-  status: planned
+  - src/exec/shape.blood (SUMMARY_MARKER, summarize_*)
+  - src/exec_packs_tests.blood (lossy summary integration + property tests)
+  - src/exec_e2e_tests.blood (lossy summaries cut bytes and recall restores the original byte for byte)
+  notes: Pack-declared `summary` modes (git-diff, git-log, git-progress, warning-blocks) reduce shaped output behind `[btk] summary:`; the full original is stored and its recall pointer printed. Content-format flags, hard errors and small outputs keep the full text.
+  status: in-progress
   harness_support:
     claude-code:
       support: full

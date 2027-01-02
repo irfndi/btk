@@ -826,3 +826,51 @@ test "e2e: btk exec compresses file listings and search hits end to end" {
         assert kept.stdout.contains("totals/sum.py")
     }
 }
+
+@timeout(ms: 600000)
+test "e2e: lossy summaries cut bytes and recall restores the original byte for byte" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-e2e-summary")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let bin = match exec_test_binary(dir) {
+            .Ok(b) => std.sys.Fs.resolve(b) ?? b,
+            .Err(_) => { assert false; return },
+        }
+        let cases = [
+            ("git diff", "bench/corpus/commands/git/git-diff-multi.txt"),
+            ("git log", "bench/corpus/commands/git/git-log-verbose.txt"),
+            ("git push", "bench/corpus/commands/git/git-push-verbose.txt"),
+            ("cargo build", "bench/corpus/commands/build/cargo-build-warnings.txt"),
+        ]
+        for ci in 0..cases.len() {
+            let (command, name) = cases[ci]
+            let fixture = std.sys.Fs.resolve(name)?
+            let original = std.sys.Fs.read_text(fixture.clone()) ?? ""
+            let out = replay(bin.clone(), dir.clone(), command.clone(), fixture.clone())?
+            assert exit_of(out) == 0u64
+            assert out.stdout.starts_with(btk.exec.shape.SUMMARY_MARKER)
+            assert out.stdout.len() < original.len() / 2u64
+            assert out.stdout.contains("--recall ")
+            let at = out.stdout.find("--recall ") ?? 0u64
+            assert at > 0u64
+            let id = out.stdout[at + 9u64..out.stdout.len()].trim()
+            let (code, recalled, _) = exec_run_shell("BTK_HOME=$dir $bin exec --recall $id")
+            assert code == 0u8
+            assert recalled == original
+        }
+
+        // flags that ask git for a content format are honored: no summary, no recall pointer
+        let fixture = std.sys.Fs.resolve("bench/corpus/commands/git/git-diff-multi.txt")?
+        let (pc, po, _) = exec_run_shell("BTK_HOME=$dir $bin exec --kind git-diff -- sh -c 'cat $fixture' --stat")
+        assert pc == 0u8
+        assert po.contains("diff --git ")
+        assert !po.starts_with(btk.exec.shape.SUMMARY_MARKER)
+        assert !po.contains("--recall ")
+
+        // a short log stays as printed: replacing it with a summary would not pay for its marker
+        let shortlog = replay(bin.clone(), dir.clone(), "git log", std.sys.Fs.resolve("tests/fixtures/git_log.txt")?)?
+        assert !shortlog.stdout.starts_with(btk.exec.shape.SUMMARY_MARKER)
+        assert shortlog.stdout.contains("init")
+    }
+}

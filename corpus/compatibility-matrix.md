@@ -394,7 +394,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `exec.generic.cap` | exec | Unfiltered commands get a fail-safe cap/dedupe/group pass that never prints more than the raw output. | e2e, fuzz, lean | implemented | 24 |
 | `exec.output_transform` | exec | Non-shell tool results (Read/Grep/MCP) are shaped where a harness can rewrite tool output. | integration, e2e, fuzz | implemented | 11 |
 | `exec.fail_safe` | exec | Every hook fails open: errors, timeouts or malformed input leave the command untouched; exit code, stderr and signal survive. | fuzz, lean, e2e | implemented | 24 |
-| `exec.lossy_summary` | exec | Opt-in lossy summaries declare what was dropped and how to recover the original. | e2e, fuzz | planned | 24 |
+| `exec.lossy_summary` | exec | Opt-in lossy summaries declare what was dropped and how to recover the original. | e2e, fuzz | in-progress | 24 |
 | `exec.recall` | exec | Retrieve the original command/tool output from a local content-addressed store by id or path with TTL. | integration, e2e | in-progress | 27 |
 | `exec.bypass` | exec | Run one command unfiltered with `btk bypass`, still counted in the ledger. | integration, e2e | planned | 24 |
 | `exec.tee` | exec | Spill the full output to a local artifact and emit only a pointer when output exceeds the cap. | e2e | implemented | 11 |

@@ -42,8 +42,8 @@ pub fn shape_with_packs(
     for i in 0..packs.len() {
         if btk.exec.packs.matches(packs[i], kind, argv) { active.push(i) }
     }
-    let out = pack_candidate(kind, packs, active, input, budget)
-    if out == input || sealed(out) || pack_candidate(kind, packs, active, out, budget) == out {
+    let out = pack_candidate(kind, packs, active, input, budget, argv)
+    if out == input || sealed(out) || pack_candidate(kind, packs, active, out, budget, argv) == out {
         return out
     }
     if budget < 6u64 { return "" }
@@ -103,7 +103,7 @@ fn severity_level(t: str) -> bool {
 
 fn pack_candidate(
     kind: btk.exec.classify.Kind, packs: Vec<btk.exec.packs.Pack>, active: Vec<u64>,
-    input: str, budget: u64,
+    input: str, budget: u64, argv: [str],
 ) -> str {
     if active.is_empty() { return shape(kind, input, budget) }
     let original = clean_lines(input)
@@ -149,6 +149,15 @@ fn pack_candidate(
         }
     }
     let filtered = filter_with_keeps(kind, lines, keep, true, context ?? 1u64)
+    let mode = summary_mode(packs, active)
+    if !mode.is_empty() {
+        let reduced = if mode == "git-log" {
+            apply_summary(mode, argv, original)
+        } else {
+            apply_summary(mode, argv, filtered.lines)
+        }
+        if reduced is .Some(summary) { return cap(summary, budget) }
+    }
     let collapsed = collapse(filtered.lines)
     let noted = with_note(kind, collapsed, removed + filtered.dropped, true)
     if !collapsed.is_empty() && joined_len(noted) > input.len() && joined_len(collapsed) <= budget {
@@ -1052,6 +1061,309 @@ fn log_noise(l: str) -> bool {
     if t.starts_with("::group::") || t.starts_with("::endgroup::") { return true }
     if (t.starts_with("✓") || t.starts_with("✔")) && t.ends_with(" complete") { return true }
     false
+}
+
+
+// ---------------------------------------------------------------- lossy summaries
+//
+// Opt-out-via-pack lossy reductions for outputs whose full bytes stay recoverable through the
+// recall store. A summary always opens with SUMMARY_MARKER, which is what tells `btk exec` to
+// store the original and print the recall pointer; within the shaped output itself the marker
+// declares that what follows is a reduction, not the command's own text.
+
+pub const SUMMARY_MARKER: str = "[btk] summary: "
+
+fn summary_marker(rest: str) -> str {
+    let s = SUMMARY_MARKER.clone()
+    s.push(rest)
+    s
+}
+
+/// Hard errors at column zero bail out of every summarizer: they are the signal, and a diff or
+/// log that ends in `fatal:` must not collapse into counts. Content lines of a unified diff can
+/// never start at column zero without a `+`/`-`/` ` prefix, so this cannot misfire on one.
+fn hard_error(lines: Vec<str>) -> bool {
+    for i in 0..lines.len() {
+        let l = lines[i]
+        if l.starts_with("fatal:") || l.starts_with("error:") || l.starts_with("error[") { return true }
+    }
+    false
+}
+
+fn any_flag_prefix(argv: [str], exact: [str], prefixes: [str]) -> bool {
+    for i in 0..argv.len() {
+        let a = argv[i]
+        for j in 0..exact.len() {
+            if a == exact[j] { return true }
+        }
+        for j in 0..prefixes.len() {
+            if a.starts_with(prefixes[j]) { return true }
+        }
+    }
+    false
+}
+
+/// Flags with which the user explicitly asked git for a content or alternative-summary format:
+/// honoring the request beats reducing it, same escape hatch tokf documents.
+fn diff_passthrough(argv: [str]) -> bool {
+    any_flag_prefix(argv,
+        ["-p", "--patch", "--stat", "--numstat", "--shortstat", "--raw", "--name-only", "--name-status"],
+        ["-U", "--unified", "--patch"])
+}
+
+fn log_passthrough(argv: [str]) -> bool {
+    any_flag_prefix(argv,
+        ["-p", "--patch", "--oneline", "--graph", "--stat", "--shortstat", "--dirstat", "--name-only", "--name-status", "-L"],
+        ["--format", "--pretty"])
+}
+
+/// The `b/`-side path of a `diff --git a/x b/y` header: where a rename ended up.
+fn diff_path(line: str) -> str {
+    let at = line.rfind(" b/") ?? 0u64
+    if at == 0u64 || at + 3u64 >= line.len() { return line.clone() }
+    line[at + 3u64..line.len()].clone()
+}
+
+/// A multi-file unified diff as per-file insertion/deletion counts, in git's own summary phrasing.
+/// Only lines inside a hunk body count, so the `+++ b/...` / `--- a/...` file headers — which sit
+/// before the first `@@` of their file — never pollute the totals. Fires only when the whole
+/// output is a patch series; anything else keeps the line filter.
+fn summarize_git_diff(lines: Vec<str>) -> Option<Vec<str>> {
+    if lines.is_empty() || !lines[0u64].starts_with("diff --git ") { return .None }
+    if hard_error(lines) { return .None }
+    let paths = Vec.new<str>()
+    let adds = Vec.new<u64>()
+    let dels = Vec.new<u64>()
+    let in_hunk = false
+    for i in 0..lines.len() {
+        let l = lines[i]
+        if l.starts_with("diff --git ") {
+            paths.push(diff_path(l))
+            adds.push(0u64)
+            dels.push(0u64)
+            in_hunk = false
+        } else if l.starts_with("@@") {
+            in_hunk = true
+        } else if in_hunk && !paths.is_empty() {
+            let last = paths.len() - 1u64
+            if l.starts_with("+") {
+                adds[last] = adds[last] + 1u64
+            } else if l.starts_with("-") {
+                dels[last] = dels[last] + 1u64
+            }
+        }
+    }
+    if paths.is_empty() { return .None }
+    if paths.len() < 4u64 && lines.len() <= 100u64 { return .None }
+    let added = 0u64
+    let deleted = 0u64
+    for i in 0..paths.len() {
+        added = added + adds[i]
+        deleted = deleted + dels[i]
+    }
+    let head = "".clone()
+    std.text.push_u64(mut head, paths.len())
+    head.push(" files changed, ")
+    std.text.push_u64(mut head, added)
+    head.push(" insertions(+), ")
+    std.text.push_u64(mut head, deleted)
+    head.push(" deletions(-)")
+    let out = Vec.new<str>()
+    out.push(summary_marker(head))
+    for i in 0..paths.len() {
+        let row = paths[i].clone()
+        row.push(" | +")
+        std.text.push_u64(mut row, adds[i])
+        row.push(" -")
+        std.text.push_u64(mut row, dels[i])
+        out.push(row)
+    }
+    .Some(out)
+}
+
+fn hexish(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8)
+        if !ok { return false }
+    }
+    true
+}
+
+/// The default `git log` as `<short-sha> <subject>` per commit, capped at 20 — the reduction
+/// tokf ships — while merge/backfill structure it cannot parse keeps the line filter instead.
+fn summarize_git_log(lines: Vec<str>) -> Option<Vec<str>> {
+    if lines.is_empty() || !lines[0u64].starts_with("commit ") { return .None }
+    if hard_error(lines) { return .None }
+    let rows = Vec.new<str>()
+    let total = 0u64
+    let i = 0u64
+    while i < lines.len() {
+        let l = lines[i]
+        if l.starts_with("commit ") {
+            total = total + 1u64
+            if rows.len() < 20u64 {
+                let rest = l[7u64..l.len()]
+                let end = rest.find(" ") ?? rest.len()
+                let sha = rest[0u64..std.num.min(end, 8u64)].clone()
+                let subject = "".clone()
+                let j = i + 1u64
+                while j < lines.len() && !lines[j].starts_with("commit ") {
+                    let t = lines[j]
+                    if subject.is_empty() && t.starts_with("    ") && !t.trim().is_empty() {
+                        subject = t.trim().clone()
+                    }
+                    j = j + 1u64
+                }
+                if !hexish(sha) { return .None }
+                let row = sha.clone()
+                row.push(" ")
+                row.push(subject)
+                rows.push(row)
+            }
+        }
+        i = i + 1u64
+    }
+    if rows.is_empty() || lines.len() <= 20u64 { return .None }
+    let head = "".clone()
+    if total > rows.len() {
+        head.push("first ")
+        std.text.push_u64(mut head, rows.len())
+        head.push(" of ")
+    }
+    std.text.push_u64(mut head, total)
+    if total == 1u64 { head.push(" commit") } else { head.push(" commits") }
+    let out = Vec.new<str>()
+    out.push(summary_marker(head))
+    for i in 0..rows.len() { out.push(rows[i].clone()) }
+    .Some(out)
+}
+
+/// `git push`/`fetch`/`pull` transfer spam collapses to the outcome lines: ref updates, rejections
+/// and any `remote:` content survive; the meters, the byte totals and the tracking-ref chatter go.
+/// Pure filtering, no invention — the marker only says noise was dropped, and only fires when
+/// progress spam was actually present.
+fn summarize_git_progress(lines: Vec<str>) -> Option<Vec<str>> {
+    let saw_spam = false
+    for i in 0..lines.len() {
+        let l = lines[i]
+        if l.contains("% (") || l.starts_with("Enumerating objects:") { saw_spam = true }
+    }
+    if !saw_spam { return .None }
+    let out = Vec.new<str>()
+    let dropped = 0u64
+    for i in 0..lines.len() {
+        let l = lines[i]
+        let t = l.trim()
+        let noise = t.is_empty()
+            || t.starts_with("Enumerating objects:") || t.starts_with("Counting objects:")
+            || t.starts_with("Compressing objects:") || t.starts_with("Writing objects:")
+            || t.starts_with("Delta compression") || t.starts_with("Total ")
+            || t.starts_with("Receiving objects:") || t.starts_with("Resolving deltas:")
+            || t.starts_with("remote: Resolving deltas:") || t.starts_with("remote: Counting objects:")
+            || t.starts_with("remote: Compressing objects:") || t.starts_with("remote: Total ")
+            || t.starts_with("updating local tracking ref") || t.starts_with("To ")
+        if noise {
+            dropped = dropped + 1u64
+        } else {
+            out.push(l.clone())
+        }
+    }
+    if dropped == 0u64 { return .None }
+    let head = "".clone()
+    std.text.push_u64(mut head, dropped)
+    head.push(" transfer noise lines dropped")
+    let final = Vec.new<str>()
+    final.push(summary_marker(head))
+    for i in 0..out.len() { final.push(out[i].clone()) }
+    .Some(final)
+}
+
+/// A cargo excerpt gutter line: decimal line number, then ` |` — part of the block it sits in.
+fn gutter(l: str) -> bool {
+    let i = 0u64
+    while i < l.len() && l.byte(i) >= 48u8 && l.byte(i) <= 57u8 { i += 1u64 }
+    if i == 0u64 || i >= l.len() { return false }
+    l[i..l.len()].starts_with(" |")
+}
+
+/// Cargo-style warning blocks condensed: the first block of each warning kind stays whole (it
+/// carries the excerpt and the fix hint), repeats of the same kind shrink to their header and
+/// `-->` location lines. Errors keep their full blocks either way.
+fn summarize_warning_blocks(lines: Vec<str>) -> Option<Vec<str>> {
+    let blocks = 0u64
+    for i in 0..lines.len() {
+        if lines[i].starts_with("warning:") { blocks = blocks + 1u64 }
+    }
+    if blocks < 2u64 { return .None }
+    let seen = Vec.new<str>()
+    let out = Vec.new<str>()
+    let dropped = 0u64
+    let in_block = false
+    let condensing = false
+    let was_block = false
+    for i in 0..lines.len() {
+        let l = lines[i]
+        if l.starts_with("warning:") {
+            let tick = l.find("`") ?? l.len()
+            let key = l[0u64..tick].clone()
+            in_block = true
+            condensing = seen.contains(key)
+            if !condensing { seen.push(key) }
+            out.push(l.clone())
+        } else if in_block {
+            let t = l.trim()
+            if t.is_empty() {
+                in_block = false
+                dropped = dropped + 1u64
+            } else if !l.starts_with(" ") && !l.starts_with("\t") && !gutter(l) {
+                in_block = false
+                out.push(l.clone())
+            } else if t.starts_with("-->") {
+                out.push(l.clone())
+            } else if condensing {
+                dropped = dropped + 1u64
+            } else {
+                out.push(l.clone())
+            }
+        } else if t_is_blank(l) {
+            dropped = dropped + 1u64
+        } else {
+            out.push(l.clone())
+        }
+    }
+    if dropped == 0u64 { return .None }
+    let head = "".clone()
+    std.text.push_u64(mut head, dropped)
+    head.push(" warning detail lines dropped")
+    let final = Vec.new<str>()
+    final.push(summary_marker(head))
+    for i in 0..out.len() { final.push(out[i].clone()) }
+    .Some(final)
+}
+
+fn t_is_blank(l: str) -> bool {
+    l.trim().is_empty()
+}
+
+/// Run the named summarizer when the command line did not explicitly ask for a content format.
+/// `.Some` output opens with SUMMARY_MARKER and replaces the line filter's answer wholesale.
+fn apply_summary(mode: str, argv: [str], lines: Vec<str>) -> Option<Vec<str>> {
+    match mode {
+        "git-diff" => if diff_passthrough(argv) { .None } else { summarize_git_diff(lines) },
+        "git-log" => if log_passthrough(argv) { .None } else { summarize_git_log(lines) },
+        "git-progress" => summarize_git_progress(lines),
+        "warning-blocks" => summarize_warning_blocks(lines),
+        _ => .None,
+    }
+}
+
+fn summary_mode(packs: Vec<btk.exec.packs.Pack>, active: Vec<u64>) -> str {
+    for i in 0..active.len() {
+        if packs[active[i]].summary is .Some(mode) { return mode.clone() }
+    }
+    ""
 }
 
 // ---------------------------------------------------------------- note + cap

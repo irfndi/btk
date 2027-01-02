@@ -1,0 +1,4 @@
+name = "git"
+kinds = ["git"]
+drop_blank = true
+summary = "git-progress"

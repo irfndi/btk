@@ -55,3 +55,18 @@ keep_contains = ["retrying"]
   several packs specify it, the smallest limit applies, but matching keep
   rules still win. The default Git diff pack sets it to 0. Use `--raw` to
   obtain an applicable patch.
+- `summary` opts a pack into a lossy reduction that replaces the line filter's
+  answer when the output has the shape it understands. Recognized modes:
+  `git-diff` (per-file insertion/deletion counts for multi-file patches),
+  `git-log` (`<short-sha> <subject>` rows, capped at 20), `git-progress`
+  (transfer noise dropped, ref updates kept) and `warning-blocks` (repeated
+  cargo-style warning blocks condensed). A summary opens with
+  `[btk] summary: ` and declares what it dropped; the original output is
+  stored and its recall pointer printed, so nothing is unrecoverable.
+  Summaries never fire on output that does not parse as the expected shape,
+  on output containing a hard error at column zero, or — for the git modes —
+  when argv carries a content-format flag (`--stat`, `-p`, `--format`, ...).
+  Small outputs stay as printed: a handful of commits or a small diff is more
+  readable than its summary. Because a summary replaces keep/drop line rules
+  wholesale when it fires, keep rules are not a way to exempt content from
+  one; override or disable the pack instead.

@@ -1,3 +1,4 @@
 name = "git-log"
 kinds = ["git-log"]
 drop_blank = true
+summary = "git-log"

@@ -258,7 +258,8 @@ fn shape_stdout(
         }
         btk.dedup.apply(session, key, full, shaped)
     }
-    let output = if body == shaped && body != full && body.contains(btk.exec.shape.CAP_MARKER) {
+    let lossy = body.starts_with(btk.exec.shape.SUMMARY_MARKER)
+    let output = if body == shaped && body != full && (body.contains(btk.exec.shape.CAP_MARKER) || lossy) {
         let joined = "$body\n$pointer\n"
         if joined.len() <= budget && joined.len() <= full.len() {
             let _ = btk.exec.store.save(full) ?? ""

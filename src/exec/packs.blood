@@ -19,6 +19,7 @@ pub struct Pack {
     pub drop_dividers: bool,
     pub drop_pytest_passes: bool,
     pub max_diff_context: Option<u64>,
+    pub summary: Option<str>,
 }
 
 fn invalid(path: str, msg: str) -> PackError {
@@ -112,6 +113,20 @@ pub fn parse(text: str, path: str) -> Pack fails { PackError } {
         drop_dividers: flag(root, "drop_dividers", false, path)?,
         drop_pytest_passes: flag(root, "drop_pytest_passes", false, path)?,
         max_diff_context: nonnegative(root, "max_diff_context", path)?,
+        summary: summary_mode(root, path)?,
+    }
+}
+
+fn summary_mode(root: toml.Value, path: str) -> Option<str> fails { PackError } {
+    match root.get("summary") {
+        .None => .None,
+        .Some(toml.Value.Str { v }) => {
+            match v {
+                "git-diff" | "git-log" | "git-progress" | "warning-blocks" => .Some(v.clone()),
+                _ => fail invalid(path, "unknown summary mode '$v'"),
+            }
+        },
+        _ => fail invalid(path, "summary must be a string"),
     }
 }
 
@@ -202,11 +217,18 @@ keep_prefixes = ["On branch ", "HEAD detached", "Changes ", "Untracked files:", 
         ("git-diff.toml", r#"name = "git-diff"
 kinds = ["git-diff"]
 max_diff_context = 0
+summary = "git-diff"
 keep_prefixes = ["diff --git ", "@@", "Binary files"]
 "#),
         ("git-log.toml", r#"name = "git-log"
 kinds = ["git-log"]
 drop_blank = true
+summary = "git-log"
+"#),
+        ("git.toml", r#"name = "git"
+kinds = ["git"]
+drop_blank = true
+summary = "git-progress"
 "#),
         ("test.toml", r#"name = "test"
 kinds = ["test"]
@@ -218,6 +240,7 @@ keep_prefixes = ["test result: FAILED", "Test Files", "Tests  ", "--- FAIL:", "s
         ("build.toml", r#"name = "build"
 kinds = ["build"]
 drop_blank = true
+summary = "warning-blocks"
 drop_prefixes = ["npm notice ", "Building ", "Bundling "]
 keep_contains = ["error TS"]
 "#),
