@@ -1,15 +1,16 @@
 name: release
 
-# Pushing a `v*` tag builds every supported target natively, verifies the binaries, creates the
-# GitHub release with the binaries, SHA256SUMS, corpus and skill, and runs the installer smoke
-# test. `workflow_dispatch` is a dry run: it builds and verifies the same assets and uploads them
-# as workflow artifacts without touching a release.
+# Pushing a `v*` tag builds every supported target, verifies the binaries, creates the GitHub
+# release with the binaries, SHA256SUMS, corpus and skill, and runs the installer smoke test.
+# `workflow_dispatch` is a dry run: it builds and verifies the same assets and uploads them as
+# workflow artifacts without touching a release.
 #
 # Linux binaries are dynamically linked against glibc and built on matching Ubuntu 24.04 runners.
 # Static musl is not built: the pinned crypto.awslc/tls.awslc packages publish no musl archive.
+# macOS x86_64 is cross-built on Apple silicon because Blood publishes only a macOS arm64 toolchain.
 #
 # Cutting a release (owner only — tag must match `btk version` / `package.blood`, e.g. v0.1.0):
-#   VERSION="$(awk -F'"' '/^version[[:space:]]*=/{print $2; exit}' package.blood)"
+#   VERSION="$(node -p 'require("./package.json").version')"
 #   git tag -a "v$VERSION" -m "btk $VERSION"
 #   git push origin "v$VERSION"
 
@@ -45,14 +46,16 @@ jobs:
             os: linux
             target: linux-arm64
             runner: ubuntu-24.04-arm
+          # Blood publishes only a macOS arm64 toolchain; build both Mach-O architectures on
+          # the same Apple silicon runner and use macos-x64 as a cross target for Intel.
           - asset: btk-macos-arm64
             os: macos
-            target: ""
+            target: macos-arm64
             runner: macos-15
           - asset: btk-macos-x86_64
             os: macos
-            target: ""
-            runner: macos-15-intel
+            target: macos-x64
+            runner: macos-15
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -89,17 +92,41 @@ jobs:
         run: |
           set -eu
           BIN="dist/${{ matrix.asset }}"
-          OUT="$("$BIN" version)"
-          echo "$OUT"
-          case "$OUT" in
-            "btk "*) ;;
-            *) echo "unexpected version output: $OUT" >&2; exit 1 ;;
-          esac
-          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$OUT" != "btk ${GITHUB_REF_NAME#v}" ]; then
-            echo "version output '$OUT' does not match release tag '$GITHUB_REF_NAME'" >&2
-            exit 1
+          RUN_BINARY=1
+          if [ "${{ matrix.asset }}" = "btk-macos-x86_64" ]; then
+            if arch -x86_64 /usr/bin/true >/dev/null 2>&1; then
+              OUT="$(arch -x86_64 "$BIN" version)"
+            else
+              RUN_BINARY=0
+              echo "Rosetta is unavailable; checking the cross-built x86_64 Mach-O without executing it"
+            fi
+          else
+            OUT="$("$BIN" version)"
           fi
-          file "$BIN"
+          if [ "$RUN_BINARY" = 1 ]; then
+            echo "$OUT"
+            case "$OUT" in
+              "btk "*) ;;
+              *) echo "unexpected version output: $OUT" >&2; exit 1 ;;
+            esac
+            if [ "$GITHUB_EVENT_NAME" = push ] && [ "$OUT" != "btk ${GITHUB_REF_NAME#v}" ]; then
+              echo "version output '$OUT' does not match release tag '$GITHUB_REF_NAME'" >&2
+              exit 1
+            fi
+          fi
+          FILE_OUT="$(file "$BIN")"
+          echo "$FILE_OUT"
+          if [ "${{ matrix.asset }}" = "btk-macos-x86_64" ]; then
+            echo "$FILE_OUT" | grep -q 'x86_64' || {
+              echo "macOS x86_64 asset has the wrong Mach-O architecture" >&2
+              exit 1
+            }
+          elif [ "${{ matrix.asset }}" = "btk-macos-arm64" ]; then
+            echo "$FILE_OUT" | grep -q 'arm64' || {
+              echo "macOS arm64 asset has the wrong Mach-O architecture" >&2
+              exit 1
+            }
+          fi
           if [ "${{ matrix.os }}" = "linux" ]; then
             if ! ldd "$BIN" > ldd.txt 2>&1; then
               cat ldd.txt
