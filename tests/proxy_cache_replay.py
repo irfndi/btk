@@ -164,8 +164,12 @@ def protected_prefix(api, request, raw):
     if api == "anthropic":
         marker = b'"cache_control":{"type":"ephemeral"}}'
         return raw[:raw.index(marker) + len(marker)]
-    last = encode(request["messages"][-1])
-    return raw[:raw.rindex(last)]
+    for message in request["messages"]:
+        if message["role"] == "tool" and message["content"]:
+            encoded = encode(message)
+            field = b'"content":'
+            return raw[:raw.index(encoded) + encoded.index(field) + len(field)]
+    return raw
 
 
 def wait_port(port, process):
@@ -208,6 +212,7 @@ def measure(api, port, stub, profile):
     stub.cache = Cache()
     path = "/v1/messages" if api == "anthropic" else "/v1/chat/completions"
     input_tokens = cache_read = invalidations = 0
+    previous_messages = []
     for request in recorded_replay(api):
         raw = encode(request)
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
@@ -226,6 +231,9 @@ def measure(api, port, stub, profile):
             input_tokens += sum(usage[key] for key in (
                 "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
         else:
+            messages = json.loads(stub.received)["messages"]
+            assert messages[:len(previous_messages)] == previous_messages, (api, profile)
+            previous_messages = messages
             cache_read += usage["prompt_tokens_details"]["cached_tokens"]
             input_tokens += usage["prompt_tokens"]
     return dict(total_input_tokens=input_tokens, cache_read_tokens=cache_read,
@@ -250,6 +258,8 @@ def main():
         assert baseline[api]["prefix_invalidations"] == shaped[api]["prefix_invalidations"] == 0
         assert shaped[api]["total_input_tokens"] < baseline[api]["total_input_tokens"]
     assert shaped["anthropic"]["cache_read_tokens"] > baseline["anthropic"]["cache_read_tokens"]
+    assert shaped["openai"]["cache_hit_pct"] >= baseline["openai"]["cache_hit_pct"]
+    assert shaped["openai"]["effective_uncached_tokens"] < baseline["openai"]["effective_uncached_tokens"]
 
 
 if __name__ == "__main__":
