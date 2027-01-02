@@ -1,0 +1,7 @@
+name = "pytest"
+kinds = ["test"]
+commands = [["pytest"], ["py.test"], ["python", "-m", "pytest"], ["python3", "-m", "pytest"]]
+drop_prefixes = ["platform ", "rootdir: ", "configfile: ", "plugins: ", "asyncio: mode=", "collecting ... collected "]
+drop_contains = [" test session starts "]
+drop_pytest_passes = true
+keep_prefixes = ["E ", "> ", "assert ", "Captured "]

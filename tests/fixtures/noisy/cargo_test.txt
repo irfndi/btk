@@ -1,0 +1,81 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.48s
+     Running unittests src/lib.rs (target/debug/deps/workspace-715ffc613eb4e8cb)
+
+running 61 tests
+test checks::parse::with_empty_input ... ok
+test checks::resolve::with_compact_output ... ok
+test checks::load::ignores_unknown_fields ... ok
+test checks::serialize::with_nested_values ... ok
+test checks::validate::preserves_order ... ok
+test checks::normalize::round_trips ... ok
+test checks::snapshot::with_optional_metadata ... ok
+test checks::merge::with_unicode_paths ... ok
+test checks::compute::with_empty_input ... ok
+test checks::compare::with_compact_output ... ok
+test checks::format::ignores_unknown_fields ... ok
+test checks::convert::with_nested_values ... ok
+test checks::read::preserves_order ... ok
+test checks::write::round_trips ... ok
+test checks::render::with_optional_metadata ... ok
+test checks::query::with_unicode_paths ... ok
+test checks::prepare::with_empty_input ... ok
+test checks::refresh::with_compact_output ... ok
+test checks::inspect::ignores_unknown_fields ... ok
+test checks::scan::with_nested_values ... ok
+test checks::restore::preserves_order ... ok
+test checks::verify::round_trips ... ok
+test checks::collect::with_optional_metadata ... ok
+test checks::remove::with_unicode_paths ... ok
+test checks::update::with_empty_input ... ok
+test checks::cache::with_compact_output ... ok
+test checks::index::ignores_unknown_fields ... ok
+test checks::encode::with_nested_values ... ok
+test checks::decode::preserves_order ... ok
+test checks::dispatch::round_trips ... ok
+test checks::list::with_optional_metadata ... ok
+test checks::report::with_unicode_paths ... ok
+test checks::parse::with_nested_values ... ok
+test checks::resolve::preserves_order ... ok
+test checks::load::round_trips ... ok
+test checks::serialize::with_optional_metadata ... ok
+test checks::validate::with_unicode_paths ... ok
+test checks::normalize::with_empty_input ... ok
+test checks::snapshot::with_compact_output ... ok
+test checks::merge::ignores_unknown_fields ... ok
+test checks::compute::with_nested_values ... ok
+test checks::compare::preserves_order ... ok
+test checks::format::round_trips ... ok
+test checks::convert::with_optional_metadata ... ok
+test checks::read::with_unicode_paths ... ok
+test checks::write::with_empty_input ... ok
+test checks::render::with_compact_output ... ok
+test checks::query::ignores_unknown_fields ... ok
+test checks::prepare::with_nested_values ... ok
+test checks::refresh::preserves_order ... ok
+test checks::inspect::round_trips ... ok
+test checks::scan::with_optional_metadata ... ok
+test checks::restore::with_unicode_paths ... ok
+test checks::verify::with_empty_input ... ok
+test checks::collect::with_compact_output ... ok
+test checks::remove::ignores_unknown_fields ... ok
+test checks::update::with_nested_values ... ok
+test checks::cache::preserves_order ... ok
+test checks::index::round_trips ... ok
+test checks::encode::with_optional_metadata ... ok
+test checks::restore::preserves_expiry ... FAILED
+
+failures:
+
+---- checks::restore::preserves_expiry stdout ----
+
+thread 'checks::restore::preserves_expiry' panicked at src/cache.rs:128:9:
+assertion `left == right` failed
+  left: Some(3600)
+ right: Some(1800)
+
+failures:
+    checks::restore::preserves_expiry
+
+test result: FAILED. 60 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+error: test failed, to rerun pass `--lib`

@@ -1,0 +1,21 @@
+  eslint:eslint Lint vite/index.js +0ms
+  eslint:eslint Lint typescript/index.js +1ms
+  eslint:eslint Lint vitest/index.js +2ms
+  eslint:eslint Lint eslint/index.js +3ms
+  eslint:eslint Lint resolve/index.js +4ms
+  eslint:eslint Lint picomatch/index.js +5ms
+  eslint:eslint Lint rollup/index.js +6ms
+  eslint:eslint Lint acorn/index.js +7ms
+  eslint:eslint Lint undici-types/index.js +0ms
+  eslint:eslint Lint chokidar/index.js +1ms
+  eslint:eslint Lint form-data/index.js +2ms
+  eslint:eslint Lint esbuild/index.js +3ms
+
+/workspace/reporting/src/cache.ts
+  17:9  error    'cacheKey' is assigned a value but never used  @typescript-eslint/no-unused-vars
+  25:7  warning  Unexpected console statement                  no-console
+
+/workspace/reporting/src/report.ts
+  15:3  error  Expected an assignment or function call and instead saw an expression  no-unused-expressions
+
+✖ 3 problems (2 errors, 1 warning)

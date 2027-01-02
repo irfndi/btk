@@ -1,0 +1,55 @@
+    Updating crates.io index
+     Locking 29 packages to latest Rust 1.86.0 compatible versions
+  Downloaded serde_core v1.0.219
+  Downloaded proc-macro2 v1.0.95
+  Downloaded quote v1.0.40
+  Downloaded syn v2.0.101
+  Downloaded unicode-ident v1.0.18
+  Downloaded libc v0.2.172
+  Downloaded cc v1.2.21
+  Downloaded pin-project-lite v0.2.16
+  Downloaded bytes v1.10.1
+  Downloaded futures-core v0.3.31
+  Downloaded socket2 v0.5.9
+  Downloaded mio v1.0.3
+  Downloaded tokio v1.45.0
+   Compiling serde_core v1.0.219
+   Compiling proc-macro2 v1.0.95
+   Compiling quote v1.0.40
+   Compiling syn v2.0.101
+   Compiling unicode-ident v1.0.18
+   Compiling libc v0.2.172
+   Compiling cc v1.2.21
+   Compiling pin-project-lite v0.2.16
+   Compiling bytes v1.10.1
+   Compiling futures-core v0.3.31
+   Compiling socket2 v0.5.9
+   Compiling mio v1.0.3
+   Compiling tokio v1.45.0
+   Compiling http v1.3.1
+   Compiling itertools v0.14.0
+   Compiling tracing-core v0.1.33
+   Compiling tracing v0.1.41
+   Compiling serde v1.0.219
+   Compiling serde_json v1.0.140
+   Compiling form_urlencoded v1.2.1
+   Compiling percent-encoding v2.3.1
+   Compiling url v2.5.4
+   Compiling indexmap v2.9.0
+   Compiling either v1.15.0
+   Compiling hashbrown v0.15.3
+   Compiling anyhow v1.0.98
+   Compiling thiserror v2.0.12
+   Compiling toml v0.8.22
+   Compiling clap_builder v4.5.38
+   Compiling reporting v0.3.2 (/workspace/reporting)
+warning: unused import: `Duration`
+ --> src/cache.rs:7:17
+  |
+7 | use std::time::{Duration, Instant};
+  |                 ^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` on by default
+
+warning: `reporting` (lib) generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 25.31s

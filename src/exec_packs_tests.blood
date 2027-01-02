@@ -7,7 +7,8 @@ test "filter packs keep shaping bounded, idempotent and never worse" (seed: u64,
     let starts = if random.pick(2u64) == 0u64 { "progress:" } else { "Compiling " }
     let ends = if random.pick(2u64) == 0u64 { " ... ok" } else { "END" }
     let has = if random.pick(2u64) == 0u64 { "noise" } else { "é" }
-    let rules = "name = 'random'\nkinds = ['$name']\ndrop_blank = $flag\ndrop_prefixes = ['$starts']\ndrop_suffixes = ['$ends']\ndrop_contains = ['$has']\nkeep_contains = ['KEEP']"
+    let context = random.uint_span(0u64, 4u64)
+    let rules = "name = 'random'\nkinds = ['$name']\ndrop_blank = $flag\ndrop_dividers = $flag\nmax_diff_context = $context\ndrop_prefixes = ['$starts']\ndrop_suffixes = ['$ends']\ndrop_contains = ['$has']\nkeep_contains = ['KEEP']"
     let packs = btk.exec.packs.builtins()
     packs.push(btk.exec.packs.parse(rules, "generated.toml")?)
     let fragment = if random.pick(2u64) == 0u64 { random.utf8(1000u64) } else { random.ascii(1000u64) }
@@ -27,6 +28,28 @@ test "filter packs keep shaping bounded, idempotent and never worse" (seed: u64,
     assert btk.exec.shape.shape_with_packs(kind, argv, packs, "", budget).is_empty()
 }
 
+test "filter packs preserve diagnostic and kept diff context while trimming noise" (seed: u64, mut random: std.Tape) {
+    let repeat = random.uint_span(3u64, 12u64)
+    let d = if random.pick(2u64) == 0u64 { "⎯" } else { "-" }
+    let divider = "".clone()
+    for i in 0..repeat { divider.push(d) }
+    let input = "diff --git a/cache b/cache\n@@ -1,4 +1,4 @@\n ordinary context\n requested context\n error: cache unavailable\n-$divider\n+new value\n"
+    let packs = btk.exec.packs.builtins()
+    packs.push(btk.exec.packs.parse("name = 'keep'\nkinds = ['git-diff']\nkeep_contains = ['requested context']", "generated.toml")?)
+    let out = btk.exec.shape.shape_with_packs(.GitDiff, ["git", "diff"], packs, input, 2000u64)
+    assert out.contains(" requested context")
+    assert out.contains(" error: cache unavailable")
+    assert out.contains("-$divider")
+    assert out.contains("+new value")
+    assert !out.contains("ordinary context")
+    let dividers = "$divider\n${divider} detail\ntest result: FAILED\n"
+    let stripped = btk.exec.shape.shape_with_packs(.Test, ["vitest"], packs, dividers, 2000u64)
+    assert stripped.contains("${divider} detail")
+    assert stripped.contains("test result: FAILED")
+    assert !stripped.starts_with("$divider\n")
+    assert !stripped.contains("\n$divider\n")
+}
+
 test "filter packs refuse malformed TOML and malformed rules" (seed: u64, mut random: std.Tape) {
     let tail = random.utf8(400u64)
     let path = "invalid.toml"
@@ -37,6 +60,8 @@ test "filter packs refuse malformed TOML and malformed rules" (seed: u64, mut ra
         "name = 'fixture'\ncommands = [[]]",
         "name = 'fixture'\nkinds = ['test']\ndrop_prefixes = ['noise', true]",
         "name = 'fixture'\nkinds = ['test']\ndrop_contains = ['']",
+        "name = 'fixture'\nkinds = ['test']\ndrop_dividers = 3",
+        "name = 'fixture'\nkinds = ['git-diff']\nmax_diff_context = -1",
     ]
     for i in 0..bad.len() {
         let result: Result<btk.exec.packs.Pack, btk.exec.packs.PackError> = try btk.exec.packs.parse(bad[i], path)

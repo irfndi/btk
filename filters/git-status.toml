@@ -1,5 +1,5 @@
 name = "git-status"
 kinds = ["git-status"]
 drop_blank = true
-drop_prefixes = ['(use "git ']
-keep_prefixes = ["On branch ", "HEAD detached", "Changes ", "Untracked files:", "Unmerged paths:"]
+drop_prefixes = ['(use "git ', "It took ", "it took ", "See 'git help status'"]
+keep_prefixes = ["On branch ", "HEAD detached", "Changes ", "Untracked files:", "Unmerged paths:", "Your branch is ahead", "Your branch is behind"]
