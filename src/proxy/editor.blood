@@ -298,11 +298,19 @@ fn try_breakpoint(body: str, doc: btk.proxy.json.Doc, idx: u32, boundary: u64, m
     true
 }
 
+fn deferred_tool(body: str, doc: btk.proxy.json.Doc, tool: u32) -> bool {
+    if tool == btk.proxy.json.NONE { return false }
+    let Some(value) = btk.proxy.json.field(body, doc, tool, "defer_loading") else { return false }
+    let nd = btk.proxy.json.node(doc, value)
+    body[nd.start..nd.end] == "true"
+}
+
 fn add_breakpoints(body: str, doc: btk.proxy.json.Doc, root: u32, boundary: u64, max_count: u64, mut repls: Vec<Repl>) -> u64 {
     let existing = btk.proxy.json.count_marked(body, doc, root, "cache_control")
     let added = 0u64
     if existing >= max_count { return added }
-    if try_breakpoint(body, doc, last_field_item(body, doc, root, "tools"), boundary, mut repls) {
+    let tool = last_field_item(body, doc, root, "tools")
+    if !deferred_tool(body, doc, tool) && try_breakpoint(body, doc, tool, boundary, mut repls) {
         added += 1u64
     }
     if added < max_count - existing {

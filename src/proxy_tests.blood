@@ -134,6 +134,14 @@ test "Anthropic breakpoint injection preserves the original prefix and honors th
     assert result.edited == (expected > 0u64)
 }
 
+test "Anthropic adds no cache breakpoint to a deferred tool" {
+    let body = "{\"tools\":[{\"name\":\"search\",\"defer_loading\":true}],\"system\":[{\"type\":\"text\",\"text\":\"instructions\"}]}"
+    let result = btk.proxy.editor.edit_request(body, "anthropic", btk.proxy.editor.default_config())
+    assert result.breakpoints_added == 1u64
+    assert result.output.contains("\"defer_loading\":true}")
+    assert result.output.contains("\"text\":\"instructions\",\"cache_control\"")
+}
+
 test "Anthropic skips breakpoint candidates before the boundary or overlapping edits" {
     let large = proxy_repeat(88u8, 5000u64)
     let body = "{\"tools\":[{\"name\":\"before\"}],\"system\":[{\"cache_control\":{\"type\":\"ephemeral\"}}],\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":\"$large\"}]},{\"role\":\"user\",\"content\":\"next\"}]}"
