@@ -375,6 +375,19 @@ test "codex rollout e2e: real redacted fixture ingests and searches" {
     assert sc2 == 0u8
     assert sout2.contains("01a2d402-2f2e-7411-9796-02b86e01f71e")
 
+    // Nested directory traversal: Codex stores rollouts under sessions/YYYY/MM/DD/rollout-*.jsonl.
+    let nested_root = tmp.join("codex-sessions")?
+    let nested_dir = "$nested_root/2027/01/02"
+    let _mk = run_shell("mkdir -p $nested_dir && cp $fixture $nested_dir/ && printf 'ignore\n' > $nested_dir/README.txt")
+    let home3 = tmp.join("home3")?
+    let (ic3, iout3, _) = run_shell("BTK_HOME=$home3 $bin memory ingest --path $nested_root --harness codex")
+    assert ic3 == 0u8
+    assert iout3.contains("1 file(s)")
+    assert iout3.contains("24 line(s)")
+    let (sc3, sout3, _) = run_shell("BTK_HOME=$home3 $bin memory search git --json")
+    assert sc3 == 0u8
+    assert sout3.contains("git log -n 25 --stat")
+
     let (lc, lout, _) = run_shell("BTK_HOME=$home $bin memory list --limit 50")
     assert lc == 0u8
     assert !lout.contains("sk-codexfixture123")
