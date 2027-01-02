@@ -445,7 +445,7 @@ fn parse_u64_arg(value: str) -> Option<u64> {
 }
 
 /// CLI entry point registered in src/cli.blood as one arm.
-pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } {
+pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls } {
     let paths = btk.core.paths.resolve()
     let profile = "".clone()
     let port_override: Option<u64> = .None
@@ -537,7 +537,6 @@ pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sy
         http.PipeLane.Live(pcfg),
         http.DnsLookup,
         std.sys.Dns.Live,
-        tls.Disabled,
         Gateway(cfg),
     } {
         http.serve_exchange(cfg.port, http.ServeOptions {}) catch { _ => return btk.cli.Reply { text: "btk proxy: listen failed\n", code: 1u8 } }

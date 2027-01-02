@@ -38,7 +38,7 @@ pub struct Reply {
 /// `pub fn run(args: [str]) -> Reply` in its own module, where `args` is the whole argument
 /// vector (`args[0]` is the command name). Registering a layer is one line in the match below and
 /// nothing else here changes.
-pub fn route(args: [str]) -> Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } {
+pub fn route(args: [str]) -> Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls } {
     if args.len() == 0u64 {
         return Reply { text: USAGE, code: 0u8 }
     }

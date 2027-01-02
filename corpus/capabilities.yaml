@@ -1607,6 +1607,7 @@ capabilities:
   - e2e
   - lean
   status: implemented
+  notes: HTTPS upstreams use tls.awslc + crypto.awslc; loopback listener remains plain HTTP.
   harness_support:
     claude-code:
       support: full
@@ -1725,6 +1726,7 @@ capabilities:
   - integration
   - e2e
   status: implemented
+  notes: HTTPS upstreams use tls.awslc + crypto.awslc; loopback listener remains plain HTTP.
   harness_support:
     claude-code:
       support: full
