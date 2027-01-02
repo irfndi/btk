@@ -227,6 +227,7 @@ summary = "git-log"
 "#),
         ("git.toml", r#"name = "git"
 kinds = ["git"]
+commands = [["git", "push"], ["git", "fetch"], ["git", "pull"], ["git", "clone"]]
 drop_blank = true
 summary = "git-progress"
 "#),

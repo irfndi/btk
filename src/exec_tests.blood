@@ -198,7 +198,21 @@ test "the command a harness types classifies to the filter that fits it" {
     assert btk.exec.classify.classify(["git", "status"]) == .GitStatus
     assert btk.exec.classify.classify(["git", "diff", "HEAD"]) == .GitDiff
     assert btk.exec.classify.classify(["git", "log", "--oneline"]) == .GitLog
+    assert btk.exec.classify.classify(["git", "log", "--numstat"]) == .GitLogFiles
+    assert btk.exec.classify.classify(["git", "log", "--stat=120"]) == .GitLogFiles
+    assert btk.exec.classify.classify(["git", "log", "--shortstat"]) == .GitLogFiles
+    assert btk.exec.classify.classify(["git", "log", "--name-only"]) == .GitLogFiles
+    assert btk.exec.classify.classify(["git", "log", "--name-status"]) == .GitLogFiles
+    assert btk.exec.classify.classify(["git", "log", "--raw"]) == .GitLogFiles
+    assert btk.exec.classify.classify(["git", "log", "--summary"]) == .GitLogFiles
+    assert btk.exec.classify.classify(["git", "log", "--dirstat"]) == .GitLogFiles
     assert btk.exec.classify.classify(["/usr/bin/git", "status"]) == .GitStatus
+    assert btk.exec.classify.is_git_transfer(["git", "push"])
+    assert btk.exec.classify.is_git_transfer(["/usr/bin/git", "fetch"])
+    assert btk.exec.classify.is_git_transfer(["git", "-C", "repo", "pull"])
+    assert btk.exec.classify.is_git_transfer(["git", "clone", "repo"])
+    assert !btk.exec.classify.is_git_transfer(["git", "grep", "-h", "-e", "coverage"])
+    assert !btk.exec.classify.is_git_transfer(["git", "status"])
     assert btk.exec.classify.classify(["sudo", "env", "A=1", "cargo", "test", "--all"]) == .Test
     assert btk.exec.classify.classify(["cargo", "clippy"]) == .Lint
     assert btk.exec.classify.classify(["cargo", "build", "--release"]) == .Build

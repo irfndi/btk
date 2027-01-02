@@ -1,0 +1,42 @@
+commit dcd375f7251df4058dade908a36a57afbff0b041
+Author: BTK Fixture <fixture@example.invalid>
+Date:   Mon Jan 5 00:00:00 2026 +0000
+
+    change 3
+
+1	1	src/f3.rs
+
+commit b9272e03b609d96a199ea72ca7a2145d2d218a17
+Author: BTK Fixture <fixture@example.invalid>
+Date:   Sun Jan 4 00:00:00 2026 +0000
+
+    change 2
+
+1	1	src/f2.rs
+
+commit 82450591509ca9d0f52f3bd9cfbef611fb1c270d
+Author: BTK Fixture <fixture@example.invalid>
+Date:   Sat Jan 3 00:00:00 2026 +0000
+
+    change 1
+
+1	1	src/f1.rs
+
+commit 15412f3857c74e69814dca99986de4b77d9ffd1d
+Author: BTK Fixture <fixture@example.invalid>
+Date:   Fri Jan 2 00:00:00 2026 +0000
+
+    change 0
+
+1	1	src/f0.rs
+
+commit 392491b40cdc07cc03ca291d7a97a44cb3e8aed3
+Author: BTK Fixture <fixture@example.invalid>
+Date:   Thu Jan 1 00:00:00 2026 +0000
+
+    base
+
+3	0	src/f0.rs
+3	0	src/f1.rs
+3	0	src/f2.rs
+3	0	src/f3.rs

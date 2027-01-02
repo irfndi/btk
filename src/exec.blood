@@ -224,6 +224,27 @@ fn write_stderr(s: str) -> bool needs { std.sys.Stdio } fails { std.sys.IoError 
     true
 }
 
+/// The recovery reference for one shaped answer, or `.None` when it cannot be promised.
+/// The reference is part of the answer's size budget: a smaller body that needs a larger
+/// unrecoverable explanation is not a win. Without `--tee`, the content-addressed save must
+/// succeed before the pointer may be printed; a failed save fails open to a recoverable shape.
+fn recovery_pointer(body: str, full: str, budget: u64, tee: Option<str>) -> Option<str>
+    needs { std.sys.Fs, std.sys.Env } {
+    let id = btk.exec.store.id_of(full)
+    let (pointer, external) = match tee {
+        .Some(path) => (tee_line(path.clone(), full.len()), true),
+        .None => (pointer_line(id.clone(), full.len()), false),
+    }
+    let joined_len = body.len() + pointer.len() + 2u64
+    if joined_len > budget || joined_len > full.len() { return .None }
+    if external { return .Some(pointer) }
+    let saved: Result<str, std.sys.IoError> = try { btk.exec.store.save(full)? }
+    match saved {
+        .Ok(saved) => if saved == id { .Some(pointer) } else { .None },
+        .Err(_) => .None,
+    }
+}
+
 /// Shape the child's stdout, keep the original when anything was cut, and point at it.
 fn shape_stdout(
     argv: Vec<str>,
@@ -236,16 +257,37 @@ fn shape_stdout(
     fails { std.sys.IoError } {
     let kind = btk.exec.classify.classify_with_override(argv, forced)
 
-    let id = btk.exec.store.id_of(full)
-    let pointer = match tee {
-        .Some(path) => tee_line(path.clone(), full.len()),
-        .None => pointer_line(id.clone(), full.len()),
-    }
     let no_cap = budget >= full.len()
-    let reserve = if no_cap { 0u64 } else { pointer.len() + 2u64 }
+    let reserve_probe = match tee {
+        .Some(path) => tee_line(path.clone(), full.len()),
+        .None => pointer_line(btk.exec.store.id_of(full), full.len()),
+    }
+    let reserve = if no_cap { 0u64 } else { reserve_probe.len() + 2u64 }
     let inner = if budget > reserve { budget - reserve } else { 0u64 }
     let packs = btk.exec.packs.load()
     let shaped = btk.exec.shape.fail_open_with_packs(kind, argv, packs, full, inner)
+
+    // A summary is only valid together with its way back to the original bytes. If that pair
+    // does not fit both the byte budget and the never-expand rule — or the store refuses the
+    // save — retry through the same filter pipeline with summaries disabled. A cap with no
+    // working recovery reference likewise fails open to the untouched original.
+    let recovery: Option<str> = .None
+    if shaped != full && (shaped.contains(btk.exec.shape.CAP_MARKER) || shaped.starts_with(btk.exec.shape.SUMMARY_MARKER)) {
+        recovery = recovery_pointer(shaped, full, budget, tee)
+        if recovery.is_none() {
+            if shaped.starts_with(btk.exec.shape.SUMMARY_MARKER) {
+                shaped = btk.exec.shape.fail_open_with_packs_without_summaries(kind, argv, packs, full, inner)
+                recovery = .None
+                if shaped != full && shaped.contains(btk.exec.shape.CAP_MARKER) {
+                    recovery = recovery_pointer(shaped, full, budget, tee)
+                    if recovery.is_none() { shaped = full.clone() }
+                }
+            } else {
+                shaped = full.clone()
+            }
+        }
+    }
+
     let session = std.sys.Env.var("BTK_SESSION") ?? ""
     let body = if session.is_empty() {
         shaped
@@ -258,15 +300,10 @@ fn shape_stdout(
         }
         btk.dedup.apply(session, key, full, shaped)
     }
-    let lossy = body.starts_with(btk.exec.shape.SUMMARY_MARKER)
-    let output = if body == shaped && body != full && (body.contains(btk.exec.shape.CAP_MARKER) || lossy) {
-        let joined = "$body\n$pointer\n"
-        if joined.len() <= budget && joined.len() <= full.len() {
-            let _ = btk.exec.store.save(full) ?? ""
-            joined
-        } else {
-            body
-        }
+    let output = if body == shaped && body != full && recovery is .Some(pointer) {
+        "$body
+$pointer
+"
     } else {
         body
     }
