@@ -298,12 +298,12 @@ fn replay(bin: str, dir: str, command: str, input: str) -> std.sys.Output
     std.sys.Process.run_status(cmd)?
 }
 
-/// Per-test progress lines (`test x ... FAILED`, `x.py::test_y FAILED [100%]`) repeat the
-/// failure block and summary of a completed run, so shaping drops them: they are progress,
-/// not diagnostics.
+/// Per-test FAILED progress lines (`test x ... FAILED`, `x.py::test_y FAILED [100%]`) repeat
+/// the failure block and summary of a completed run, so shaping drops them: they are
+/// progress, not diagnostics. SKIPPED lines stay: their reason appears nowhere else.
 fn progress_redundant(t: str) -> bool {
     if t.starts_with("test ") && t.ends_with("... FAILED") { return true }
-    t.contains("::") && (t.contains(" FAILED ") || t.contains(" SKIPPED ")) && t.ends_with("%]")
+    t.contains("::") && t.contains(" FAILED ") && t.ends_with("%]")
 }
 
 fn assert_signals(kind: btk.exec.classify.Kind, raw: str, out: str) {

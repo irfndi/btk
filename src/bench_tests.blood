@@ -48,6 +48,8 @@ test "benchmark shapes captured cargo failures without dropping diagnostics" {
         assert !mixed.contains("test_dispatch_01 PASSED")
         assert !mixed.contains("test_dispatch.py::test_dispatch_order FAILED")
         assert !mixed.contains("Full output truncated")
+        // SKIPPED progress lines stay: the skip reason appears nowhere else.
+        assert mixed.contains("test_windows_dispatch SKIPPED")
 
         let push = std.sys.Fs.read_text("bench/corpus/commands/git/git-push-verbose.txt")?
         let progress = btk.bench.shape_output("git", push)

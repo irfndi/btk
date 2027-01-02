@@ -83,8 +83,8 @@ fn sealed(input: str) -> bool {
 fn diagnostic(line: str) -> bool {
     let t = std.text.ascii_lower_str(line)
     t.contains("error") || t.contains("fail") || t.contains("fatal") || t.contains("panic")
-        || t.contains("exception") || t.contains("warning") || t.contains("not found")
-        || t.contains("warn:") || t.contains("warn ") || t.starts_with("test result:")
+        || t.contains("exception") || t.contains("warning") || t.contains("critical")
+        || t.contains("warn") || t.contains("not found") || t.starts_with("test result:")
 }
 
 fn pack_candidate(
@@ -108,6 +108,7 @@ fn pack_candidate(
             context = .Some(std.num.min(context ?? limit, limit))
         }
     }
+    let complete = run_completed(original)
     for i in 0..original.len() {
         let line = original[i]
         let trimmed = line.trim()
@@ -115,7 +116,7 @@ fn pack_candidate(
         // an empty test-suite result is one even though it says `failed`) is noise no
         // matter what the diagnostic substring heuristic says; an explicit pack keep
         // rule still wins, as everywhere.
-        let kept = (diagnostic(trimmed) || is_kept(file_rows, i)) && !test_noise_always(line, trimmed, run_completed(original))
+        let kept = (diagnostic(trimmed) || is_kept(file_rows, i)) && !test_noise_always(line, trimmed, complete)
         let drop = false
         for j in 0..active.len() {
             let pack = packs[active[j]]
@@ -537,10 +538,11 @@ fn test_noise_always(l: str, t: str, complete: bool) -> bool {
     // cargo: the result line of a suite that ran nothing at all.
     if t.starts_with("test result: ok. 0 passed; 0 failed;") { return true }
     if !complete { return false }
-    // Per-test progress lines duplicate what the failure block and the summary already
-    // say when the run completes: `test a::b ... FAILED`, `x.py::test_y FAILED [100%]`.
+    // Per-test FAILED progress lines duplicate what the failure block and the summary
+    // already say when the run completes: `test a::b ... FAILED`, `x.py::test_y FAILED
+    // [100%]`. SKIPPED lines stay: their reason (`(not supported on ...)`) is unique.
     if t.starts_with("test ") && t.ends_with("... FAILED") { return true }
-    if t.contains("::") && (t.contains(" FAILED ") || t.contains(" SKIPPED ")) && t.ends_with("%]") { return true }
+    if t.contains("::") && t.contains(" FAILED ") && t.ends_with("%]") { return true }
     false
 }
 
