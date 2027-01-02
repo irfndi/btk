@@ -1,0 +1,153 @@
+[1;34m::group::install toolchain[0m
+[2K[36m⠋[0m install toolchain: waiting for worker
+[2K[36m⠙[0m install toolchain: waiting for worker
+[2K[36m⠹[0m install toolchain: waiting for worker
+[2K[36m⠸[0m install toolchain: waiting for worker
+[2K[36m⠋[0m install toolchain: waiting for worker
+[2K[36m⠙[0m install toolchain: waiting for worker
+[2K[36m⠹[0m install toolchain: waiting for worker
+[2K[36m⠸[0m install toolchain: waiting for worker
+[2K[36m⠋[0m install toolchain: waiting for worker
+[2K[36m⠙[0m install toolchain: waiting for worker
+[2K[36m⠹[0m install toolchain: waiting for worker
+[2K[36m⠸[0m install toolchain: waiting for worker
+[2K[36m⠋[0m install toolchain: waiting for worker
+[2K[36m⠙[0m install toolchain: waiting for worker
+[2K[36m⠹[0m install toolchain: waiting for worker
+[2K[36m⠸[0m install toolchain: waiting for worker
+[32m✓ install toolchain complete[0m
+::endgroup::
+[1;34m::group::restore dependency cache[0m
+[2K[36m⠋[0m restore dependency cache: waiting for worker
+[2K[36m⠙[0m restore dependency cache: waiting for worker
+[2K[36m⠹[0m restore dependency cache: waiting for worker
+[2K[36m⠸[0m restore dependency cache: waiting for worker
+[2K[36m⠋[0m restore dependency cache: waiting for worker
+[2K[36m⠙[0m restore dependency cache: waiting for worker
+[2K[36m⠹[0m restore dependency cache: waiting for worker
+[2K[36m⠸[0m restore dependency cache: waiting for worker
+[2K[36m⠋[0m restore dependency cache: waiting for worker
+[2K[36m⠙[0m restore dependency cache: waiting for worker
+[2K[36m⠹[0m restore dependency cache: waiting for worker
+[2K[36m⠸[0m restore dependency cache: waiting for worker
+[2K[36m⠋[0m restore dependency cache: waiting for worker
+[2K[36m⠙[0m restore dependency cache: waiting for worker
+[2K[36m⠹[0m restore dependency cache: waiting for worker
+[2K[36m⠸[0m restore dependency cache: waiting for worker
+[32m✓ restore dependency cache complete[0m
+::endgroup::
+[1;34m::group::check formatting[0m
+[2K[36m⠋[0m check formatting: waiting for worker
+[2K[36m⠙[0m check formatting: waiting for worker
+[2K[36m⠹[0m check formatting: waiting for worker
+[2K[36m⠸[0m check formatting: waiting for worker
+[2K[36m⠋[0m check formatting: waiting for worker
+[2K[36m⠙[0m check formatting: waiting for worker
+[2K[36m⠹[0m check formatting: waiting for worker
+[2K[36m⠸[0m check formatting: waiting for worker
+[2K[36m⠋[0m check formatting: waiting for worker
+[2K[36m⠙[0m check formatting: waiting for worker
+[2K[36m⠹[0m check formatting: waiting for worker
+[2K[36m⠸[0m check formatting: waiting for worker
+[2K[36m⠋[0m check formatting: waiting for worker
+[2K[36m⠙[0m check formatting: waiting for worker
+[2K[36m⠹[0m check formatting: waiting for worker
+[2K[36m⠸[0m check formatting: waiting for worker
+[32m✓ check formatting complete[0m
+::endgroup::
+[1;34m::group::typecheck modules[0m
+[2K[36m⠋[0m typecheck modules: waiting for worker
+[2K[36m⠙[0m typecheck modules: waiting for worker
+[2K[36m⠹[0m typecheck modules: waiting for worker
+[2K[36m⠸[0m typecheck modules: waiting for worker
+[2K[36m⠋[0m typecheck modules: waiting for worker
+[2K[36m⠙[0m typecheck modules: waiting for worker
+[2K[36m⠹[0m typecheck modules: waiting for worker
+[2K[36m⠸[0m typecheck modules: waiting for worker
+[2K[36m⠋[0m typecheck modules: waiting for worker
+[2K[36m⠙[0m typecheck modules: waiting for worker
+[2K[36m⠹[0m typecheck modules: waiting for worker
+[2K[36m⠸[0m typecheck modules: waiting for worker
+[2K[36m⠋[0m typecheck modules: waiting for worker
+[2K[36m⠙[0m typecheck modules: waiting for worker
+[2K[36m⠹[0m typecheck modules: waiting for worker
+[2K[36m⠸[0m typecheck modules: waiting for worker
+[32m✓ typecheck modules complete[0m
+::endgroup::
+[1;34m::group::compile native binary[0m
+[2K[36m⠋[0m compile native binary: waiting for worker
+[2K[36m⠙[0m compile native binary: waiting for worker
+[2K[36m⠹[0m compile native binary: waiting for worker
+[2K[36m⠸[0m compile native binary: waiting for worker
+[2K[36m⠋[0m compile native binary: waiting for worker
+[2K[36m⠙[0m compile native binary: waiting for worker
+[2K[36m⠹[0m compile native binary: waiting for worker
+[2K[36m⠸[0m compile native binary: waiting for worker
+[2K[36m⠋[0m compile native binary: waiting for worker
+[2K[36m⠙[0m compile native binary: waiting for worker
+[2K[36m⠹[0m compile native binary: waiting for worker
+[2K[36m⠸[0m compile native binary: waiting for worker
+[2K[36m⠋[0m compile native binary: waiting for worker
+[2K[36m⠙[0m compile native binary: waiting for worker
+[2K[36m⠹[0m compile native binary: waiting for worker
+[2K[36m⠸[0m compile native binary: waiting for worker
+[32m✓ compile native binary complete[0m
+::endgroup::
+[1;34m::group::run property tests[0m
+[2K[36m⠋[0m run property tests: waiting for worker
+[2K[36m⠙[0m run property tests: waiting for worker
+[2K[36m⠹[0m run property tests: waiting for worker
+[2K[36m⠸[0m run property tests: waiting for worker
+[2K[36m⠋[0m run property tests: waiting for worker
+[2K[36m⠙[0m run property tests: waiting for worker
+[2K[36m⠹[0m run property tests: waiting for worker
+[2K[36m⠸[0m run property tests: waiting for worker
+[2K[36m⠋[0m run property tests: waiting for worker
+[2K[36m⠙[0m run property tests: waiting for worker
+[2K[36m⠹[0m run property tests: waiting for worker
+[2K[36m⠸[0m run property tests: waiting for worker
+[2K[36m⠋[0m run property tests: waiting for worker
+[2K[36m⠙[0m run property tests: waiting for worker
+[2K[36m⠹[0m run property tests: waiting for worker
+[2K[36m⠸[0m run property tests: waiting for worker
+[32m✓ run property tests complete[0m
+::endgroup::
+[1;34m::group::package artifacts[0m
+[2K[36m⠋[0m package artifacts: waiting for worker
+[2K[36m⠙[0m package artifacts: waiting for worker
+[2K[36m⠹[0m package artifacts: waiting for worker
+[2K[36m⠸[0m package artifacts: waiting for worker
+[2K[36m⠋[0m package artifacts: waiting for worker
+[2K[36m⠙[0m package artifacts: waiting for worker
+[2K[36m⠹[0m package artifacts: waiting for worker
+[2K[36m⠸[0m package artifacts: waiting for worker
+[2K[36m⠋[0m package artifacts: waiting for worker
+[2K[36m⠙[0m package artifacts: waiting for worker
+[2K[36m⠹[0m package artifacts: waiting for worker
+[2K[36m⠸[0m package artifacts: waiting for worker
+[2K[36m⠋[0m package artifacts: waiting for worker
+[2K[36m⠙[0m package artifacts: waiting for worker
+[2K[36m⠹[0m package artifacts: waiting for worker
+[2K[36m⠸[0m package artifacts: waiting for worker
+[32m✓ package artifacts complete[0m
+::endgroup::
+[1;34m::group::verify installer[0m
+[2K[36m⠋[0m verify installer: waiting for worker
+[2K[36m⠙[0m verify installer: waiting for worker
+[2K[36m⠹[0m verify installer: waiting for worker
+[2K[36m⠸[0m verify installer: waiting for worker
+[2K[36m⠋[0m verify installer: waiting for worker
+[2K[36m⠙[0m verify installer: waiting for worker
+[2K[36m⠹[0m verify installer: waiting for worker
+[2K[36m⠸[0m verify installer: waiting for worker
+[2K[36m⠋[0m verify installer: waiting for worker
+[2K[36m⠙[0m verify installer: waiting for worker
+[2K[36m⠹[0m verify installer: waiting for worker
+[2K[36m⠸[0m verify installer: waiting for worker
+[2K[36m⠋[0m verify installer: waiting for worker
+[2K[36m⠙[0m verify installer: waiting for worker
+[2K[36m⠹[0m verify installer: waiting for worker
+[2K[36m⠸[0m verify installer: waiting for worker
+[32m✓ verify installer complete[0m
+::endgroup::
+[32mJob succeeded[0m

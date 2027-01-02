@@ -1,5 +1,18 @@
 namespace btk.tests
 
+test "filter pack keep rules take priority over benchmark refinements" {
+    let rules = "name = 'retained'\nkinds = ['git', 'test']\nkeep_contains = ['Writing objects:', 'keep_me']"
+    let packs = Vec.new<btk.exec.packs.Pack>()
+    packs.push(btk.exec.packs.parse(rules, "retained.toml")?)
+    let redraws = "Writing objects: 20% (2/10), 7 MiB | 1.23 MiB/s\rWriting objects: 100% (10/10), 30 MiB | 3.45 MiB/s, done."
+    let git = btk.exec.shape.fail_open_with_packs(.Git, ["git", "push"], packs, redraws, 1000u64)
+    assert git == redraws
+    let raw = "test example::keep_me ... ok\ntest example::unimportant_passing_case_that_can_be_dropped ... ok\n"
+    let shaped = btk.exec.shape.fail_open_with_packs(.Test, ["cargo", "test"], packs, raw, 1000u64)
+    assert shaped.contains("keep_me")
+    assert !shaped.contains("unimportant_passing_case")
+}
+
 test "filter packs keep shaping bounded, idempotent and never worse" (seed: u64, mut random: std.Tape) {
     let kind = draw_kind(mut random)
     let name = btk.exec.classify.name(kind)

@@ -1,0 +1,13 @@
+{
+  "session_id": "gemini-sess-11",
+  "cwd": "/workspace/btk",
+  "hook_event_name": "AfterTool",
+  "tool_name": "run_shell_command",
+  "tool_input": {
+    "command": "git status"
+  },
+  "tool_response": {
+    "stdout": "On branch feature/corpus\nYour branch is up to date with 'origin/feature/corpus'.\n\nChanges not staged for commit:\n  (use \"git add <file>...\" to update what will be committed)\n\tmodified:   src/core/module_00.blood\n\tmodified:   src/core/module_01.blood\n\tmodified:   src/core/module_02.blood\n\tmodified:   src/core/module_03.blood\n\tmodified:   src/core/module_04.blood\n\tmodified:   src/core/module_05.blood\n\tmodified:   src/core/module_06.blood\n\tmodified:   src/core/module_07.blood\n\tmodified:   src/core/module_08.blood\n\tmodified:   src/core/module_09.blood\n\tmodified:   src/core/module_10.blood\n\tmodified:   src/core/module_11.blood\n\tmodified:   src/core/module_12.blood\n\tmodified:   src/core/module_13.blood\n\tmodified:   src/core/module_14.blood\n\tmodified:   src/core/module_15.blood\n\tmodified:   src/core/module_16.blood\n\tmodified:   src/core/module_17.blood\n\tmodified:   src/core/module_18.blood\n\tmodified:   src/core/module_19.blood\n\nUntracked files:\n  (use \"git add <file>...\" to include in what will be committed)\n\ttests/fixtures/replay/exec_git_status.txt\n\nno changes added to commit (use \"git add\" and/or \"git commit -a\")\n",
+    "stderr": ""
+  }
+}

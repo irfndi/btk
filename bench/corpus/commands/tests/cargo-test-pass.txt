@@ -1,0 +1,62 @@
+   Compiling request_queue v0.1.0 (/workspace/sample/rust)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.34s
+     Running unittests src/lib.rs (target/debug/build/request_queue/56a4d8adba5dc4ea/out/request_queue-56a4d8adba5dc4ea)
+
+running 48 tests
+test tests::dispatch_queue_00 ... ok
+test tests::dispatch_queue_01 ... ok
+test tests::dispatch_queue_02 ... ok
+test tests::dispatch_queue_03 ... ok
+test tests::dispatch_queue_04 ... ok
+test tests::dispatch_queue_05 ... ok
+test tests::dispatch_queue_06 ... ok
+test tests::dispatch_queue_07 ... ok
+test tests::dispatch_queue_08 ... ok
+test tests::dispatch_queue_09 ... ok
+test tests::dispatch_queue_10 ... ok
+test tests::dispatch_queue_11 ... ok
+test tests::dispatch_queue_12 ... ok
+test tests::dispatch_queue_13 ... ok
+test tests::dispatch_queue_14 ... ok
+test tests::dispatch_queue_15 ... ok
+test tests::dispatch_queue_16 ... ok
+test tests::dispatch_queue_17 ... ok
+test tests::dispatch_queue_18 ... ok
+test tests::dispatch_queue_19 ... ok
+test tests::dispatch_queue_20 ... ok
+test tests::dispatch_queue_21 ... ok
+test tests::dispatch_queue_22 ... ok
+test tests::dispatch_queue_23 ... ok
+test tests::dispatch_queue_24 ... ok
+test tests::dispatch_queue_25 ... ok
+test tests::dispatch_queue_26 ... ok
+test tests::dispatch_queue_27 ... ok
+test tests::dispatch_queue_28 ... ok
+test tests::dispatch_queue_29 ... ok
+test tests::dispatch_queue_30 ... ok
+test tests::dispatch_queue_31 ... ok
+test tests::dispatch_queue_32 ... ok
+test tests::dispatch_queue_33 ... ok
+test tests::dispatch_queue_34 ... ok
+test tests::dispatch_queue_35 ... ok
+test tests::dispatch_queue_36 ... ok
+test tests::dispatch_queue_37 ... ok
+test tests::dispatch_queue_38 ... ok
+test tests::dispatch_queue_39 ... ok
+test tests::dispatch_queue_40 ... ok
+test tests::dispatch_queue_41 ... ok
+test tests::dispatch_queue_42 ... ok
+test tests::dispatch_queue_43 ... ok
+test tests::dispatch_queue_44 ... ok
+test tests::dispatch_queue_45 ... ok
+test tests::dispatch_queue_46 ... ok
+test tests::dispatch_queue_47 ... ok
+
+test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests request_queue
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

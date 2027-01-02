@@ -23,6 +23,7 @@ pub struct Capability {
     pub layer: str,
     pub promise: str,
     pub evidence: Vec<str>,
+    pub evidence_refs: Vec<str>,
     pub status: str,
     pub harness_independent: bool,
     pub support: Vec<SupportEntry>,
@@ -144,6 +145,7 @@ fn parse_capability(d: yaml.Doc, entry: yaml.NodeId) -> Capability {
         .None => Vec.new(),
     }
     let evidence = string_list(d, node_of(d, entry, "evidence"))
+    let evidence_refs = string_list(d, node_of(d, entry, "evidence_refs"))
     let independent = match node_of(d, entry, "harness_independent") {
         .Some(n) => match d.as_bool(n) {
             .Some(v) => v,
@@ -156,6 +158,7 @@ fn parse_capability(d: yaml.Doc, entry: yaml.NodeId) -> Capability {
         layer: text_of(d, entry, "layer"),
         promise: text_of(d, entry, "promise"),
         evidence: evidence,
+        evidence_refs: evidence_refs,
         status: text_of(d, entry, "status"),
         harness_independent: independent,
         support: support,
@@ -264,6 +267,14 @@ pub fn validate(c: Corpus) -> Vec<str> {
                 errors.push("${label}: invalid evidence '${ev}'")
             }
         }
+        for r in cap.evidence_refs {
+            if r.trim().is_empty() {
+                errors.push("${label}: empty evidence artefact")
+            }
+        }
+        if cap.status == "implemented" && cap.evidence_refs.len() == 0u64 {
+            errors.push("${label}: implemented without an evidence artefact")
+        }
         for s in cap.support {
             if !harness_known(c, s.harness) {
                 errors.push("${label}: unknown harness '${s.harness}'")
@@ -286,11 +297,15 @@ pub fn validate(c: Corpus) -> Vec<str> {
 }
 
 /// Coverage rule: every capability must map its promise to evidence and, unless it is
-/// harness-independent, to at least one harness mechanism.
+/// harness-independent, to at least one harness mechanism. An implemented capability must also
+/// name at least one real evidence artefact so a stale status cannot pass CI.
 pub fn coverage(c: Corpus) -> Vec<str> {
     let errors = Vec.new()
     for cap in c.capabilities {
         let label = if cap.id.is_empty() { "<missing id>" } else { cap.id.clone() }
+        if cap.status == "implemented" && cap.evidence_refs.len() == 0u64 {
+            errors.push("${label}: implemented without an evidence artefact")
+        }
         if cap.evidence.len() == 0u64 {
             errors.push("${label}: has no evidence mapping")
             continue

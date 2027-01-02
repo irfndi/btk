@@ -1,0 +1,56 @@
+namespace btk.ledger
+
+/// An estimate based on UTF-8 bytes/4 rounded up, not a provider tokenizer.
+pub fn estimate_tokens(text: str) -> u64 {
+    btk.core.tokens.estimate(text)
+}
+
+/// Savings in tenths of one percent, rounded down and clamped to 0–1000.
+pub fn saved_pct_x10(before: u64, after: u64) -> u64 {
+    if before == 0u64 || after >= before { return 0u64 }
+    let scaled = std.u64.mul_wide(saved(before, after), 1000u64)
+    let (pct, _) = std.u64.div_rem_wide(scaled, before) catch { _ => return 0u64 }
+    pct
+}
+
+/// Non-overlapping provider counters. Normalize provider-specific counters before recording.
+@derive(std.Json)
+pub struct ProviderUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+}
+
+pub fn ProviderUsage.total_tokens(u: ProviderUsage) -> u64 {
+    let fresh = std.u64.saturating_add(u.input_tokens, u.output_tokens)
+    let cache = std.u64.saturating_add(u.cache_read_tokens, u.cache_write_tokens)
+    std.u64.saturating_add(fresh, cache)
+}
+
+/// Counts cache reads at 0.1×. This is a normalized score, not a currency amount.
+pub fn ProviderUsage.billable_equiv_tokens(u: ProviderUsage) -> u64 {
+    let fresh = std.u64.saturating_add(u.input_tokens, u.output_tokens)
+    let cache = std.u64.saturating_add(u.cache_read_tokens / 10u64, u.cache_write_tokens)
+    std.u64.saturating_add(fresh, cache)
+}
+
+@derive(std.Json)
+pub struct LatencyStats {
+    pub p50_us: u64,
+    pub p95_us: u64,
+    pub max_us: u64,
+}
+
+/// Nearest-rank percentiles; an empty population reports zero.
+pub fn compute_latency(samples: Vec<u64>) -> LatencyStats {
+    let n = samples.len()
+    if n == 0u64 { return LatencyStats { p50_us: 0u64, p95_us: 0u64, max_us: 0u64 } }
+    let ordered = samples.clone()
+    ordered.sort()
+    LatencyStats {
+        p50_us: ordered[n - 1u64 - n / 2u64],
+        p95_us: ordered[n - 1u64 - n / 20u64],
+        max_us: ordered[n - 1u64],
+    }
+}

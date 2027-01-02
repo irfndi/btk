@@ -1,0 +1,44 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-8.3.4
+collected 42 items
+
+tests/test_pipeline.py::test_case_00 PASSED
+tests/test_pipeline.py::test_case_01 PASSED
+tests/test_pipeline.py::test_case_02 PASSED
+tests/test_pipeline.py::test_case_03 PASSED
+tests/test_pipeline.py::test_case_04 PASSED
+tests/test_pipeline.py::test_case_05 PASSED
+tests/test_pipeline.py::test_case_06 PASSED
+tests/test_pipeline.py::test_case_07 PASSED
+tests/test_pipeline.py::test_case_08 PASSED
+tests/test_pipeline.py::test_case_09 PASSED
+tests/test_pipeline.py::test_case_10 PASSED
+tests/test_pipeline.py::test_case_11 PASSED
+tests/test_pipeline.py::test_case_12 PASSED
+tests/test_pipeline.py::test_case_13 PASSED
+tests/test_pipeline.py::test_case_14 PASSED
+tests/test_pipeline.py::test_case_15 PASSED
+tests/test_pipeline.py::test_case_16 PASSED
+tests/test_pipeline.py::test_case_17 PASSED
+tests/test_pipeline.py::test_case_18 PASSED
+tests/test_pipeline.py::test_case_19 PASSED
+tests/test_pipeline.py::test_case_20 PASSED
+tests/test_pipeline.py::test_case_21 PASSED
+tests/test_pipeline.py::test_case_22 PASSED
+tests/test_pipeline.py::test_case_23 PASSED
+tests/test_pipeline.py::test_case_24 PASSED
+tests/test_pipeline.py::test_case_25 PASSED
+tests/test_pipeline.py::test_case_26 PASSED
+tests/test_pipeline.py::test_case_27 PASSED
+tests/test_pipeline.py::test_case_28 PASSED
+tests/test_pipeline.py::test_case_29 PASSED
+tests/test_pipeline.py::test_contract FAILED
+
+=================================== FAILURES ===================================
+______________________________ test_contract ___________________________________
+assert shaper.fit(budget) == budget
+E   AssertionError: shaped output exceeded budget
+tests/test_pipeline.py:118: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_pipeline.py::test_contract - AssertionError: shaped output exceeded budget
+30 passed, 1 failed in 0.42s

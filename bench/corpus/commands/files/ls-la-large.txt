@@ -1,0 +1,51 @@
+services/inventory/components:
+total 40
+drwxr-xr-x 2 ubuntu ubuntu 4096 Jan  2 00:16 .
+drwxr-xr-x 3 ubuntu ubuntu 4096 Jan  2 00:16 ..
+-rw-r--r-- 1 ubuntu ubuntu   48 Jan  2 00:16 handler_00_retry.py
+-rw-r--r-- 1 ubuntu ubuntu  725 Jan  2 00:16 handler_01.py
+-rw-r--r-- 1 ubuntu ubuntu   48 Jan  2 00:16 handler_01_retry.py
+-rw-r--r-- 1 ubuntu ubuntu   48 Jan  2 00:16 handler_02_retry.py
+-rw-r--r-- 1 ubuntu ubuntu   48 Jan  2 00:16 handler_03_retry.py
+-rw-r--r-- 1 ubuntu ubuntu   48 Jan  2 00:16 handler_04_retry.py
+-rw-r--r-- 1 ubuntu ubuntu  725 Jan  2 00:16 handler_07.py
+-rw-r--r-- 1 ubuntu ubuntu  726 Jan  2 00:16 handler_13.py
+
+services/orders/components:
+total 40
+drwxr-xr-x 2 ubuntu ubuntu 4096 Jan  2 00:16 .
+drwxr-xr-x 3 ubuntu ubuntu 4096 Jan  2 00:16 ..
+-rw-r--r-- 1 ubuntu ubuntu  725 Jan  2 00:16 handler_00.py
+-rw-r--r-- 1 ubuntu ubuntu   48 Jan  2 00:16 handler_00_retry.py
+-rw-r--r-- 1 ubuntu ubuntu   48 Jan  2 00:16 handler_01_retry.py
+-rw-r--r-- 1 ubuntu ubuntu   48 Jan  2 00:16 handler_02_retry.py
+-rw-r--r-- 1 ubuntu ubuntu   48 Jan  2 00:16 handler_03_retry.py
+-rw-r--r-- 1 ubuntu ubuntu   48 Jan  2 00:16 handler_04_retry.py
+-rw-r--r-- 1 ubuntu ubuntu  725 Jan  2 00:16 handler_06.py
+-rw-r--r-- 1 ubuntu ubuntu  726 Jan  2 00:16 handler_12.py
+
+services/payments/components:
+total 40
+drwxr-xr-x 2 ubuntu ubuntu 4096 Jan  2 00:16 .
+drwxr-xr-x 3 ubuntu ubuntu 4096 Jan  2 00:16 ..
+-rw-r--r-- 1 ubuntu ubuntu   48 Jan  2 00:16 handler_00_retry.py
+-rw-r--r-- 1 ubuntu ubuntu   48 Jan  2 00:16 handler_01_retry.py
+-rw-r--r-- 1 ubuntu ubuntu  725 Jan  2 00:16 handler_02.py
+-rw-r--r-- 1 ubuntu ubuntu   48 Jan  2 00:16 handler_02_retry.py
+-rw-r--r-- 1 ubuntu ubuntu   48 Jan  2 00:16 handler_03_retry.py
+-rw-r--r-- 1 ubuntu ubuntu   48 Jan  2 00:16 handler_04_retry.py
+-rw-r--r-- 1 ubuntu ubuntu  725 Jan  2 00:16 handler_08.py
+-rw-r--r-- 1 ubuntu ubuntu  726 Jan  2 00:16 handler_14.py
+
+services/shipping/components:
+total 40
+drwxr-xr-x 2 ubuntu ubuntu 4096 Jan  2 00:16 .
+drwxr-xr-x 3 ubuntu ubuntu 4096 Jan  2 00:16 ..
+-rw-r--r-- 1 ubuntu ubuntu   48 Jan  2 00:16 handler_00_retry.py
+-rw-r--r-- 1 ubuntu ubuntu   48 Jan  2 00:16 handler_01_retry.py
+-rw-r--r-- 1 ubuntu ubuntu   48 Jan  2 00:16 handler_02_retry.py
+-rw-r--r-- 1 ubuntu ubuntu  725 Jan  2 00:16 handler_03.py
+-rw-r--r-- 1 ubuntu ubuntu   48 Jan  2 00:16 handler_03_retry.py
+-rw-r--r-- 1 ubuntu ubuntu   48 Jan  2 00:16 handler_04_retry.py
+-rw-r--r-- 1 ubuntu ubuntu  725 Jan  2 00:16 handler_09.py
+-rw-r--r-- 1 ubuntu ubuntu  726 Jan  2 00:16 handler_15.py

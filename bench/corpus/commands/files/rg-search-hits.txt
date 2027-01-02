@@ -1,0 +1,210 @@
+services/analytics/components/handler_00_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/analytics/components/handler_02_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/analytics/components/handler_01_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/analytics/components/handler_11.py:2:    # request step 00: validate the payload and record the result
+services/analytics/components/handler_11.py:3:    # request step 01: validate the payload and record the result
+services/analytics/components/handler_11.py:4:    # request step 02: validate the payload and record the result
+services/analytics/components/handler_11.py:5:    # request step 03: validate the payload and record the result
+services/analytics/components/handler_11.py:6:    # request step 04: validate the payload and record the result
+services/analytics/components/handler_11.py:7:    # request step 05: validate the payload and record the result
+services/analytics/components/handler_11.py:8:    # request step 06: validate the payload and record the result
+services/analytics/components/handler_11.py:9:    # request step 07: validate the payload and record the result
+services/analytics/components/handler_11.py:10:    # request step 08: validate the payload and record the result
+services/analytics/components/handler_11.py:11:    # request step 09: validate the payload and record the result
+services/analytics/components/handler_05.py:2:    # request step 00: validate the payload and record the result
+services/analytics/components/handler_05.py:3:    # request step 01: validate the payload and record the result
+services/analytics/components/handler_05.py:4:    # request step 02: validate the payload and record the result
+services/analytics/components/handler_05.py:5:    # request step 03: validate the payload and record the result
+services/analytics/components/handler_05.py:6:    # request step 04: validate the payload and record the result
+services/analytics/components/handler_05.py:7:    # request step 05: validate the payload and record the result
+services/analytics/components/handler_05.py:8:    # request step 06: validate the payload and record the result
+services/analytics/components/handler_05.py:9:    # request step 07: validate the payload and record the result
+services/analytics/components/handler_05.py:10:    # request step 08: validate the payload and record the result
+services/analytics/components/handler_05.py:11:    # request step 09: validate the payload and record the result
+services/shipping/components/handler_00_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/analytics/components/handler_04_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/shipping/components/handler_02_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/analytics/components/handler_03_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/shipping/components/handler_01_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/shipping/components/handler_15.py:2:    # request step 00: validate the payload and record the result
+services/shipping/components/handler_15.py:3:    # request step 01: validate the payload and record the result
+services/shipping/components/handler_15.py:4:    # request step 02: validate the payload and record the result
+services/shipping/components/handler_15.py:5:    # request step 03: validate the payload and record the result
+services/shipping/components/handler_15.py:6:    # request step 04: validate the payload and record the result
+services/shipping/components/handler_15.py:7:    # request step 05: validate the payload and record the result
+services/shipping/components/handler_15.py:8:    # request step 06: validate the payload and record the result
+services/shipping/components/handler_15.py:9:    # request step 07: validate the payload and record the result
+services/shipping/components/handler_15.py:10:    # request step 08: validate the payload and record the result
+services/shipping/components/handler_15.py:11:    # request step 09: validate the payload and record the result
+services/analytics/components/handler_17.py:2:    # request step 00: validate the payload and record the result
+services/analytics/components/handler_17.py:3:    # request step 01: validate the payload and record the result
+services/analytics/components/handler_17.py:4:    # request step 02: validate the payload and record the result
+services/analytics/components/handler_17.py:5:    # request step 03: validate the payload and record the result
+services/analytics/components/handler_17.py:6:    # request step 04: validate the payload and record the result
+services/analytics/components/handler_17.py:7:    # request step 05: validate the payload and record the result
+services/analytics/components/handler_17.py:8:    # request step 06: validate the payload and record the result
+services/analytics/components/handler_17.py:9:    # request step 07: validate the payload and record the result
+services/analytics/components/handler_17.py:10:    # request step 08: validate the payload and record the result
+services/analytics/components/handler_17.py:11:    # request step 09: validate the payload and record the result
+services/shipping/components/handler_09.py:2:    # request step 00: validate the payload and record the result
+services/shipping/components/handler_09.py:3:    # request step 01: validate the payload and record the result
+services/shipping/components/handler_09.py:4:    # request step 02: validate the payload and record the result
+services/shipping/components/handler_09.py:5:    # request step 03: validate the payload and record the result
+services/shipping/components/handler_09.py:6:    # request step 04: validate the payload and record the result
+services/shipping/components/handler_09.py:7:    # request step 05: validate the payload and record the result
+services/shipping/components/handler_09.py:8:    # request step 06: validate the payload and record the result
+services/shipping/components/handler_09.py:9:    # request step 07: validate the payload and record the result
+services/shipping/components/handler_09.py:10:    # request step 08: validate the payload and record the result
+services/shipping/components/handler_09.py:11:    # request step 09: validate the payload and record the result
+services/shipping/components/handler_03.py:2:    # request step 00: validate the payload and record the result
+services/shipping/components/handler_03.py:3:    # request step 01: validate the payload and record the result
+services/shipping/components/handler_03.py:4:    # request step 02: validate the payload and record the result
+services/shipping/components/handler_03.py:5:    # request step 03: validate the payload and record the result
+services/shipping/components/handler_03.py:6:    # request step 04: validate the payload and record the result
+services/shipping/components/handler_03.py:7:    # request step 05: validate the payload and record the result
+services/shipping/components/handler_03.py:8:    # request step 06: validate the payload and record the result
+services/shipping/components/handler_03.py:9:    # request step 07: validate the payload and record the result
+services/shipping/components/handler_03.py:10:    # request step 08: validate the payload and record the result
+services/shipping/components/handler_03.py:11:    # request step 09: validate the payload and record the result
+services/shipping/components/handler_04_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/shipping/components/handler_03_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/payments/components/handler_00_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/payments/components/handler_02_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/inventory/components/handler_00_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/inventory/components/handler_01.py:2:    # request step 00: validate the payload and record the result
+services/inventory/components/handler_01.py:3:    # request step 01: validate the payload and record the result
+services/inventory/components/handler_01.py:4:    # request step 02: validate the payload and record the result
+services/inventory/components/handler_01.py:5:    # request step 03: validate the payload and record the result
+services/inventory/components/handler_01.py:6:    # request step 04: validate the payload and record the result
+services/inventory/components/handler_01.py:7:    # request step 05: validate the payload and record the result
+services/inventory/components/handler_01.py:8:    # request step 06: validate the payload and record the result
+services/inventory/components/handler_01.py:9:    # request step 07: validate the payload and record the result
+services/inventory/components/handler_01.py:10:    # request step 08: validate the payload and record the result
+services/inventory/components/handler_01.py:11:    # request step 09: validate the payload and record the result
+services/payments/components/handler_01_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/inventory/components/handler_02_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/inventory/components/handler_01_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/customers/components/handler_00_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/payments/components/handler_04_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/inventory/components/handler_13.py:2:    # request step 00: validate the payload and record the result
+services/inventory/components/handler_13.py:3:    # request step 01: validate the payload and record the result
+services/inventory/components/handler_13.py:4:    # request step 02: validate the payload and record the result
+services/inventory/components/handler_13.py:5:    # request step 03: validate the payload and record the result
+services/inventory/components/handler_13.py:6:    # request step 04: validate the payload and record the result
+services/inventory/components/handler_13.py:7:    # request step 05: validate the payload and record the result
+services/inventory/components/handler_13.py:8:    # request step 06: validate the payload and record the result
+services/inventory/components/handler_13.py:9:    # request step 07: validate the payload and record the result
+services/inventory/components/handler_13.py:10:    # request step 08: validate the payload and record the result
+services/inventory/components/handler_13.py:11:    # request step 09: validate the payload and record the result
+services/customers/components/handler_04.py:2:    # request step 00: validate the payload and record the result
+services/customers/components/handler_04.py:3:    # request step 01: validate the payload and record the result
+services/customers/components/handler_04.py:4:    # request step 02: validate the payload and record the result
+services/customers/components/handler_04.py:5:    # request step 03: validate the payload and record the result
+services/customers/components/handler_04.py:6:    # request step 04: validate the payload and record the result
+services/customers/components/handler_04.py:7:    # request step 05: validate the payload and record the result
+services/customers/components/handler_04.py:8:    # request step 06: validate the payload and record the result
+services/customers/components/handler_04.py:9:    # request step 07: validate the payload and record the result
+services/customers/components/handler_04.py:10:    # request step 08: validate the payload and record the result
+services/customers/components/handler_04.py:11:    # request step 09: validate the payload and record the result
+services/inventory/components/handler_04_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/customers/components/handler_10.py:2:    # request step 00: validate the payload and record the result
+services/customers/components/handler_10.py:3:    # request step 01: validate the payload and record the result
+services/customers/components/handler_10.py:4:    # request step 02: validate the payload and record the result
+services/customers/components/handler_10.py:5:    # request step 03: validate the payload and record the result
+services/customers/components/handler_10.py:6:    # request step 04: validate the payload and record the result
+services/customers/components/handler_10.py:7:    # request step 05: validate the payload and record the result
+services/customers/components/handler_10.py:8:    # request step 06: validate the payload and record the result
+services/customers/components/handler_10.py:9:    # request step 07: validate the payload and record the result
+services/customers/components/handler_10.py:10:    # request step 08: validate the payload and record the result
+services/customers/components/handler_10.py:11:    # request step 09: validate the payload and record the result
+services/payments/components/handler_08.py:2:    # request step 00: validate the payload and record the result
+services/payments/components/handler_08.py:3:    # request step 01: validate the payload and record the result
+services/payments/components/handler_08.py:4:    # request step 02: validate the payload and record the result
+services/payments/components/handler_08.py:5:    # request step 03: validate the payload and record the result
+services/payments/components/handler_08.py:6:    # request step 04: validate the payload and record the result
+services/payments/components/handler_08.py:7:    # request step 05: validate the payload and record the result
+services/payments/components/handler_08.py:8:    # request step 06: validate the payload and record the result
+services/payments/components/handler_08.py:9:    # request step 07: validate the payload and record the result
+services/payments/components/handler_08.py:10:    # request step 08: validate the payload and record the result
+services/payments/components/handler_08.py:11:    # request step 09: validate the payload and record the result
+services/customers/components/handler_02_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/inventory/components/handler_03_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/customers/components/handler_01_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/inventory/components/handler_07.py:2:    # request step 00: validate the payload and record the result
+services/inventory/components/handler_07.py:3:    # request step 01: validate the payload and record the result
+services/inventory/components/handler_07.py:4:    # request step 02: validate the payload and record the result
+services/inventory/components/handler_07.py:5:    # request step 03: validate the payload and record the result
+services/inventory/components/handler_07.py:6:    # request step 04: validate the payload and record the result
+services/inventory/components/handler_07.py:7:    # request step 05: validate the payload and record the result
+services/inventory/components/handler_07.py:8:    # request step 06: validate the payload and record the result
+services/inventory/components/handler_07.py:9:    # request step 07: validate the payload and record the result
+services/inventory/components/handler_07.py:10:    # request step 08: validate the payload and record the result
+services/inventory/components/handler_07.py:11:    # request step 09: validate the payload and record the result
+services/customers/components/handler_16.py:2:    # request step 00: validate the payload and record the result
+services/customers/components/handler_16.py:3:    # request step 01: validate the payload and record the result
+services/customers/components/handler_16.py:4:    # request step 02: validate the payload and record the result
+services/customers/components/handler_16.py:5:    # request step 03: validate the payload and record the result
+services/customers/components/handler_16.py:6:    # request step 04: validate the payload and record the result
+services/customers/components/handler_16.py:7:    # request step 05: validate the payload and record the result
+services/customers/components/handler_16.py:8:    # request step 06: validate the payload and record the result
+services/customers/components/handler_16.py:9:    # request step 07: validate the payload and record the result
+services/customers/components/handler_16.py:10:    # request step 08: validate the payload and record the result
+services/customers/components/handler_16.py:11:    # request step 09: validate the payload and record the result
+services/payments/components/handler_02.py:2:    # request step 00: validate the payload and record the result
+services/payments/components/handler_02.py:3:    # request step 01: validate the payload and record the result
+services/payments/components/handler_02.py:4:    # request step 02: validate the payload and record the result
+services/payments/components/handler_02.py:5:    # request step 03: validate the payload and record the result
+services/payments/components/handler_02.py:6:    # request step 04: validate the payload and record the result
+services/payments/components/handler_02.py:7:    # request step 05: validate the payload and record the result
+services/payments/components/handler_02.py:8:    # request step 06: validate the payload and record the result
+services/payments/components/handler_02.py:9:    # request step 07: validate the payload and record the result
+services/payments/components/handler_02.py:10:    # request step 08: validate the payload and record the result
+services/payments/components/handler_02.py:11:    # request step 09: validate the payload and record the result
+services/payments/components/handler_14.py:2:    # request step 00: validate the payload and record the result
+services/payments/components/handler_14.py:3:    # request step 01: validate the payload and record the result
+services/payments/components/handler_14.py:4:    # request step 02: validate the payload and record the result
+services/payments/components/handler_14.py:5:    # request step 03: validate the payload and record the result
+services/payments/components/handler_14.py:6:    # request step 04: validate the payload and record the result
+services/payments/components/handler_14.py:7:    # request step 05: validate the payload and record the result
+services/payments/components/handler_14.py:8:    # request step 06: validate the payload and record the result
+services/payments/components/handler_14.py:9:    # request step 07: validate the payload and record the result
+services/payments/components/handler_14.py:10:    # request step 08: validate the payload and record the result
+services/payments/components/handler_14.py:11:    # request step 09: validate the payload and record the result
+services/customers/components/handler_04_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/customers/components/handler_03_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/payments/components/handler_03_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/orders/components/handler_00_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/orders/components/handler_00.py:2:    # request step 00: validate the payload and record the result
+services/orders/components/handler_00.py:3:    # request step 01: validate the payload and record the result
+services/orders/components/handler_00.py:4:    # request step 02: validate the payload and record the result
+services/orders/components/handler_00.py:5:    # request step 03: validate the payload and record the result
+services/orders/components/handler_00.py:6:    # request step 04: validate the payload and record the result
+services/orders/components/handler_00.py:7:    # request step 05: validate the payload and record the result
+services/orders/components/handler_00.py:8:    # request step 06: validate the payload and record the result
+services/orders/components/handler_00.py:9:    # request step 07: validate the payload and record the result
+services/orders/components/handler_00.py:10:    # request step 08: validate the payload and record the result
+services/orders/components/handler_00.py:11:    # request step 09: validate the payload and record the result
+services/orders/components/handler_12.py:2:    # request step 00: validate the payload and record the result
+services/orders/components/handler_12.py:3:    # request step 01: validate the payload and record the result
+services/orders/components/handler_12.py:4:    # request step 02: validate the payload and record the result
+services/orders/components/handler_12.py:5:    # request step 03: validate the payload and record the result
+services/orders/components/handler_12.py:6:    # request step 04: validate the payload and record the result
+services/orders/components/handler_12.py:7:    # request step 05: validate the payload and record the result
+services/orders/components/handler_12.py:8:    # request step 06: validate the payload and record the result
+services/orders/components/handler_12.py:9:    # request step 07: validate the payload and record the result
+services/orders/components/handler_12.py:10:    # request step 08: validate the payload and record the result
+services/orders/components/handler_12.py:11:    # request step 09: validate the payload and record the result
+services/orders/components/handler_02_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/orders/components/handler_01_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/orders/components/handler_04_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}
+services/orders/components/handler_06.py:2:    # request step 00: validate the payload and record the result
+services/orders/components/handler_06.py:3:    # request step 01: validate the payload and record the result
+services/orders/components/handler_06.py:4:    # request step 02: validate the payload and record the result
+services/orders/components/handler_06.py:5:    # request step 03: validate the payload and record the result
+services/orders/components/handler_06.py:6:    # request step 04: validate the payload and record the result
+services/orders/components/handler_06.py:7:    # request step 05: validate the payload and record the result
+services/orders/components/handler_06.py:8:    # request step 06: validate the payload and record the result
+services/orders/components/handler_06.py:9:    # request step 07: validate the payload and record the result
+services/orders/components/handler_06.py:10:    # request step 08: validate the payload and record the result
+services/orders/components/handler_06.py:11:    # request step 09: validate the payload and record the result
+services/orders/components/handler_03_retry.py:1:RETRY_POLICY = {"attempts": 3, "delay_ms": 250}

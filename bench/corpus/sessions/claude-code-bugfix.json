@@ -1,0 +1,62 @@
+{
+  "harness": "claude-code",
+  "task": "Fix queue dispatch regressions without losing the already-cached context",
+  "usage_source": "simulated",
+  "related_ingest_fixture": "../../tests/fixtures/memory/claude-session.jsonl",
+  "turns": [
+    {
+      "provider_usage": {
+        "input_tokens": 9300,
+        "output_tokens": 341,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 7400
+      },
+      "tool_outputs": [
+        {
+          "fixture": "git-status-dirty",
+          "fresh_input": true
+        },
+        {
+          "fixture": "cargo-test-fail",
+          "fresh_input": true
+        }
+      ]
+    },
+    {
+      "provider_usage": {
+        "input_tokens": 5630,
+        "output_tokens": 442,
+        "cache_read_tokens": 9410,
+        "cache_write_tokens": 1000
+      },
+      "tool_outputs": [
+        {
+          "fixture": "git-status-dirty",
+          "fresh_input": false
+        },
+        {
+          "fixture": "git-diff-multi",
+          "fresh_input": true
+        }
+      ]
+    },
+    {
+      "provider_usage": {
+        "input_tokens": 4606,
+        "output_tokens": 543,
+        "cache_read_tokens": 11310,
+        "cache_write_tokens": 550
+      },
+      "tool_outputs": [
+        {
+          "fixture": "git-status-dirty",
+          "fresh_input": false
+        },
+        {
+          "fixture": "cargo-test-pass",
+          "fresh_input": true
+        }
+      ]
+    }
+  ]
+}
