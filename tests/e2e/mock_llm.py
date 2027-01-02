@@ -2,7 +2,10 @@ import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 FINAL = "I inspected the requested repository output."
-CALL = "call_btk_fixture"
+
+
+def call_id(index):
+    return f"call_btk_fixture_{index}"
 
 
 def arguments(name, cwd, command):
@@ -81,15 +84,17 @@ class Handler(BaseHTTPRequestHandler):
                     for block in msg["content"] if block.get("type") == "tool_result"]
         if contents:
             self.result(contents[-1]["content"])
+        finished = len(contents) >= self.server.repetitions
+        if finished:
             block = {"type": "text", "text": FINAL}
             delta = {"type": "text_delta", "text": FINAL}
             empty = {"type": "text", "text": ""}
         else:
             args = arguments("Bash", self.server.cwd, self.server.command)
-            block = {"type": "tool_use", "id": CALL, "name": "Bash", "input": args}
+            block = {"type": "tool_use", "id": call_id(len(contents)), "name": "Bash", "input": args}
             delta = {"type": "input_json_delta", "partial_json": json.dumps(args)}
             empty = {**block, "input": {}}
-        stop = "end_turn" if contents else "tool_use"
+        stop = "end_turn" if finished else "tool_use"
         message = {"id": "msg_fixture", "type": "message", "role": "assistant",
                    "model": prompt["model"], "content": [], "stop_reason": None,
                    "stop_sequence": None, "usage": {"input_tokens": 100, "output_tokens": 0}}
@@ -110,15 +115,17 @@ class Handler(BaseHTTPRequestHandler):
         has_bash = any(tool.get("function", {}).get("name") == "bash" for tool in prompt.get("tools", []))
         if contents:
             self.result(contents[-1])
+        finished = len(contents) >= self.server.repetitions
+        if finished:
             delta = {"content": FINAL}
         elif not has_bash:
             delta = {"content": "Inspect fixture history"}
         else:
             name = "bash"
-            delta = {"tool_calls": [{"index": 0, "id": CALL, "type": "function",
+            delta = {"tool_calls": [{"index": 0, "id": call_id(len(contents)), "type": "function",
                                      "function": {"name": name, "arguments": json.dumps(
                                          arguments(name, self.server.cwd, self.server.command))}}]}
-        reason = "stop" if contents or not has_bash else "tool_calls"
+        reason = "stop" if finished or not has_bash else "tool_calls"
         usage = {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}
         common = {"id": "chatcmpl-fixture", "created": 1, "model": prompt["model"]}
         if not prompt.get("stream"):
@@ -139,6 +146,8 @@ class Handler(BaseHTTPRequestHandler):
                     if isinstance(item, dict) and item.get("type") == "function_call_output"]
         if contents:
             self.result(contents[-1])
+        finished = len(contents) >= self.server.repetitions
+        if finished:
             part = {"type": "output_text", "text": FINAL, "annotations": []}
             item = {"id": "msg_fixture", "type": "message", "role": "assistant",
                     "content": [part], "status": "completed"}
@@ -151,12 +160,13 @@ class Handler(BaseHTTPRequestHandler):
             tools = [t.get("name") for t in prompt.get("tools", [])]
             name = next(n for n in ("shell_command", "exec_command", "bash") if n in tools)
             args = json.dumps(arguments(name, self.server.cwd, self.server.command))
-            item = {"id": "fc_fixture", "type": "function_call", "name": name, "call_id": CALL,
+            item = {"id": f"fc_fixture_{len(contents)}", "type": "function_call", "name": name,
+                    "call_id": call_id(len(contents)),
                     "arguments": args, "status": "completed"}
             empty = {**item, "arguments": "", "status": "in_progress"}
             chunks = [("response.function_call_arguments.delta", {"delta": args}),
                       ("response.function_call_arguments.done", {"arguments": args, "name": name})]
-        response = {"id": "resp_final" if contents else "resp_tool", "object": "response", "created_at": 1,
+        response = {"id": f"resp_fixture_{len(contents)}", "object": "response", "created_at": 1,
                     "status": "completed", "model": prompt["model"], "output": [item],
                     "usage": {"input_tokens": 100, "input_tokens_details": {"cached_tokens": 0},
                               "output_tokens": 20, "output_tokens_details": {"reasoning_tokens": 0},

@@ -315,3 +315,12 @@ pub fn classify(argv: [str]) -> Kind {
     let prog = base_name(argv[at])
     by_program(prog, argv, at)
 }
+
+pub fn classify_with_override(argv: [str], forced: Option<Kind>) -> Kind {
+    let detected = classify(argv)
+    match forced {
+        .Some(.GitLog) if detected == .GitLogFiles => detected,
+        .Some(kind) => kind,
+        .None => detected,
+    }
+}

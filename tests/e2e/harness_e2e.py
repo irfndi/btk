@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -183,9 +184,10 @@ def check_log_modes(btk, fixture, env):
 
 
 @contextmanager
-def endpoint(log, fixture, command):
+def endpoint(log, fixture, command, repetitions):
     with Server(("127.0.0.1", 0), Handler) as server:
         server.log, server.cwd, server.command = log, str(fixture), command
+        server.repetitions = repetitions
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
@@ -228,7 +230,7 @@ def harness_command(binary, home, env, url, task, use_btk):
     return [binary, "exec", "--json", "--sandbox", "read-only", "--model", "gpt-5.4", *flags, prompt]
 
 
-def run_task(binary, task, work, fixture, data, bindir, opencode_deps, use_btk):
+def run_task(binary, task, work, fixture, data, bindir, opencode_deps, use_btk, repetitions):
     work.mkdir(parents=True)
     home = work / "home"
     home.mkdir()
@@ -237,21 +239,32 @@ def run_task(binary, task, work, fixture, data, bindir, opencode_deps, use_btk):
         shutil.copytree(opencode_deps, home / ".config/opencode", dirs_exist_ok=True)
     _, argv, files = task
     api = work / "api.jsonl"
-    with endpoint(api, fixture, " ".join(argv)) as url:
+    with endpoint(api, fixture, " ".join(argv), repetitions) as url:
         cmd = harness_command(binary, home, env, url, task, use_btk)
         result = run(cmd, fixture, env, work / "harness")
     require(FINAL in result.stdout, f"no final model response; see {work}")
     measurements = [event for line in api.read_text().splitlines()
                     if (event := json.loads(line))["kind"] == "tool_result"]
-    require(len(measurements) == 1, f"expected one model-facing tool result; see {api}")
+    require(len(measurements) == repetitions, f"expected {repetitions} model-facing tool results; see {api}")
     measure = measurements[0]
     require(all(name in measure["text"] for name in files), f"tool result lost changed filenames; see {api}")
+    raw_stdout = run(argv, fixture, env).stdout.rstrip() if repetitions > 1 and not use_btk else None
     if use_btk:
         gain = json.loads(run([bindir / "btk", "gain", "--json", "--harness", HARNESSES[binary.name]],
                               fixture, env, work / "gain").stdout)
         require(gain["events"] > 0 and gain["saved"] > 0 and "[btk]" in measure["text"],
                 f"BTK hook did not shape the model-facing output; see {work}")
-    return measure["bytes"], measure["estimated_tokens"]
+    for repeated in measurements[1:]:
+        if use_btk:
+            ref = re.search(r"\[btk dedup: unchanged .*?btk exec --recall ([a-f0-9]+)\]", repeated["text"])
+            require(ref is not None and repeated["bytes"] < measure["bytes"],
+                    f"BTK did not deduplicate repeated tool output; see {api}")
+            recalled = run([bindir / "btk", "exec", "--recall", ref[1]], fixture, env, work / "recall")
+            require(all(name in recalled.stdout for name in files), f"BTK recall lost changed filenames; see {work}")
+        else:
+            require(raw_stdout in repeated["text"] and raw_stdout in measure["text"],
+                    f"baseline repeated command output changed; see {api}")
+    return sum(m["bytes"] for m in measurements), sum(m["estimated_tokens"] for m in measurements)
 
 
 def main(work, harness_dir):
@@ -285,7 +298,8 @@ def main(work, harness_dir):
             for mode, total in (("baseline", before), ("btk", after)):
                 try:
                     size, tokens = run_task(harness_dir / name, task, work / name / task_name / mode,
-                                            fixture, data, bindir, opencode_deps, mode == "btk")
+                                            fixture, data, bindir, opencode_deps, mode == "btk",
+                                            2 if task_name == "history" else 1)
                     measured[mode] = (size, tokens)
                     total[0] += size
                     total[1] += tokens
@@ -296,7 +310,7 @@ def main(work, harness_dir):
                     errors.append(f"{task_name}: tool result did not shrink: {measured}")
         rows.append((name, errors, before, after))
 
-    print("\nTool results across git status and git log --stat (bytes / estimated tokens):")
+    print("\nTool results across git status and two git log --stat calls (bytes / estimated tokens):")
     print("| Harness | Works? | Without BTK | With BTK |")
     print("|---|---|---:|---:|")
     for name, errors, before, after in rows:

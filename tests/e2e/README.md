@@ -11,8 +11,10 @@ python3 tests/e2e/harness_e2e.py --harness-dir /path/to/harnesses/node_modules/.
 
 The suite exercises the one-line installer with a local source remote: it
 checks that the canonical URL selects `main`, a custom URL follows the
-remote default, and an explicit ref overrides it. It initializes BTK in isolated homes, then runs
-`git status` and `git log --stat` through each harness with and without BTK.
+remote default, and an explicit ref overrides it. It initializes BTK in
+isolated homes, then runs `git status` and two `git log --stat` calls in the
+same history session through each harness with and without BTK. The repeat
+checks session dedup and recall.
 The model is a deterministic loopback server; no provider credentials or
 billed inference are used. The suite uses npm to prepare OpenCode's plugin
 SDK and a source build may need network access for Blood dependencies.

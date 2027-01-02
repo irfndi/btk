@@ -407,6 +407,33 @@
         "tokens": 102,
         "mode": "pinned"
       }
+    },
+    {
+      "id": "dogfood-log-stat",
+      "argv": [
+        "git",
+        "log",
+        "-n",
+        "25",
+        "--stat"
+      ],
+      "category": "git",
+      "path": "commands/git/dogfood-log-stat.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter.vcs"
+      ],
+      "filter": "git-log",
+      "rtk_filter": null,
+      "tokf_filter": null,
+      "rtk": {
+        "tokens": 1975,
+        "mode": "passthrough"
+      },
+      "tokf": {
+        "tokens": 1975,
+        "mode": "passthrough"
+      }
     }
   ],
   "sessions": [
@@ -458,6 +485,36 @@
         "memory.cross_harness",
         "memory.checkpoint_handoff",
         "exec.recall"
+      ]
+    },
+    {
+      "id": "dogfood-claude-code",
+      "category": "sessions",
+      "path": "sessions/dogfood-claude-code.json",
+      "exit_code": 0,
+      "capability": [
+        "adapters.claude_code",
+        "exec.filter.vcs"
+      ]
+    },
+    {
+      "id": "dogfood-opencode",
+      "category": "sessions",
+      "path": "sessions/dogfood-opencode.json",
+      "exit_code": 0,
+      "capability": [
+        "adapters.opencode",
+        "exec.filter.vcs"
+      ]
+    },
+    {
+      "id": "dogfood-codex",
+      "category": "sessions",
+      "path": "sessions/dogfood-codex.json",
+      "exit_code": 0,
+      "capability": [
+        "adapters.codex",
+        "exec.filter.vcs"
       ]
     }
   ]
