@@ -1,0 +1,5 @@
+name = "npm"
+kinds = ["build"]
+commands = [["npm"], ["pnpm"]]
+drop_prefixes = ["npm info using ", "npm info ok", "npm verbose cli ", "npm verbose title ", "npm verbose argv ", "npm verbose cwd ", "npm verbose exit 0", "npm http fetch GET 200 ", "npm http fetch GET 304 ", "Progress: resolved "]
+keep_contains = ["vulnerabilit"]

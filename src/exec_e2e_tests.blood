@@ -80,6 +80,82 @@ fn packed_exec(bin: str, dir: str, env: Vec<str>, kind: str, program: str, input
     std.sys.Process.run_status(cmd)?
 }
 
+struct ReplayFixture {
+    path: str,
+    command: str,
+    signal: str,
+}
+
+fn noisy_fixtures() -> Vec<ReplayFixture> {
+    let out = Vec.new<ReplayFixture>()
+    let specs = [
+        ("cargo_test", "cargo test", "test result: FAILED\nassertion `left == right` failed\nleft: Some(3600)\nright: Some(1800)\nsrc/cache.rs:128:9"),
+        ("cargo_build", "cargo build", "warning: unused import\nsrc/cache.rs:7:17\n7 | use std::time::{Duration, Instant};"),
+        ("curl", "curl", "HTTP/2 503\nretry-after: 60\nservice temporarily unavailable"),
+        ("docker_build", "docker build", "ERROR: failed to solve\nDockerfile:15\n#15 0.416     at openManifest (/app/scripts/generate-routes.js:17:11)"),
+        ("eslint", "eslint", "17:9  error\n25:7  warning\n15:3  error\n3 problems (2 errors, 1 warning)"),
+        ("find", "find", "tests/fixtures/cache.partial.json"),
+        ("git_diff", "git diff", "diff --git a/cache/settings.py b/cache/settings.py"),
+        ("git_log", "git log", "4c8df913\nfix: preserve expiry on restore"),
+        ("git_status", "git status", "On branch feature/report-cache\nby 2 commits.\nmodified:   src/reporting/parse.rs\ntests/reporting/read.rs"),
+        ("go_test", "go test", "cache_test.go:81: got expiry 3600, want 1800\n--- FAIL: TestRestorePreservesExpiry\nFAIL\texample.com/reporting/cache"),
+        ("ls", "ls", "latest -> reports/may 24.json"),
+        ("npm_install", "npm install", "npm warn deprecated inflight@1.0.6\nadded 211 packages\nfound 0 vulnerabilities"),
+        ("pytest", "pytest", "test_expiry_is_preserved FAILED\nassert 3600 == 1800\ntests/test_cache.py:81: AssertionError\nValidation PASSED at 1800 seconds\n1 failed, 46 passed"),
+        ("rg", "rg", "tests/cache_roundtrip.rs\n29:    assert_eq!(expiry, session.expiry());"),
+        ("vitest", "vitest", "src/cache.test.ts:18:32\nAssertionError: expected 3600 to be 1800\nFailed Tests 1\nTests  1 failed"),
+    ]
+    for i in 0..specs.len() {
+        let (name, command, signal) = specs[i]
+        out.push(ReplayFixture { path: "tests/fixtures/noisy/$name.txt", command: command.clone(), signal: signal.clone() })
+    }
+    out
+}
+
+fn replay(bin: str, dir: str, command: str, input: str) -> std.sys.Output
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let words = command.split(" ")
+    let tool = std.path.join(dir, words[0u64])
+    if !(std.sys.Fs.exists(tool) catch { _ => false }) {
+        std.sys.Fs.symlink(if words.len() > 1u64 { "/bin/sh" } else { "/bin/cat" }, tool)?
+    }
+    if words.len() > 1u64 {
+        std.sys.write_text(std.path.join(dir, words[1u64]), r#"exec /bin/cat "$1""#)?
+    }
+    let cmd = std.sys.command(bin)
+    std.sys.in_dir(mut cmd, dir)
+    let env = Vec.new<str>()
+    env.push("BTK_HOME=$dir")
+    cmd.env = .Some(env)
+    std.sys.arg(mut cmd, "exec")
+    std.sys.arg(mut cmd, "--")
+    std.sys.arg(mut cmd, tool)
+    for i in 1..words.len() { std.sys.arg(mut cmd, words[i].clone()) }
+    std.sys.arg(mut cmd, input.clone())
+    std.sys.Process.run_status(cmd)?
+}
+
+fn assert_signals(kind: btk.exec.classify.Kind, raw: str, out: str) {
+    let lines = raw.lines()
+    for i in 0..lines.len() {
+        let line = lines[i]
+        let t = line.trim()
+        let diagnostic = t.starts_with("error:") || t.starts_with("ERROR:")
+            || t.starts_with("warning:") || t.starts_with("npm warn ") || t.contains("error TS")
+            || t.contains(" FAILED") || t.starts_with("FAIL") || t.starts_with("--- FAIL:")
+            || t.contains("AssertionError") || t.contains("panicked at ")
+        let diff = kind == .GitDiff && (line.starts_with("+") || line.starts_with("-") || line.starts_with("@@"))
+        let log = kind == .GitLog && line.starts_with("    ") && !t.is_empty()
+        let listings = (kind == .Search || kind == .Listing) && !t.is_empty() && !t.starts_with("total ")
+        if diagnostic || diff || log || listings { assert out.contains(if log { t } else { line }) }
+    }
+}
+
+fn report_sizes(path: str, raw: str, base: str, shaped: str) {
+    let pct = 1000u64 * (raw.len() - shaped.len()) / raw.len()
+    let _ = dbg("$path: raw=${raw.len()} baseline=${base.len()} tuned=${shaped.len()} saved=${pct / 10u64}.${pct % 10u64}%")
+}
+
 @timeout(ms: 600000)
 test "e2e: filter packs save bytes on recorded output without dropping diagnostics" {
     provide { std.sys.Host } {
@@ -91,24 +167,26 @@ test "e2e: filter packs save bytes on recorded output without dropping diagnosti
             .Err(msg) => { dbg(msg); assert false; return },
         }
         let bin = std.sys.Fs.resolve(local)?
-        let ls = tmp.join("ls")?
-        std.sys.Fs.symlink("/bin/cat", ls)?
-        let env = Vec.new<str>()
-        env.push("BTK_HOME=$dir")
         let all = fixtures()
-        let saved = 0u64
+        let commands = ["git status", "git diff", "git log", "cargo test", "pytest", "vitest", "tsc", "rg", "ls", "docker build"]
+        let raw_bytes = 0u64
+        let base_bytes = 0u64
+        let tuned_bytes = 0u64
+        let raw_tokens = 0u64
+        let tuned_tokens = 0u64
         for i in 0..all.len() {
             let fx = all[i]
             let path = std.sys.Fs.resolve(fx.path)?
             let raw = std.sys.Fs.read_text(path)?
             let kind = btk.exec.classify.parse(fx.kind) ?? .Generic
             let base = btk.exec.shape.fail_open(kind, raw, btk.exec.DEFAULT_BUDGET)
-            let program = if kind == .Listing { ls.clone() } else { "/bin/cat" }
-            let out = packed_exec(bin, dir, env, fx.kind, program, path)?
+            let out = replay(bin, dir, commands[i], path)?
             assert exit_of(out) == 0u64
             assert out.stderr.is_empty()
             assert out.stdout.contains(fx.signal)
             assert out.stdout.len() <= base.len()
+            assert !out.stdout.contains(btk.exec.shape.CAP_MARKER)
+            assert_signals(kind, raw, out.stdout)
             if kind == .Search || kind == .Build { assert out.stdout == base }
             if kind == .GitDiff {
                 let lines = raw.lines()
@@ -127,11 +205,42 @@ test "e2e: filter packs save bytes on recorded output without dropping diagnosti
             if fx.path.ends_with("vitest.txt") { assert out.stdout.contains("sum.test.ts:5:44") }
             if kind == .Docker { assert out.stdout.contains("Dockerfile:3") }
             if kind == .Listing { assert !out.stdout.contains("total 409") }
-            let reduction = base.len() - out.stdout.len()
-            saved += reduction
-            dbg("${fx.path}: ${base.len()} -> ${out.stdout.len()} bytes (saved $reduction)")
+            raw_bytes += raw.len()
+            base_bytes += base.len()
+            tuned_bytes += out.stdout.len()
+            raw_tokens += btk.core.tokens.estimate(raw)
+            tuned_tokens += btk.core.tokens.estimate(out.stdout)
+            report_sizes(fx.path, raw, base, out.stdout)
         }
-        assert saved > 0u64
+        assert 100u64 * tuned_bytes <= 95u64 * base_bytes
+        dbg("original subtotal: raw=$raw_bytes baseline=$base_bytes tuned=$tuned_bytes")
+
+        let noisy = noisy_fixtures()
+        for i in 0..noisy.len() {
+            let fx = noisy[i]
+            let path = std.sys.Fs.resolve(fx.path)?
+            let raw = std.sys.Fs.read_text(path)?
+            let kind = btk.exec.classify.classify(fx.command.split(" "))
+            let base = btk.exec.shape.fail_open(kind, raw, btk.exec.DEFAULT_BUDGET)
+            let out = replay(bin, dir, fx.command, path)?
+            assert exit_of(out) == 0u64
+            assert out.stderr.is_empty()
+            assert out.stdout.len() <= raw.len()
+            assert !out.stdout.contains(btk.exec.shape.CAP_MARKER)
+            let signals = fx.signal.lines()
+            for j in 0..signals.len() { assert out.stdout.contains(signals[j]) }
+            if kind == .Net { assert out.stdout.contains("\n\n") }
+            assert_signals(kind, raw, out.stdout)
+            raw_bytes += raw.len()
+            base_bytes += base.len()
+            tuned_bytes += out.stdout.len()
+            raw_tokens += btk.core.tokens.estimate(raw)
+            tuned_tokens += btk.core.tokens.estimate(out.stdout)
+            report_sizes(fx.path, raw, base, out.stdout)
+        }
+        assert 100u64 * tuned_bytes <= 40u64 * raw_bytes
+        assert 100u64 * tuned_tokens <= 40u64 * raw_tokens
+        let _ = dbg("combined totals: raw=$raw_bytes baseline=$base_bytes tuned=$tuned_bytes; estimated tokens $raw_tokens -> $tuned_tokens")
     }
 }
 
@@ -259,7 +368,7 @@ test "e2e: btk exec over recorded command output" {
         let teed = spawn(btk_argv(bin.clone(), [
             "exec",
             "--budget",
-            "600",
+            "400",
             "--kind",
             "test",
             "--tee",

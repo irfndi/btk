@@ -1,0 +1,71 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.8, pytest-8.3.5, pluggy-1.5.0
+rootdir: /workspace/reporting
+configfile: pyproject.toml
+plugins: asyncio-0.26.0, cov-6.0.0
+asyncio: mode=Mode.AUTO, asyncio_default_fixture_loop_scope=function
+collecting ... collected 47 items
+
+tests/test_parse.py::test_with_empty_input PASSED   [2%]
+tests/test_resolve.py::test_with_compact_output PASSED   [4%]
+tests/test_load.py::test_ignores_unknown_fields PASSED   [6%]
+tests/test_serialize.py::test_with_nested_values PASSED   [8%]
+tests/test_validate.py::test_preserves_order PASSED  [10%]
+tests/test_normalize.py::test_round_trips PASSED  [12%]
+tests/test_snapshot.py::test_with_optional_metadata PASSED  [14%]
+tests/test_merge.py::test_with_unicode_paths PASSED  [17%]
+tests/test_compute.py::test_with_empty_input PASSED  [19%]
+tests/test_compare.py::test_with_compact_output PASSED  [21%]
+tests/test_format.py::test_ignores_unknown_fields PASSED  [23%]
+tests/test_convert.py::test_with_nested_values PASSED  [25%]
+tests/test_read.py::test_preserves_order PASSED  [27%]
+tests/test_write.py::test_round_trips PASSED  [29%]
+tests/test_render.py::test_with_optional_metadata PASSED  [31%]
+tests/test_query.py::test_with_unicode_paths PASSED  [34%]
+tests/test_prepare.py::test_with_empty_input PASSED  [36%]
+tests/test_refresh.py::test_with_compact_output PASSED  [38%]
+tests/test_inspect.py::test_ignores_unknown_fields PASSED  [40%]
+tests/test_scan.py::test_with_nested_values PASSED  [42%]
+tests/test_restore.py::test_preserves_order PASSED  [44%]
+tests/test_verify.py::test_round_trips PASSED  [46%]
+tests/test_collect.py::test_with_optional_metadata PASSED  [48%]
+tests/test_remove.py::test_with_unicode_paths PASSED  [51%]
+tests/test_update.py::test_with_empty_input PASSED  [53%]
+tests/test_cache.py::test_with_compact_output PASSED  [55%]
+tests/test_index.py::test_ignores_unknown_fields PASSED  [57%]
+tests/test_encode.py::test_with_nested_values PASSED  [59%]
+tests/test_decode.py::test_preserves_order PASSED  [61%]
+tests/test_dispatch.py::test_round_trips PASSED  [63%]
+tests/test_list.py::test_with_optional_metadata PASSED  [65%]
+tests/test_report.py::test_with_unicode_paths PASSED  [68%]
+tests/test_parse.py::test_with_nested_values PASSED  [70%]
+tests/test_resolve.py::test_preserves_order PASSED  [72%]
+tests/test_load.py::test_round_trips PASSED  [74%]
+tests/test_serialize.py::test_with_optional_metadata PASSED  [76%]
+tests/test_validate.py::test_with_unicode_paths PASSED  [78%]
+tests/test_normalize.py::test_with_empty_input PASSED  [80%]
+tests/test_snapshot.py::test_with_compact_output PASSED  [82%]
+tests/test_merge.py::test_ignores_unknown_fields PASSED  [85%]
+tests/test_compute.py::test_with_nested_values PASSED  [87%]
+tests/test_compare.py::test_preserves_order PASSED  [89%]
+tests/test_format.py::test_round_trips PASSED  [91%]
+tests/test_convert.py::test_with_optional_metadata PASSED  [93%]
+tests/test_read.py::test_with_unicode_paths PASSED  [95%]
+tests/test_write.py::test_with_empty_input PASSED  [97%]
+tests/test_cache.py::test_expiry_is_preserved FAILED                        [100%]
+
+=================================== FAILURES ===================================
+___________________________ test_expiry_is_preserved ___________________________
+
+    def test_expiry_is_preserved(cache):
+        cache.restore({'expiry': 1800})
+>       assert cache.expiry == 1800
+E       assert 3600 == 1800
+
+tests/test_cache.py:81: AssertionError
+----------------------------- Captured stdout call -----------------------------
+Validation PASSED at 1800 seconds; uptime was recorded as 3600 seconds.
+
+=========================== short test summary info ============================
+FAILED tests/test_cache.py::test_expiry_is_preserved - assert 3600 == 1800
+========================= 1 failed, 46 passed in 0.77s =========================
