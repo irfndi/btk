@@ -1,0 +1,46 @@
+namespace btk.report.filing
+
+@derive(Eq, Show, std.Json)
+pub struct CreatedIssue {
+    pub html_url: str = "",
+    pub number: i64 = 0i64,
+}
+
+pub enum FileOutcome {
+    Filed { url: str },
+    Failed { msg: str },
+}
+
+/// POST one issue to `{api_base}/repos/{repo}/issues`. Any transport or status failure returns a
+/// clear message and never crashes.
+pub fn file_issue(api_base: str, repo: str, token: str, payload_json: str) -> FileOutcome needs { http.Client } {
+    let base = api_base.trim()
+    let url = "$base/repos/$repo/issues"
+    let r0 = http.ClientRequest.post(url.clone())
+    let r1 = r0.with_header("Authorization", "Bearer $token") catch {
+        _ => return FileOutcome.Failed { msg: "could not build the Authorization header".clone() },
+    }
+    let r2 = r1.with_header("Accept", "application/vnd.github+json") catch {
+        _ => return FileOutcome.Failed { msg: "could not build the Accept header".clone() },
+    }
+    let r3 = r2.with_header("User-Agent", "btk/${btk.cli.VERSION}") catch {
+        _ => return FileOutcome.Failed { msg: "could not build the User-Agent header".clone() },
+    }
+    let r4 = r3.with_json_body(payload_json.clone())
+    let resp = http.Client.execute(r4) catch {
+        err => return FileOutcome.Failed { msg: "request failed: ${err.describe()}" },
+    }
+    if !resp.is_ok() {
+        let status = resp.status
+        return FileOutcome.Failed { msg: "GitHub returned HTTP $status" }
+    }
+    let text = resp.text() catch { _ => "".clone() }
+    let created = std.json.decode<CreatedIssue>(text) catch {
+        _ => return FileOutcome.Filed { url: "created".clone() },
+    }
+    let link = created.html_url.clone()
+    if link.len() > 0u64 {
+        return FileOutcome.Filed { url: link }
+    }
+    FileOutcome.Filed { url: "created".clone() }
+}

@@ -1,0 +1,120 @@
+namespace btk.report.failure
+
+/// One defect signature built from BTK's own recent failure state. Every text field is redacted
+/// before it leaves this module.
+@derive(Eq, Show, std.Json)
+pub struct Failure {
+    pub harness: str,
+    pub route: str,
+    pub kind: str,
+    pub ts: i64,
+    pub excerpt: str,
+}
+
+pub const EXCERPT_MAX_BYTES: u64 = 800u64
+pub const LOOKBACK_SECS: i64 = 604_800i64
+
+fn lower(s: str) -> str {
+    std.text.ascii_lower_str(s).clone()
+}
+
+fn looks_like_failure(route: str, kind: str) -> bool {
+    let r = lower(route)
+    let k = lower(kind)
+    k.contains("error") || k.contains("fail") || r.contains("error") || r.contains("fail")
+}
+
+/// Truncate text to at most `max` bytes without splitting a UTF-8 code point.
+pub fn clip(s: str, max: u64) -> str {
+    if s.len() <= max {
+        return s.clone()
+    }
+    let cut = std.text.floor_char_boundary(s, max)
+    s[0u64..cut].clone()
+}
+
+fn redact(s: str, home: str) -> str {
+    btk.core.redact.text_with(s, home)
+}
+
+fn hook_failure_path() -> str needs { std.sys.Env } {
+    let paths = btk.core.paths.resolve()
+    std.path.join(paths.data_dir, "last_hook_failure.txt")
+}
+
+fn read_hook_failure() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let path = hook_failure_path()
+    let present = std.sys.Fs.exists(path) catch { _ => false }
+    if !present {
+        return .None
+    }
+    let text = std.sys.Fs.read_text(path) catch { _ => return .None }
+    let trimmed = text.trim()
+    if trimmed.len() == 0u64 {
+        return .None
+    }
+    .Some(trimmed.clone())
+}
+
+fn excerpt_from_event(e: btk.ledger.Event) -> str {
+    "kind=${e.kind} route=${e.route} tokens=${e.tokens_before}->${e.tokens_after} saved=${e.saved}"
+}
+
+/// Collect the most recent failure from the ledger (`events` whose kind/route names an error) and
+/// from `$BTK_HOME/last_hook_failure.txt` (the harness hook's last failure excerpt). Never fails:
+/// missing state degrades to a generic manual report.
+pub fn collect(now: i64) -> Failure needs {
+    std.sys.Env,
+    std.sys.Fs,
+    std.sys.Clock,
+} {
+    let home = btk.core.paths.home_dir()
+    let events = btk.ledger.query(now - LOOKBACK_SECS, now + 60i64, Option.None)
+    let found = false
+    let pick = btk.ledger.event(now, "unknown", "unknown", "", "manual", 0u64, 0u64)
+    for i in 0..events.len() {
+        let e = events[i].clone()
+        if looks_like_failure(e.route.clone(), e.kind.clone()) {
+            pick = e
+            found = true
+        }
+    }
+    if !found && events.len() > 0u64 {
+        pick = events[events.len() - 1u64].clone()
+    }
+    let env_harness = std.sys.Env.var("BTK_HARNESS")
+    let mut_harness = pick.harness.clone()
+    match env_harness {
+        .Some(h) => if h.trim().len() > 0u64 { mut_harness = h.trim().clone() },
+        .None => (),
+    }
+    let kind = if pick.kind.is_empty() { "manual".clone() } else { pick.kind.clone() }
+    let route = if pick.route.is_empty() { "manual".clone() } else { pick.route.clone() }
+    let excerpt = match read_hook_failure() {
+        .Some(text) => text,
+        .None => excerpt_from_event(pick),
+    }
+    Failure {
+        harness: redact(mut_harness, home),
+        route: redact(route, home),
+        kind: redact(kind, home),
+        ts: pick.ts,
+        excerpt: clip(redact(excerpt, home), EXCERPT_MAX_BYTES),
+    }
+}
+
+/// The normalized error signature a report is keyed on. It deliberately excludes version, OS and
+/// arch so the same defect dedupes across releases, and includes the redacted excerpt so distinct
+/// failures on one route stay distinct.
+pub fn signature(f: Failure) -> str {
+    let route = btk.core.fingerprint.normalize(f.route)
+    let kind = btk.core.fingerprint.normalize(f.kind)
+    let excerpt = btk.core.fingerprint.normalize(f.excerpt)
+    let harness = btk.core.fingerprint.normalize(f.harness)
+    "btk.report.v1\nharness=$harness\nroute=$route\nkind=$kind\nexcerpt=$excerpt\n"
+}
+
+/// Stable fingerprint of the normalized error signature (SHA-256 hex via core).
+pub fn fingerprint(f: Failure) -> str {
+    btk.core.fingerprint.content(signature(f))
+}

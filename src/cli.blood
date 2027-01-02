@@ -18,7 +18,7 @@ commands:
   proxy      local prompt-cache-safe LLM gateway
   memory     local harness-agnostic memory store (add, search, ingest, merge, ...)
   context    assemble budgeted context; checkpoint, handoff and resume a session
-  report     opt-in, redacted defect report (planned: reporting layer)
+  report     opt-in, redacted, deduped defect report
   corpus     validate, generate and check the capability corpus
   hook       harness hook entry point (fail-open JSON on stdin/stdout)
   ledger     internal ledger utility (add, path)
@@ -57,6 +57,7 @@ pub fn route(args: [str]) -> Reply needs { std.sys.Env, std.sys.Fs, std.sys.Cloc
         "proxy" => btk.proxy.run(args),
         "init" | "uninstall" => btk.adapters.run(args),
         "hook" => btk.hooks.run(args),
+        "report" => btk.report.run(args),
         other => Reply { text: "btk: unknown command '$other' (try `btk help`)\n", code: 2u8 },
     }
 }

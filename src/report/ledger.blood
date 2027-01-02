@@ -1,0 +1,219 @@
+namespace btk.report.ledger
+
+@derive(Eq, Show)
+pub enum LedgerError {
+    Message { msg: str },
+}
+
+pub fn message(e: LedgerError) -> str {
+    match e {
+        LedgerError.Message { msg } => msg.clone(),
+    }
+}
+
+const SCHEMA_VERSION: u64 = 1u64
+
+const MIGRATION_V1: str = """
+PRAGMA user_version = 1;
+CREATE TABLE IF NOT EXISTS reports (
+    fingerprint TEXT PRIMARY KEY,
+    ts INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('inflight','sent')),
+    repo TEXT NOT NULL DEFAULT '',
+    issue_url TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS reports_ts ON reports(ts);
+"""
+
+const SELECT_STATE_SQL: str = "SELECT state FROM reports WHERE fingerprint = ?"
+
+const COUNT_SINCE_SQL: str = "SELECT COUNT(*) FROM reports WHERE ts >= ?"
+
+const INSERT_CLAIM_SQL: str = """
+INSERT INTO reports (fingerprint, ts, state, repo, issue_url)
+VALUES (?, ?, 'inflight', ?, '')
+"""
+
+const UPDATE_SENT_SQL: str = """
+UPDATE reports SET state = 'sent', issue_url = ? WHERE fingerprint = ?
+"""
+
+/// Report database path: `$BTK_HOME/report.db` or `$XDG_DATA_HOME/btk/report.db`.
+pub fn default_path() -> str needs { std.sys.Env } {
+    let paths = btk.core.paths.resolve()
+    std.path.join(paths.data_dir, "report.db")
+}
+
+pub fn day_start(now: i64) -> i64 {
+    let rem = now % 86400i64
+    if rem < 0i64 { now - rem - 86400i64 } else { now - rem }
+}
+
+fn ensure_parent(path: str) needs { std.sys.Fs } {
+    let parent: Option<str> = try std.path.parent(path)
+    match parent {
+        .Some(dir) => std.sys.Fs.make_dir_all(dir) catch { _ => () },
+        .None => (),
+    }
+}
+
+fn int_cell(v: bsqlite.OwnedVal) -> i64 {
+    v.as_i64() ?? 0i64
+}
+
+fn db_msg(e: bsqlite.Error) -> str {
+    bsqlite.error_text(e).clone()
+}
+
+fn ensure_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { LedgerError } {
+    let queried: Result<bsqlite.RowSet, bsqlite.Error> = try { db.query("PRAGMA user_version")? }
+    let rows = match queried {
+        .Ok(r) => r,
+        .Err(e) => fail LedgerError.Message { msg: db_msg(e) },
+    }
+    let version: i64 = match rows.get(0u64) {
+        .Some(row) => int_cell(row.vals[0u64]),
+        .None => 0i64,
+    }
+    if version > SCHEMA_VERSION.to_i64() {
+        fail LedgerError.Message { msg: "report ledger schema $version is newer than this btk (${SCHEMA_VERSION})".clone() }
+    }
+    if version < 1i64 {
+        let _m: bsqlite.Outcome = db.exec(MIGRATION_V1) catch { e => fail LedgerError.Message { msg: db_msg(e) } }
+    }
+}
+
+fn open_rw(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { LedgerError } {
+    ensure_parent(path)
+    let opened: Result<bsqlite.Database, bsqlite.Error> = try { bsqlite.Database.open_rw(path)? }
+    match opened {
+        .Ok(db) => db,
+        .Err(e) => fail LedgerError.Message { msg: db_msg(e) },
+    }
+}
+
+fn open_ro(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { LedgerError } {
+    let existing = std.sys.Fs.exists(path) catch { _ => false }
+    if !existing {
+        fail LedgerError.Message { msg: "missing".clone() }
+    }
+    let opened: Result<bsqlite.Database, bsqlite.Error> = try { bsqlite.Database.open(path)? }
+    match opened {
+        .Ok(db) => db,
+        .Err(e) => fail LedgerError.Message { msg: db_msg(e) },
+    }
+}
+
+/// State of one fingerprint: `Some("inflight")`, `Some("sent")`, or `None` when never attempted.
+/// A missing or corrupt database reads as `None` (fail-open).
+pub fn state_of(path: str, fingerprint: str) -> Option<str> needs { std.sys.Fs } {
+    let opened = open_ro(path) catch { _ => return .None }
+    let params: Vec<bsqlite.OwnedVal> = [
+        bsqlite.OwnedVal.Text(std.bytes.of_str(fingerprint.clone())),
+    ]
+    let queried: Result<bsqlite.RowSet, bsqlite.Error> = try { opened.query_params(SELECT_STATE_SQL, params.view_of())? }
+    let result: Option<str> = match queried {
+        .Ok(rows) => match rows.get(0u64) {
+            .Some(row) => match row.vals[0u64].as_str() {
+                .Some(s) => .Some(s.clone()),
+                .None => .Some("sent".clone()),
+            },
+            .None => .None,
+        },
+        .Err(_) => .None,
+    }
+    bsqlite.Database.close(move opened)
+    result
+}
+
+/// Number of attempts recorded in the current window (token bucket counter).
+pub fn count_since(path: str, since_ts: i64) -> u64 needs { std.sys.Fs } {
+    let opened = open_ro(path) catch { _ => return 0u64 }
+    let params: Vec<bsqlite.OwnedVal> = [
+        bsqlite.OwnedVal.Int(since_ts),
+    ]
+    let queried: Result<bsqlite.RowSet, bsqlite.Error> = try { opened.query_params(COUNT_SINCE_SQL, params.view_of())? }
+    let result: u64 = match queried {
+        .Ok(rows) => match rows.get(0u64) {
+            .Some(row) => {
+                let n = int_cell(row.vals[0u64])
+                if n < 0i64 { 0u64 } else { n.to_u64() }
+            },
+            .None => 0u64,
+        },
+        .Err(_) => 0u64,
+    }
+    bsqlite.Database.close(move opened)
+    result
+}
+
+/// Claim a fingerprint before the network call. `Ok(false)` means it was already claimed
+/// (duplicate, skipped); `Ok(true)` means this caller owns the single attempt.
+pub fn claim(path: str, fingerprint: str, ts: i64, repo: str) -> Result<bool, LedgerError> needs { std.sys.Fs } {
+    let res = claim_inner(path, fingerprint, ts, repo) catch { e => return .Err(e) }
+    res
+}
+
+fn claim_inner(path: str, fingerprint: str, ts: i64, repo: str) -> Result<bool, LedgerError> needs { std.sys.Fs } fails { LedgerError } {
+    let db = open_rw(path)?
+    ensure_schema(mut db) catch {
+        e => {
+            bsqlite.Database.close(move db)
+            return .Err(e)
+        },
+    }
+    if state_of(path, fingerprint).is_some() {
+        bsqlite.Database.close(move db)
+        return .Ok(false)
+    }
+    let _b: bsqlite.Outcome = db.exec("BEGIN IMMEDIATE") catch {
+        e => {
+            bsqlite.Database.close(move db)
+            fail LedgerError.Message { msg: db_msg(e) }
+        },
+    }
+    let params: Vec<bsqlite.OwnedVal> = [
+        bsqlite.OwnedVal.Text(std.bytes.of_str(fingerprint.clone())),
+        bsqlite.OwnedVal.Int(ts),
+        bsqlite.OwnedVal.Text(std.bytes.of_str(repo.clone())),
+    ]
+    let inserted: Result<i64, bsqlite.Error> = try { db.exec_params(INSERT_CLAIM_SQL, params.view_of())? }
+    match inserted {
+        .Ok(_) => {
+            let committed: Result<bsqlite.Outcome, bsqlite.Error> = try { db.exec("COMMIT")? }
+            match committed {
+                .Ok(_) => {
+                    bsqlite.Database.close(move db)
+                    .Ok(true)
+                },
+                .Err(e) => {
+                    let _rb: Result<bsqlite.Outcome, bsqlite.Error> = try { db.exec("ROLLBACK")? }
+                    bsqlite.Database.close(move db)
+                    fail LedgerError.Message { msg: db_msg(e) }
+                },
+            }
+        },
+        .Err(e) => {
+            let _rb: Result<bsqlite.Outcome, bsqlite.Error> = try { db.exec("ROLLBACK")? }
+            bsqlite.Database.close(move db)
+            fail LedgerError.Message { msg: db_msg(e) }
+        },
+    }
+}
+
+/// Mark a claimed fingerprint as sent after the HTTP attempt (right or wrong: never resend).
+pub fn mark_sent(path: str, fingerprint: str, issue_url: str) needs { std.sys.Fs } {
+    let db = open_rw(path) catch { _ => return }
+    ensure_schema(mut db) catch {
+        _ => {
+            bsqlite.Database.close(move db)
+            return
+        },
+    }
+    let params: Vec<bsqlite.OwnedVal> = [
+        bsqlite.OwnedVal.Text(std.bytes.of_str(issue_url.clone())),
+        bsqlite.OwnedVal.Text(std.bytes.of_str(fingerprint.clone())),
+    ]
+    let _u: i64 = db.exec_params(UPDATE_SENT_SQL, params.view_of()) catch { _ => 0i64 }
+    bsqlite.Database.close(move db)
+}

@@ -1,0 +1,94 @@
+namespace btk.report.config
+
+@derive(Eq, Show)
+pub struct ReportConfig {
+    pub enabled: bool,
+    pub repo: str,
+    pub labels: Vec<str>,
+    pub max_per_day: u64,
+    pub api_base: str,
+}
+
+pub const DEFAULT_REPO: str = "irfndi/btk"
+pub const DEFAULT_API_BASE: str = "https://api.github.com"
+pub const DEFAULT_MAX_PER_DAY: u64 = 5u64
+
+/// Opt-in is absolute: reporting is disabled unless `[report] enabled = true` says otherwise.
+pub fn defaults() -> ReportConfig {
+    let labels: Vec<str> = Vec.new()
+    labels.push("btk-report".clone())
+    ReportConfig {
+        enabled: false,
+        repo: DEFAULT_REPO.clone(),
+        labels: labels,
+        max_per_day: DEFAULT_MAX_PER_DAY,
+        api_base: DEFAULT_API_BASE.clone(),
+    }
+}
+
+fn get_bool(t: toml.Value, key: str, fallback: bool) -> bool {
+    match t.get_bool(key) {
+        .Some(v) => v,
+        .None => fallback,
+    }
+}
+
+fn get_u64(t: toml.Value, key: str, fallback: u64) -> u64 {
+    match t.get_int(key) {
+        .Some(v) => if v < 0i64 { fallback } else { v.to_u64() },
+        .None => fallback,
+    }
+}
+
+fn get_str(t: toml.Value, key: str, fallback: str) -> str {
+    match t.get_str(key) {
+        .Some(v) => if v.trim().len() == 0u64 { fallback.clone() } else { v.trim().clone() },
+        .None => fallback.clone(),
+    }
+}
+
+fn label_list(t: toml.Value) -> Option<Vec<str>> {
+    match t.get_array("labels") {
+        .Some(items) => {
+            let out: Vec<str> = Vec.new()
+            for i in 0..items.len() {
+                if items[i] is toml.Value.Str { v: s } {
+                    let trimmed = s.trim().clone()
+                    if trimmed.len() > 0u64 {
+                        out.push(trimmed)
+                    }
+                }
+            }
+            .Some(out)
+        },
+        .None => .None,
+    }
+}
+
+fn apply(move c: ReportConfig, t: toml.Value) -> ReportConfig {
+    c.enabled = get_bool(t, "enabled", c.enabled)
+    c.repo = get_str(t, "repo", c.repo)
+    c.api_base = get_str(t, "api_base", c.api_base)
+    c.max_per_day = get_u64(t, "max_per_day", c.max_per_day)
+    match label_list(t) {
+        .Some(l) => c.labels = l,
+        .None => (),
+    }
+    c
+}
+
+/// Load `[report]` from the shared config file. Missing or malformed config falls back to the
+/// safe defaults (disabled), so the layer never crashes or silently enables itself.
+pub fn load(path: str) -> ReportConfig needs { std.sys.Fs } {
+    let c = defaults()
+    let present = std.sys.Fs.exists(path) catch { _ => false }
+    if !present {
+        return c
+    }
+    let text = std.sys.Fs.read_text(path) catch { _ => return c }
+    let root = toml.parse(text) catch { _ => return c }
+    match root.get_table("report") {
+        .Some(t) => apply(move c, t),
+        .None => c,
+    }
+}

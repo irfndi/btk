@@ -441,10 +441,10 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `telemetry.cache_hits` | telemetry | Cache hit ratio and cache write cost are derived from provider usage fields per session. | integration, e2e | planned | 22 |
 | `telemetry.export` | telemetry | Export the ledger as JSON/CSV for dashboards without sending anything off-machine. | integration | planned | all |
 | `telemetry.local_only` | telemetry | No content or telemetry leaves the machine unless the user opts in. | e2e | planned | all |
-| `report.fingerprint_dedupe` | reporting | Defects collapse to a stable fingerprint so one issue is filed per distinct failure. | integration, lean | planned | all |
-| `report.redaction` | reporting | Reports carry versions and rule ids only after content and secrets are scrubbed. | fuzz, integration | planned | all |
-| `report.opt_in_ratelimit` | reporting | Auto-reporting is opt-in, rate-limited and at-most-once per fingerprint. | e2e, tla | planned | all |
-| `report.upstream_issue` | reporting | Deduped issues are filed upstream through GitHub API or `gh issue create`. | e2e, tla | planned | all |
+| `report.fingerprint_dedupe` | reporting | Defects collapse to a stable fingerprint so one issue is filed per distinct failure. | integration, lean | implemented | all |
+| `report.redaction` | reporting | Reports carry versions and rule ids only after content and secrets are scrubbed. | fuzz, integration | implemented | all |
+| `report.opt_in_ratelimit` | reporting | Auto-reporting is opt-in, rate-limited and at-most-once per fingerprint. | e2e, tla | implemented | all |
+| `report.upstream_issue` | reporting | Deduped issues are filed upstream through GitHub API or `gh issue create`. | e2e, tla | implemented | all |
 | `install.script` | install | One-line curl install (Linux/macOS, checksum verified) plus package-manager channels. | e2e | implemented | all |
 | `init.detect` | install | `btk init` detects installed harnesses by binary, config dir and env, and proposes the exact wiring. | integration, e2e | implemented | 31 |
 | `init.dry_run` | install | `btk init --dry-run` shows every planned file change without writing. | integration | implemented | all |

@@ -1,0 +1,242 @@
+namespace btk.tests
+
+const REPORT_E2E_STUB: str = """
+import sys, json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+PORT=int(sys.argv[1]); LOG=sys.argv[2]
+class H(BaseHTTPRequestHandler):
+    protocol_version='HTTP/1.1'
+    def do_POST(self):
+        n=int(self.headers.get('Content-Length','0') or 0)
+        body=self.rfile.read(n).decode()
+        rec={'method':'POST','path':self.path,'auth':self.headers.get('Authorization'),'accept':self.headers.get('Accept'),'ua':self.headers.get('User-Agent'),'ct':self.headers.get('Content-Type'),'body':body}
+        with open(LOG,'a') as f: f.write(json.dumps(rec)+'\\n')
+        resp=b'{"html_url":"http://127.0.0.1/issue/1","number":1}'
+        self.send_response(201); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(resp))); self.end_headers(); self.wfile.write(resp)
+    def log_message(self,*a): pass
+ThreadingHTTPServer(('127.0.0.1',PORT),H).serve_forever()
+"""
+
+const REPORT_E2E_DRIVER: str = """
+import sys, os, json, time, socket, subprocess
+BIN, DIR = sys.argv[1], sys.argv[2]
+def free_port():
+    s=socket.socket(); s.bind(('127.0.0.1',0)); p=s.getsockname()[1]; s.close(); return p
+port=free_port(); log=os.path.join(DIR,'requests.jsonl')
+stub=subprocess.Popen([sys.executable, os.path.join(DIR,'stub.py'), str(port), log], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+for _ in range(100):
+    try:
+        s=socket.create_connection(('127.0.0.1',port),0.1); s.close(); break
+    except OSError: time.sleep(0.05)
+def reqs():
+    if not os.path.exists(log): return []
+    lines=[l for l in open(log).read().splitlines() if l.strip()]
+    return [json.loads(l) for l in lines]
+def make_home(name, max_per_day=5, enabled=True):
+    h=os.path.join(DIR,name); os.makedirs(h,exist_ok=True)
+    cfg='[report]\\n'
+    if enabled: cfg+='enabled = true\\n'
+    cfg+='repo = "acme/btk"\\nlabels = ["btk","bug"]\\n'
+    cfg+='api_base = "http://127.0.0.1:%d"\\nmax_per_day = %d\\n'%(port,max_per_day)
+    open(os.path.join(h,'config.toml'),'w').write(cfg)
+    return h
+def seed(home, route, kind, err):
+    now=str(int(time.time()))
+    subprocess.run([BIN,'ledger','add','--before','100','--after','50','--route',route,'--kind',kind,'--harness','claude-code','--ts',now], env=dict(os.environ,BTK_HOME=home), capture_output=True)
+    open(os.path.join(home,'last_hook_failure.txt'),'w').write(err)
+HOST_SECRET='testtoken-not-a-secret-123'
+def run(home, args, token=HOST_SECRET, stdin=None):
+    env=dict(os.environ,BTK_HOME=home)
+    if token is None: env.pop('GITHUB_TOKEN',None)
+    else: env['GITHUB_TOKEN']=token
+    return subprocess.run([BIN,'report']+args, env=env, input=stdin, capture_output=True, text=True)
+SECRET='ghp_abcdefghijklmnopqrstuvwxyz0123456789'
+SK='sk-live-secret-abcdef123456'
+home1=make_home('home1',5)
+HOME_DIR=os.environ.get('HOME','/home/user')
+seed(home1,'git status','hook.error','parse failed for alice@example.com token '+SECRET+' '+SK+' in '+os.path.join(HOME_DIR,'project'))
+r=run(home1,['--dry-run'],token=HOST_SECRET)
+assert r.returncode==0, r.stderr
+assert 'dry run' in r.stdout, r.stdout
+assert '[REDACTED]' in r.stdout and SECRET not in r.stdout and 'alice@example.com' not in r.stdout, r.stdout
+assert os.path.join(HOME_DIR,'project') not in r.stdout, r.stdout
+assert len(reqs())==0, reqs()
+assert os.path.exists(os.path.join(home1,'report.db')) is False
+r=run(home1,['--dry-run','--json'],token=HOST_SECRET)
+j=json.loads(r.stdout)
+assert j['status']=='would_file' and j['dry_run'] is True and j['repo']=='acme/btk', j
+r=run(home1,['--yes'])
+assert r.returncode==0 and 'filed' in r.stdout, (r.returncode,r.stdout,r.stderr)
+rq=reqs(); assert len(rq)==1, rq
+rec=rq[0]
+assert rec['method']=='POST' and rec['path']=='/repos/acme/btk/issues', rec
+assert rec['auth']=='Bearer '+HOST_SECRET, rec
+assert rec['accept']=='application/vnd.github+json', rec
+assert rec['ct']=='application/json', rec
+payload=json.loads(rec['body'])
+assert payload['labels']==['btk','bug'], payload
+assert payload['title'].startswith('btk report:'), payload
+body=payload['body']
+assert 'hook.error' in body and 'git status' in body and '0.0.1' in body, body
+assert 'fingerprint' in body and 'environment' in body, body
+assert SECRET not in rec['body'] and SK not in rec['body'] and 'alice@example.com' not in rec['body'], rec['body']
+assert os.path.join(HOME_DIR,'project') not in rec['body'], rec['body']
+assert HOST_SECRET not in rec['body'], rec['body']
+assert '[REDACTED]' in body, body
+fp_line=[l for l in r.stdout.splitlines()]
+r2=run(home1,['--yes'])
+assert r2.returncode==0 and 'skipped duplicate' in r2.stdout, (r2.stdout,r2.stderr)
+assert len(reqs())==1, reqs()
+home2=make_home('home2',1)
+seed(home2,'cargo test','exec.error','first distinct failure')
+r=run(home2,['--yes'])
+assert r.returncode==0 and 'filed' in r.stdout, (r.stdout,r.stderr)
+assert len(reqs())==2, reqs()
+seed(home2,'cargo test','exec.error','second distinct failure')
+r=run(home2,['--yes'])
+assert 'daily filing cap' in r.stdout, (r.stdout,r.stderr)
+assert len(reqs())==2, reqs()
+home3=make_home('home3',5)
+seed(home3,'pytest','exec.error','needs a token')
+r=run(home3,['--yes'],token=None)
+assert r.returncode!=0 and 'GITHUB_TOKEN' in r.stderr, (r.returncode,r.stdout,r.stderr)
+assert len(reqs())==2, reqs()
+home4=make_home('home4',5,enabled=False)
+seed(home4,'pytest','exec.error','disabled config')
+r=run(home4,['--yes'])
+assert r.returncode!=0 and 'disabled' in r.stderr, (r.returncode,r.stdout,r.stderr)
+assert len(reqs())==2, reqs()
+home5=make_home('home5',5)
+seed(home5,'tsc','exec.error','needs confirmation')
+r=run(home5,[],stdin='\\n')
+assert r.returncode!=0 and len(reqs())==2, (r.returncode,r.stdout,r.stderr)
+r=run(home5,[],stdin='y\\n')
+assert r.returncode==0 and 'filed' in r.stdout, (r.stdout,r.stderr)
+assert len(reqs())==3, reqs()
+stub.terminate()
+print('OK')
+"""
+
+fn report_e2e_run_shell(script: str) -> (u8, str, str) needs { std.sys.Process, std.sys.Env } {
+    let output = std.sys.Process.run_status(std.sys.shell_command(script)) catch {
+        _ => return (255u8, "".clone(), "spawn failed".clone())
+    }
+    let code = match output.status {
+        std.sys.Exit.Code { code } => code,
+        _ => 254u8,
+    }
+    (code, output.stdout.clone(), output.stderr.clone())
+}
+
+fn report_e2e_bin(tmp_path: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match std.sys.Env.var("BTK_TEST_BIN") {
+        .Some(p) => return .Ok(p),
+        .None => (),
+    }
+    let local = "./btk"
+    let present = std.sys.Fs.exists(local) catch { _ => false }
+    if present { return .Ok(local.clone()) }
+    let built = std.path.join(tmp_path, "btk-report-e2e-bin")
+    let output = std.sys.Process.run_status(std.sys.shell_command("blood build -o $built")) catch {
+        _ => return .Err("blood build could not run".clone())
+    }
+    let ok = match output.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        _ => false,
+    }
+    if ok { .Ok(built) } else { .Err("blood build failed".clone()) }
+}
+
+/// End-to-end: a local stub GitHub API asserts the exact request, dedupe at-most-once, the daily
+/// cap, opt-in gating, confirmation, and that planted secrets never reach the request body.
+test "report e2e files once, redacts, dedupes, rate-limits and stays opt-in" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-report-e2e")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let stub_path = std.path.join(dir, "stub.py")
+        let driver_path = std.path.join(dir, "driver.py")
+        std.sys.write_text(stub_path, REPORT_E2E_STUB.clone()) catch { _ => () }
+        std.sys.write_text(driver_path, REPORT_E2E_DRIVER.clone()) catch { _ => () }
+        let bin = match report_e2e_bin(dir) {
+            .Ok(b) => b,
+            .Err(msg) => {
+                dbg(msg)
+                assert false
+                return
+            },
+        }
+        let script = "timeout 60 python3 $driver_path $bin $dir"
+        let (code, out, err) = report_e2e_run_shell(script)
+        if code != 0u8 {
+            dbg(out)
+            dbg(err)
+        }
+        assert code == 0u8
+    }
+}
+
+fn report_random_text(mut random: std.Tape, len: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    for _i in 0..len {
+        let n = random.pick(26u64)
+        out.push_byte(97u8 + n.to_u8())
+    }
+    try { out.to_str()? } catch { _ => "".clone() }
+}
+
+/// Property: the fingerprint is stable under the normalization variations a real error excerpt
+/// picks up (trailing spaces, CRLF, blank-line runs) and changes when the excerpt changes.
+test "report fingerprint is stable across normalized variants" (seed: u64, mut random: std.Tape) {
+    let route = report_random_text(mut random, random.pick(20u64) + 1u64)
+    let excerpt = report_random_text(mut random, random.pick(60u64) + 1u64)
+    let f = btk.report.failure.Failure {
+        harness: "claude-code".clone(),
+        route: route,
+        kind: "hook.error".clone(),
+        ts: 1700000000i64,
+        excerpt: excerpt,
+    }
+    let g = btk.report.failure.Failure {
+        harness: "${f.harness}   ".clone(),
+        route: "${f.route}\r\n".clone(),
+        kind: "${f.kind} ".clone(),
+        ts: 1700000005i64,
+        excerpt: "${f.excerpt}  \r\n\r\n".clone(),
+    }
+    assert btk.report.failure.fingerprint(f) == btk.report.failure.fingerprint(g)
+    let h = btk.report.failure.Failure {
+        harness: f.harness.clone(),
+        route: f.route.clone(),
+        kind: f.kind.clone(),
+        ts: f.ts,
+        excerpt: "${f.excerpt}x".clone(),
+    }
+    assert btk.report.failure.fingerprint(f) != btk.report.failure.fingerprint(h)
+    assert btk.report.failure.fingerprint(f).len() == 64u64
+}
+
+/// Fuzz: random text with a planted secret, e-mail and home path never leaks after redaction.
+test "report redaction scrubs planted secrets from random text" (seed: u64, mut random: std.Tape) {
+    let noise = report_random_text(mut random, random.pick(200u64))
+    let secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+    let raw = "${noise} token=${secret} mail=alice@example.com path=/home/tester/work sk-ant-0987654321abcdef"
+    let cleaned = btk.core.redact.text_with(raw, "/home/tester")
+    assert !cleaned.contains(secret)
+    assert !cleaned.contains("alice@example.com")
+    assert !cleaned.contains("sk-ant-0987654321abcdef")
+    assert !cleaned.contains("/home/tester")
+    assert cleaned.contains("[REDACTED]")
+    assert cleaned.contains("[email]")
+    assert cleaned.contains("~/work")
+    let f = btk.report.failure.Failure {
+        harness: "codex".clone(),
+        route: "cargo test".clone(),
+        kind: "exec.error".clone(),
+        ts: 0i64,
+        excerpt: cleaned.clone(),
+    }
+    let body = btk.report.render.body(f, "fp123", "0.0.1", "/home/tester")
+    assert !body.contains(secret)
+    assert !body.contains("alice@example.com")
+}
