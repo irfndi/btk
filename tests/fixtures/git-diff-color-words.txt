@@ -1,0 +1,76 @@
+[1mdiff --git i/src/f0.rs w/src/f0.rs[m
+[1mindex ae258fb..73b982a 100644[m
+[1m--- i/src/f0.rs[m
+[1m+++ w/src/f0.rs[m
+[36m@@ -1,14 +1,14 @@[m
+fn sample() {[m
+    let token_1 = [31mold_value_1;[m[32mnew_value_1;[m
+    let token_2 = [31mold_value_2;[m[32mnew_value_2;[m
+    let token_3 = [31mold_value_3;[m[32mnew_value_3;[m
+    let token_4 = [31mold_value_4;[m[32mnew_value_4;[m
+    let token_5 = [31mold_value_5;[m[32mnew_value_5;[m
+    let token_6 = [31mold_value_6;[m[32mnew_value_6;[m
+    let token_7 = [31mold_value_7;[m[32mnew_value_7;[m
+    let token_8 = [31mold_value_8;[m[32mnew_value_8;[m
+    let token_9 = [31mold_value_9;[m[32mnew_value_9;[m
+    let token_10 = [31mold_value_10;[m[32mnew_value_10;[m
+    let token_11 = [31mold_value_11;[m[32mnew_value_11;[m
+    let token_12 = [31mold_value_12;[m[32mnew_value_12;[m
+}[m
+[1mdiff --git i/src/f1.rs w/src/f1.rs[m
+[1mindex ae258fb..73b982a 100644[m
+[1m--- i/src/f1.rs[m
+[1m+++ w/src/f1.rs[m
+[36m@@ -1,14 +1,14 @@[m
+fn sample() {[m
+    let token_1 = [31mold_value_1;[m[32mnew_value_1;[m
+    let token_2 = [31mold_value_2;[m[32mnew_value_2;[m
+    let token_3 = [31mold_value_3;[m[32mnew_value_3;[m
+    let token_4 = [31mold_value_4;[m[32mnew_value_4;[m
+    let token_5 = [31mold_value_5;[m[32mnew_value_5;[m
+    let token_6 = [31mold_value_6;[m[32mnew_value_6;[m
+    let token_7 = [31mold_value_7;[m[32mnew_value_7;[m
+    let token_8 = [31mold_value_8;[m[32mnew_value_8;[m
+    let token_9 = [31mold_value_9;[m[32mnew_value_9;[m
+    let token_10 = [31mold_value_10;[m[32mnew_value_10;[m
+    let token_11 = [31mold_value_11;[m[32mnew_value_11;[m
+    let token_12 = [31mold_value_12;[m[32mnew_value_12;[m
+}[m
+[1mdiff --git i/src/f2.rs w/src/f2.rs[m
+[1mindex ae258fb..73b982a 100644[m
+[1m--- i/src/f2.rs[m
+[1m+++ w/src/f2.rs[m
+[36m@@ -1,14 +1,14 @@[m
+fn sample() {[m
+    let token_1 = [31mold_value_1;[m[32mnew_value_1;[m
+    let token_2 = [31mold_value_2;[m[32mnew_value_2;[m
+    let token_3 = [31mold_value_3;[m[32mnew_value_3;[m
+    let token_4 = [31mold_value_4;[m[32mnew_value_4;[m
+    let token_5 = [31mold_value_5;[m[32mnew_value_5;[m
+    let token_6 = [31mold_value_6;[m[32mnew_value_6;[m
+    let token_7 = [31mold_value_7;[m[32mnew_value_7;[m
+    let token_8 = [31mold_value_8;[m[32mnew_value_8;[m
+    let token_9 = [31mold_value_9;[m[32mnew_value_9;[m
+    let token_10 = [31mold_value_10;[m[32mnew_value_10;[m
+    let token_11 = [31mold_value_11;[m[32mnew_value_11;[m
+    let token_12 = [31mold_value_12;[m[32mnew_value_12;[m
+}[m
+[1mdiff --git i/src/f3.rs w/src/f3.rs[m
+[1mindex ae258fb..73b982a 100644[m
+[1m--- i/src/f3.rs[m
+[1m+++ w/src/f3.rs[m
+[36m@@ -1,14 +1,14 @@[m
+fn sample() {[m
+    let token_1 = [31mold_value_1;[m[32mnew_value_1;[m
+    let token_2 = [31mold_value_2;[m[32mnew_value_2;[m
+    let token_3 = [31mold_value_3;[m[32mnew_value_3;[m
+    let token_4 = [31mold_value_4;[m[32mnew_value_4;[m
+    let token_5 = [31mold_value_5;[m[32mnew_value_5;[m
+    let token_6 = [31mold_value_6;[m[32mnew_value_6;[m
+    let token_7 = [31mold_value_7;[m[32mnew_value_7;[m
+    let token_8 = [31mold_value_8;[m[32mnew_value_8;[m
+    let token_9 = [31mold_value_9;[m[32mnew_value_9;[m
+    let token_10 = [31mold_value_10;[m[32mnew_value_10;[m
+    let token_11 = [31mold_value_11;[m[32mnew_value_11;[m
+    let token_12 = [31mold_value_12;[m[32mnew_value_12;[m
+}[m

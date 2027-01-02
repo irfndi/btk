@@ -1,0 +1,76 @@
+diff --git i/src/f0.rs w/src/f0.rs
+index ae258fb..73b982a 100644
+--- i/src/f0.rs
++++ w/src/f0.rs
+@@ -1,14 +1,14 @@
+fn sample() {
+    let token_1 = [-old_value_1;-]{+new_value_1;+}
+    let token_2 = [-old_value_2;-]{+new_value_2;+}
+    let token_3 = [-old_value_3;-]{+new_value_3;+}
+    let token_4 = [-old_value_4;-]{+new_value_4;+}
+    let token_5 = [-old_value_5;-]{+new_value_5;+}
+    let token_6 = [-old_value_6;-]{+new_value_6;+}
+    let token_7 = [-old_value_7;-]{+new_value_7;+}
+    let token_8 = [-old_value_8;-]{+new_value_8;+}
+    let token_9 = [-old_value_9;-]{+new_value_9;+}
+    let token_10 = [-old_value_10;-]{+new_value_10;+}
+    let token_11 = [-old_value_11;-]{+new_value_11;+}
+    let token_12 = [-old_value_12;-]{+new_value_12;+}
+}
+diff --git i/src/f1.rs w/src/f1.rs
+index ae258fb..73b982a 100644
+--- i/src/f1.rs
++++ w/src/f1.rs
+@@ -1,14 +1,14 @@
+fn sample() {
+    let token_1 = [-old_value_1;-]{+new_value_1;+}
+    let token_2 = [-old_value_2;-]{+new_value_2;+}
+    let token_3 = [-old_value_3;-]{+new_value_3;+}
+    let token_4 = [-old_value_4;-]{+new_value_4;+}
+    let token_5 = [-old_value_5;-]{+new_value_5;+}
+    let token_6 = [-old_value_6;-]{+new_value_6;+}
+    let token_7 = [-old_value_7;-]{+new_value_7;+}
+    let token_8 = [-old_value_8;-]{+new_value_8;+}
+    let token_9 = [-old_value_9;-]{+new_value_9;+}
+    let token_10 = [-old_value_10;-]{+new_value_10;+}
+    let token_11 = [-old_value_11;-]{+new_value_11;+}
+    let token_12 = [-old_value_12;-]{+new_value_12;+}
+}
+diff --git i/src/f2.rs w/src/f2.rs
+index ae258fb..73b982a 100644
+--- i/src/f2.rs
++++ w/src/f2.rs
+@@ -1,14 +1,14 @@
+fn sample() {
+    let token_1 = [-old_value_1;-]{+new_value_1;+}
+    let token_2 = [-old_value_2;-]{+new_value_2;+}
+    let token_3 = [-old_value_3;-]{+new_value_3;+}
+    let token_4 = [-old_value_4;-]{+new_value_4;+}
+    let token_5 = [-old_value_5;-]{+new_value_5;+}
+    let token_6 = [-old_value_6;-]{+new_value_6;+}
+    let token_7 = [-old_value_7;-]{+new_value_7;+}
+    let token_8 = [-old_value_8;-]{+new_value_8;+}
+    let token_9 = [-old_value_9;-]{+new_value_9;+}
+    let token_10 = [-old_value_10;-]{+new_value_10;+}
+    let token_11 = [-old_value_11;-]{+new_value_11;+}
+    let token_12 = [-old_value_12;-]{+new_value_12;+}
+}
+diff --git i/src/f3.rs w/src/f3.rs
+index ae258fb..73b982a 100644
+--- i/src/f3.rs
++++ w/src/f3.rs
+@@ -1,14 +1,14 @@
+fn sample() {
+    let token_1 = [-old_value_1;-]{+new_value_1;+}
+    let token_2 = [-old_value_2;-]{+new_value_2;+}
+    let token_3 = [-old_value_3;-]{+new_value_3;+}
+    let token_4 = [-old_value_4;-]{+new_value_4;+}
+    let token_5 = [-old_value_5;-]{+new_value_5;+}
+    let token_6 = [-old_value_6;-]{+new_value_6;+}
+    let token_7 = [-old_value_7;-]{+new_value_7;+}
+    let token_8 = [-old_value_8;-]{+new_value_8;+}
+    let token_9 = [-old_value_9;-]{+new_value_9;+}
+    let token_10 = [-old_value_10;-]{+new_value_10;+}
+    let token_11 = [-old_value_11;-]{+new_value_11;+}
+    let token_12 = [-old_value_12;-]{+new_value_12;+}
+}

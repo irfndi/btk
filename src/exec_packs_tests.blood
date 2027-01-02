@@ -92,6 +92,8 @@ test "filter packs refuse malformed TOML and malformed rules" (seed: u64, mut ra
         "name = 'fixture'\nkinds = ['test']\ndrop_contains = ['']",
         "name = 'fixture'\nkinds = ['test']\ndrop_dividers = 3",
         "name = 'fixture'\nkinds = ['git-diff']\nmax_diff_context = -1",
+        "name = 'fixture'\nkinds = ['test']\nsummary = 'bogus'",
+        "name = 'fixture'\nkinds = ['test']\nsummary = 3",
     ]
     for i in 0..bad.len() {
         let result: Result<btk.exec.packs.Pack, btk.exec.packs.PackError> = try btk.exec.packs.parse(bad[i], path)
@@ -103,4 +105,214 @@ test "filter packs refuse malformed TOML and malformed rules" (seed: u64, mut ra
             .Ok(_) => assert false,
         }
     }
+}
+
+/// A `diff --git` series of `files` one-hunk files, `lines` +/- pairs per file.
+fn synth_diff(files: u64, lines: u64) -> str {
+    let out = "".clone()
+    for f in 0..files {
+        out.push("diff --git a/src/f$f.rs b/src/f$f.rs\n")
+        out.push("--- a/src/f$f.rs\n+++ b/src/f$f.rs\n@@ -1,$lines +1,$lines @@\n")
+        for i in 0..lines {
+            out.push("-old line $i of $f\n+new line $i of $f\n")
+        }
+    }
+    out
+}
+
+/// A default `git log` of `commits` commits, each with a one-line indented subject.
+fn synth_log(commits: u64) -> str {
+    let out = "".clone()
+    for c in 0..commits {
+        out.push("commit 0123456789abcdef0123456789abcdef0123456789\n")
+        out.push("Author: A <a@b.c>\nDate:   today\n\n")
+        out.push("    subject number $c\n\n")
+    }
+    out
+}
+
+test "lossy summaries compress large diffs, logs, push noise and repeated warnings" {
+    let packs = btk.exec.packs.builtins()
+
+    // a five-file diff collapses to git's own summary phrasing plus per-file counts
+    let diff = synth_diff(5u64, 20u64)
+    let shaped = btk.exec.shape.shape_with_packs(.GitDiff, ["git", "diff"], packs, diff.clone(), 100000u64)
+    assert shaped.starts_with("[btk] summary: 5 files changed, 100 insertions(+), 100 deletions(-)")
+    assert shaped.contains("src/f3.rs | +20 -20")
+    assert !shaped.contains("new line 3")
+    assert shaped.len() < diff.len() / 2u64
+
+    // small diffs stay readable: no summary, hunk content intact
+    let small = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n"
+    let kept = btk.exec.shape.shape_with_packs(.GitDiff, ["git", "diff"], packs, small.clone(), 100000u64)
+    assert kept.contains("+new")
+    assert !kept.contains("[btk] summary:")
+
+    // a content-format flag is the user asking for the bytes themselves: no summary
+    let withstat = btk.exec.shape.shape_with_packs(.GitDiff, ["git", "diff", "--stat"], packs, diff.clone(), 100000u64)
+    assert !withstat.starts_with("[btk] summary:")
+    let unified = btk.exec.shape.shape_with_packs(.GitDiff, ["git", "diff", "-U8"], packs, diff.clone(), 100000u64)
+    assert !unified.starts_with("[btk] summary:")
+
+    // a hard error anywhere in the output keeps the full text: errors are the signal
+    let broken = "$diff\nfatal: bad object HEAD\n"
+    let errored = btk.exec.shape.shape_with_packs(.GitDiff, ["git", "diff"], packs, broken.clone(), 100000u64)
+    assert !errored.starts_with("[btk] summary:")
+
+    // a 25-commit log caps at 20 one-line rows and counts what it cut
+    let log = synth_log(25u64)
+    let logged = btk.exec.shape.shape_with_packs(.GitLog, ["git", "log"], packs, log.clone(), 100000u64)
+    assert logged.starts_with("[btk] summary: first 20 of 25 commits")
+    assert logged.contains("01234567 subject number 0")
+    assert logged.contains("subject number 19")
+    assert !logged.contains("subject number 20")
+    assert !logged.contains("Author:")
+    assert logged.len() < log.len() / 2u64
+
+    // a log the user formatted or patched keeps its bytes
+    let patchy = btk.exec.shape.shape_with_packs(.GitLog, ["git", "log", "-p"], packs, log.clone(), 100000u64)
+    assert !patchy.starts_with("[btk] summary:")
+    let fmt = btk.exec.shape.shape_with_packs(.GitLog, ["git", "log", "--format=%h"], packs, log.clone(), 100000u64)
+    assert !fmt.starts_with("[btk] summary:")
+
+    // push transfer spam collapses to the outcome; ref updates survive
+    let push = "Enumerating objects: 5, done.\nCounting objects: 100% (5/5), done.\nCompressing objects: 100% (3/3), done.\nWriting objects: 100% (3/3), 900 bytes | 900.00 KiB/s, done.\nTotal 3 (delta 0), reused 0 (delta 0)\nTo /workspace/origin.git\n * [new branch]      main -> main\n"
+    let pushed = btk.exec.shape.shape_with_packs(.Git, ["git", "push"], packs, push.clone(), 100000u64)
+    assert pushed.starts_with("[btk] summary:")
+    assert pushed.contains("transfer noise lines dropped")
+    assert pushed.contains("[new branch]")
+    assert !pushed.contains("Writing objects")
+    assert !pushed.contains("Total 3")
+
+    // repeated warnings condense; the first block of a kind keeps its excerpt and hint
+    let warn = "warning: unused variable: `x`\n --> src/a.rs:1:1\n  |\n1 | let x = 1;\n  |\n\nwarning: unused variable: `x`\n --> src/b.rs:2:2\n  |\n2 | let y = 2;\n  |\n"
+    let warned = btk.exec.shape.shape_with_packs(.Build, ["cargo", "build"], packs, warn.clone(), 100000u64)
+    assert warned.starts_with("[btk] summary:")
+    assert warned.contains("warning detail lines dropped")
+    assert warned.contains("1 | let x = 1;")
+    assert warned.contains("--> src/b.rs:2:2")
+    assert !warned.contains("2 | let y = 2;")
+}
+
+test "lossy summaries never expand and stay idempotent on structured inputs" (seed: u64, mut random: std.Tape) {
+    let packs = btk.exec.packs.builtins()
+    let pick = random.pick(3u64)
+    let files = random.uint_span(1u64, 8u64)
+    let lines = random.uint_span(1u64, 30u64)
+    let input = if pick == 0u64 {
+        synth_diff(files, lines)
+    } else if pick == 1u64 {
+        synth_log(random.uint_span(1u64, 30u64))
+    } else {
+        let push = "".clone()
+        push.push("Enumerating objects: 5, done.\n")
+        for i in 0..random.uint_span(1u64, 10u64) { push.push("Writing objects: 100% (3/3), done.\n") }
+        push.push("To /tmp/x.git\n * [new branch]      main -> main\n")
+        push
+    }
+    let (kind, argv) = if pick == 0u64 {
+        (btk.exec.classify.Kind.GitDiff, ["git", "diff"])
+    } else if pick == 1u64 {
+        (btk.exec.classify.Kind.GitLog, ["git", "log"])
+    } else {
+        (btk.exec.classify.Kind.Git, ["git", "push"])
+    }
+    let budget = 100000u64
+    let shaped = btk.exec.shape.shape_with_packs(kind, argv, packs, input.clone(), budget)
+    assert btk.exec.shape.shape_with_packs(kind, argv, packs, shaped.clone(), budget) == shaped
+    let open = btk.exec.shape.fail_open_with_packs(kind, argv, packs, input.clone(), budget)
+    assert open.len() <= input.len()
+    assert btk.exec.shape.fail_open_with_packs(kind, argv, packs, open.clone(), budget) == open
+}
+
+test "lossy summaries: real git log file-detail formats bypass summaries" {
+    provide { std.sys.Host } {
+        let packs = btk.exec.packs.builtins()
+        let numstat = std.sys.Fs.read_text("tests/fixtures/git-log-numstat.txt")?
+        let numargv = ["git", "log", "--numstat"]
+        assert btk.exec.classify.classify(numargv) == .GitLogFiles
+        let numout = btk.exec.shape.shape_with_packs(.GitLogFiles, numargv, packs, numstat, 100000u64)
+        assert !numout.starts_with("[btk] summary:")
+        assert numout.contains("1\t1\tsrc/f3.rs")
+
+        let stat = std.sys.Fs.read_text("tests/fixtures/git-log-stat-width.txt")?
+        let statargv = ["git", "log", "--stat=120"]
+        assert btk.exec.classify.classify(statargv) == .GitLogFiles
+        let statout = btk.exec.shape.shape_with_packs(.GitLogFiles, statargv, packs, stat, 100000u64)
+        assert !statout.starts_with("[btk] summary:")
+        assert statout.contains("src/f3.rs |")
+        assert statout.contains("1 file changed")
+    }
+}
+
+test "lossy summaries: real word diff formats bypass summaries and retain edits" {
+    provide { std.sys.Host } {
+        let packs = btk.exec.packs.builtins()
+        let word = std.sys.Fs.read_text("tests/fixtures/git-diff-word-diff.txt")?
+        let wordout = btk.exec.shape.shape_with_packs(.GitDiff, ["git", "diff", "--word-diff"], packs, word, 100000u64)
+        assert !wordout.starts_with("[btk] summary:")
+        assert wordout.contains("[-old_value_1;-]")
+        assert wordout.contains("{+new_value_12;+}")
+        assert wordout.contains("diff --git i/src/f3.rs w/src/f3.rs")
+
+        let color = std.sys.Fs.read_text("tests/fixtures/git-diff-color-words.txt")?
+        let colorout = btk.exec.shape.shape_with_packs(.GitDiff, ["git", "diff", "--color-words"], packs, color, 100000u64)
+        assert !colorout.starts_with("[btk] summary:")
+        assert colorout.contains("new_value_12;")
+        assert colorout.contains("diff --git i/src/f3.rs w/src/f3.rs")
+    }
+}
+
+test "lossy summaries: git grep matches are not transfer progress" {
+    let packs = btk.exec.packs.builtins()
+    let grep = "src/report.rs:12:Total coverage: 93% (93/100)\nsrc/other.rs:4:uses 100% (1/1) of the cache\n"
+    let out = btk.exec.shape.shape_with_packs(.Git, ["git", "grep", "-h", "-e", "coverage"], packs, grep, 100000u64)
+    assert !out.starts_with("[btk] summary:")
+    assert out.trim_end() == grep.trim_end()
+    assert out.contains("Total coverage: 93% (93/100)")
+
+    let grep_h = "Total coverage: 93% (93/100)\nTotal branches: 88% (88/100)\nTotal functions: 95% (95/100)\nTotal lines: 92% (92/100)\n"
+    let out_h = btk.exec.shape.shape_with_packs(.Git, ["git", "grep", "-h", "-e", "coverage"], packs, grep_h, 100000u64)
+    assert !out_h.starts_with("[btk] summary:")
+    assert out_h.trim_end() == grep_h.trim_end()
+    assert out_h.contains("Total coverage: 93% (93/100)")
+    assert out_h.contains("Total lines: 92% (92/100)")
+
+    let transfer = "Enumerating objects: 5, done.\nCounting objects: 100% (5/5), done.\nWriting objects: 100% (3/3), done.\nTotal 3 (delta 0), reused 0 (delta 0)\nremote: Total coverage: 93% (93/100)\nremote: important hooks output\nTo /tmp/x.git\n ! [rejected] main -> main (non-fast-forward)\n"
+    let pushed = btk.exec.shape.shape_with_packs(.Git, ["git", "push"], packs, transfer, 100000u64)
+    assert pushed.starts_with("[btk] summary:")
+    assert !pushed.contains("Writing objects")
+    assert !pushed.contains("Total 3 (delta 0)")
+    assert pushed.contains("remote: Total coverage: 93% (93/100)")
+    assert pushed.contains("remote: important hooks output")
+    assert pushed.contains("[rejected]")
+}
+
+test "lossy summaries: diff metadata resolves noprefix, spaces, quotes, renames and deletions" {
+    let packs = btk.exec.packs.builtins()
+    let patch = "".clone()
+    patch.push("diff --git src/app.rs src/app.rs\n--- src/app.rs\n+++ src/app.rs\n@@ -1 +1 @@\n-old\n+new\n")
+    patch.push("diff --git a/src/prefix b/b-file.rs b/src/prefix b/b-file.rs\n--- a/src/prefix b/b-file.rs\t\n+++ b/src/prefix b/b-file.rs\t\n@@ -1 +1 @@\n-old\n+new\n")
+    patch.push("diff --git i/src/mnemonic.rs w/src/mnemonic.rs\n--- i/src/mnemonic.rs\n+++ w/src/mnemonic.rs\n@@ -1 +1 @@\n-old\n+new\n")
+    patch.push("diff --git \"a/src/dir with space/file\\tname.rs\" \"b/src/dir with space/file\\tname.rs\"\n")
+    patch.push("--- \"a/src/dir with space/file\\tname.rs\"\t\n+++ \"b/src/dir with space/file\\tname.rs\"\t\n@@ -1 +1 @@\n-old\n+new\n")
+    patch.push("diff --git a/old.rs b/src/renamed file.rs\nsimilarity index 90%\nrename from old.rs\nrename to src/renamed file.rs\n")
+    patch.push("diff --git a/src/deleted.rs b/src/deleted.rs\ndeleted file mode 100644\n--- a/src/deleted.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n")
+    let shaped = btk.exec.shape.shape_with_packs(.GitDiff, ["git", "diff"], packs, patch, 100000u64)
+    assert shaped.starts_with("[btk] summary: 6 files changed")
+    assert shaped.contains("src/app.rs | +1 -1")
+    assert shaped.contains("src/prefix b/b-file.rs | +1 -1")
+    assert shaped.contains("src/mnemonic.rs | +1 -1")
+    assert shaped.contains("src/dir with space/file\tname.rs | +1 -1")
+    assert shaped.contains("src/renamed file.rs | +0 -0")
+    assert shaped.contains("src/deleted.rs | +0 -1")
+    assert !shaped.contains("diff --git src/app.rs src/app.rs")
+
+    let ambiguous = "diff --git a/x b/y\n--- a/x\n+++ b/x\n@@ -1,120 +1,120 @@\n"
+    for i in 0..120u64 {
+        ambiguous.push("-old\n+new\n")
+    }
+    let declined = btk.exec.shape.shape_with_packs(.GitDiff, ["git", "diff"], packs, ambiguous, 100000u64)
+    assert !declined.starts_with("[btk] summary:")
+    assert declined.contains("diff --git a/x b/y")
 }

@@ -37,13 +37,29 @@ pub fn shape_with_packs(
     kind: btk.exec.classify.Kind, argv: [str], packs: Vec<btk.exec.packs.Pack>,
     input: str, budget: u64,
 ) -> str {
+    shape_with_packs_mode(kind, argv, packs, input, budget, true)
+}
+
+/// The packed filter with every lossy summarizer disabled. `btk exec` uses this as the clean
+/// fallback when a summary and its recovery pointer cannot be emitted as one atomic result.
+pub fn shape_with_packs_without_summaries(
+    kind: btk.exec.classify.Kind, argv: [str], packs: Vec<btk.exec.packs.Pack>,
+    input: str, budget: u64,
+) -> str {
+    shape_with_packs_mode(kind, argv, packs, input, budget, false)
+}
+
+fn shape_with_packs_mode(
+    kind: btk.exec.classify.Kind, argv: [str], packs: Vec<btk.exec.packs.Pack>,
+    input: str, budget: u64, allow_summaries: bool,
+) -> str {
     if sealed(input) && input.len() <= budget { return input.clone() }
     let active = Vec.new<u64>()
     for i in 0..packs.len() {
         if btk.exec.packs.matches(packs[i], kind, argv) { active.push(i) }
     }
-    let out = pack_candidate(kind, packs, active, input, budget)
-    if out == input || sealed(out) || pack_candidate(kind, packs, active, out, budget) == out {
+    let out = pack_candidate(kind, packs, active, input, budget, argv, allow_summaries)
+    if out == input || sealed(out) || pack_candidate(kind, packs, active, out, budget, argv, allow_summaries) == out {
         return out
     }
     if budget < 6u64 { return "" }
@@ -57,6 +73,14 @@ pub fn fail_open_with_packs(
     input: str, budget: u64,
 ) -> str {
     let out = shape_with_packs(kind, argv, packs, input, shaping_budget(kind, input, budget))
+    accept_candidate(kind, input, move out, budget)
+}
+
+pub fn fail_open_with_packs_without_summaries(
+    kind: btk.exec.classify.Kind, argv: [str], packs: Vec<btk.exec.packs.Pack>,
+    input: str, budget: u64,
+) -> str {
+    let out = shape_with_packs_without_summaries(kind, argv, packs, input, shaping_budget(kind, input, budget))
     accept_candidate(kind, input, move out, budget)
 }
 
@@ -103,7 +127,7 @@ fn severity_level(t: str) -> bool {
 
 fn pack_candidate(
     kind: btk.exec.classify.Kind, packs: Vec<btk.exec.packs.Pack>, active: Vec<u64>,
-    input: str, budget: u64,
+    input: str, budget: u64, argv: [str], allow_summaries: bool,
 ) -> str {
     if active.is_empty() { return shape(kind, input, budget) }
     let original = clean_lines(input)
@@ -148,7 +172,20 @@ fn pack_candidate(
             keep.push(kept)
         }
     }
-    let filtered = filter_with_keeps(kind, lines, keep, true, context ?? 1u64)
+    // An explicit patch/content format is a request for those bytes, not merely an opt-out
+    // of the lossy summary. Word-diff and color-word output carries its changes on context
+    // lines, so the zero-context diff refinement would erase the edit the user asked to see.
+    let filter_context = if kind == .GitDiff && diff_passthrough(argv) { input.len() } else { context ?? 1u64 }
+    let filtered = filter_with_keeps(kind, lines, keep, true, filter_context)
+    let mode = if allow_summaries { summary_mode(packs, active) } else { "".clone() }
+    if !mode.is_empty() {
+        let reduced = if mode == "git-log" {
+            apply_summary(mode, kind, argv, original)
+        } else {
+            apply_summary(mode, kind, argv, filtered.lines)
+        }
+        if reduced is .Some(summary) { return cap(summary, budget) }
+    }
     let collapsed = collapse(filtered.lines)
     let noted = with_note(kind, collapsed, removed + filtered.dropped, true)
     if !collapsed.is_empty() && joined_len(noted) > input.len() && joined_len(collapsed) <= budget {
@@ -1052,6 +1089,538 @@ fn log_noise(l: str) -> bool {
     if t.starts_with("::group::") || t.starts_with("::endgroup::") { return true }
     if (t.starts_with("✓") || t.starts_with("✔")) && t.ends_with(" complete") { return true }
     false
+}
+
+
+// ---------------------------------------------------------------- lossy summaries
+//
+// Opt-out-via-pack lossy reductions for outputs whose full bytes stay recoverable through the
+// recall store. A summary always opens with SUMMARY_MARKER, which is what tells `btk exec` to
+// store the original and print the recall pointer; within the shaped output itself the marker
+// declares that what follows is a reduction, not the command's own text.
+
+pub const SUMMARY_MARKER: str = "[btk] summary: "
+
+fn summary_marker(rest: str) -> str {
+    let s = SUMMARY_MARKER.clone()
+    s.push(rest)
+    s
+}
+
+/// Hard errors at column zero bail out of every summarizer: they are the signal, and a diff or
+/// log that ends in `fatal:` must not collapse into counts. Content lines of a unified diff can
+/// never start at column zero without a `+`/`-`/` ` prefix, so this cannot misfire on one.
+fn hard_error(lines: Vec<str>) -> bool {
+    for i in 0..lines.len() {
+        let l = lines[i]
+        if l.starts_with("fatal:") || l.starts_with("error:") || l.starts_with("error[") { return true }
+    }
+    false
+}
+
+fn any_flag_prefix(argv: [str], exact: [str], prefixes: [str]) -> bool {
+    for i in 0..argv.len() {
+        let a = argv[i]
+        // After git's `--` separator the same spelling is a pathspec, not a format request.
+        if a == "--" { break }
+        for j in 0..exact.len() {
+            if a == exact[j] { return true }
+        }
+        for j in 0..prefixes.len() {
+            if a.starts_with(prefixes[j]) { return true }
+        }
+    }
+    false
+}
+
+/// Flags with which the user explicitly asked git for a content or alternative-summary format:
+/// honoring the request beats reducing it, same escape hatch tokf documents.
+fn diff_passthrough(argv: [str]) -> bool {
+    any_flag_prefix(argv,
+        [
+            "-p", "--patch", "--stat", "--numstat", "--shortstat", "--raw", "--summary",
+            "--name-only", "--name-status", "--dirstat", "--check", "--word-diff",
+            "--word-diff-regex", "--color-words", "--patch-with-raw", "--patch-with-stat",
+            "--binary", "--text", "-z",
+        ],
+        [
+            "-U", "--unified", "--patch", "--stat=", "--stat-count", "--stat-width",
+            "--stat-name-width", "--dirstat=", "--word-diff=", "--word-diff-regex=",
+            "--color-words=",
+        ])
+}
+
+fn log_passthrough(argv: [str]) -> bool {
+    if diff_passthrough(argv) { return true }
+    any_flag_prefix(argv,
+        ["--oneline", "--graph", "-L"],
+        ["--format", "--pretty"])
+}
+
+/// Git puts one trailing tab after an unquoted or quoted `---`/`+++` path when the path
+/// contains whitespace. The tab is a delimiter, not part of the filename.
+fn strip_diff_trailer(text: str) -> str {
+    if text.ends_with("\t") { text[0u64..text.len() - 1u64].clone() } else { text.clone() }
+}
+
+fn octal_byte(raw: str, at: u64) -> Option<u8> {
+    if at + 2u64 >= raw.len() { return .None }
+    let value = 0u64
+    for k in 0u64..3u64 {
+        let b = raw.byte(at + k)
+        if b < 48u8 || b > 55u8 { return .None }
+        value = value * 8u64 + (b - 48u8).to_u64()
+    }
+    if value > 255u64 { .None } else { .Some(value.to_u8()) }
+}
+
+/// Decode git's C-style quoted path (`"a/path\twith\ttab.rs"`). Anything malformed is not
+/// guessed at: the caller declines the whole summary instead of printing a garbled filename.
+fn decode_c_path(raw: str) -> Option<str> {
+    if raw.is_empty() || raw.byte(0u64) != 34u8 { return .Some(raw.clone()) }
+    let out = "".clone()
+    let i = 1u64
+    while i < raw.len() {
+        let b = raw.byte(i)
+        if b == 34u8 {
+            if i + 1u64 == raw.len() { return .Some(out) }
+            return .None
+        }
+        if b == 92u8 {
+            if i + 1u64 >= raw.len() { return .None }
+            let esc = raw.byte(i + 1u64)
+            if esc >= 48u8 && esc <= 55u8 {
+                if octal_byte(raw, i + 1u64) is .Some(v) {
+                    out.push_byte(v)
+                    i = i + 4u64
+                } else {
+                    return .None
+                }
+            } else {
+                let decoded = match esc {
+                    97u8 => 7u8,
+                    98u8 => 8u8,
+                    116u8 => 9u8,
+                    110u8 => 10u8,
+                    118u8 => 11u8,
+                    102u8 => 12u8,
+                    114u8 => 13u8,
+                    34u8 => 34u8,
+                    92u8 => 92u8,
+                    _ => return .None,
+                }
+                out.push_byte(decoded)
+                i = i + 2u64
+            }
+        } else {
+            out.push_byte(b)
+            i = i + 1u64
+        }
+    }
+    .None
+}
+
+/// Strip the single-letter prefixes git uses for its diff sides: standard `a/`/`b/` and the
+/// mnemonic object/index/worktree/commit forms `o/`/`i/`/`w/`/`c/`.
+fn strip_known_prefix(path: str) -> (str, bool) {
+    if path.len() > 2u64 && path.byte(1u64) == 47u8 {
+        let first = path.byte(0u64)
+        if first == 97u8 || first == 98u8 || first == 105u8 || first == 119u8 || first == 99u8 || first == 111u8 {
+            return (path[2u64..path.len()].clone(), true)
+        }
+    }
+    (path.clone(), false)
+}
+
+/// The common destination filename represented by the two sides of a `diff --git` header.
+/// Equal decoded sides mean `diff.noprefix`; unequal sides must agree after a known one-letter
+/// prefix is removed. Anything else (including a rename missing its `rename to` record) is
+/// ambiguous and declines the summary.
+fn path_from_header_pair(source_raw: str, dest_raw: str) -> Option<str> {
+    let source = decode_c_path(source_raw) ?? return .None
+    let dest = decode_c_path(dest_raw) ?? return .None
+    if source == dest { return .Some(dest) }
+    let (source_path, source_stripped) = strip_known_prefix(source)
+    let (dest_path, dest_stripped) = strip_known_prefix(dest)
+    if source_stripped && dest_stripped && source_path == dest_path { return .Some(dest_path) }
+    .None
+}
+
+/// Split the header from the right using the exact destination payload printed by `+++`.
+/// Because the match is anchored at the end, spaces and literal ` b/` inside the filename do
+/// not become accidental separators or prefixes.
+fn source_for_destination(header: str, dest_raw: str) -> Option<str> {
+    if !header.starts_with("diff --git ") || dest_raw.is_empty() { return .None }
+    let rest = header[11u64..header.len()]
+    let sep = " ".clone()
+    sep.push(dest_raw)
+    if !rest.ends_with(sep) || rest.len() <= sep.len() { return .None }
+    .Some(rest[0u64..rest.len() - sep.len()].clone())
+}
+
+fn resolve_using_destination(header: str, dest_raw: str) -> Option<str> {
+    if source_for_destination(header, dest_raw) is .Some(source_raw) {
+        path_from_header_pair(source_raw, dest_raw)
+    } else {
+        .None
+    }
+}
+
+fn destination_for_source(header: str, source_raw: str) -> Option<str> {
+    if !header.starts_with("diff --git ") || source_raw.is_empty() { return .None }
+    let rest = header[11u64..header.len()]
+    let prefix = source_raw.clone()
+    prefix.push(" ")
+    if !rest.starts_with(prefix) || rest.len() <= prefix.len() { return .None }
+    .Some(rest[prefix.len()..rest.len()].clone())
+}
+
+fn resolve_using_source(header: str, source_raw: str) -> Option<str> {
+    if destination_for_source(header, source_raw) is .Some(dest_raw) {
+        path_from_header_pair(source_raw, dest_raw)
+    } else {
+        .None
+    }
+}
+
+/// Resolve the display name of one file from the patch metadata. `rename to`/`copy to` are
+/// already unprefixed destination names; otherwise the `+++` payload is the destination, and
+/// for a deletion (`+++ /dev/null`) the `---` payload is the only existing name. Matching that
+/// payload against the exact header payload disambiguates standard/mnemonic prefixes from
+/// `diff.noprefix` paths that merely begin with the same characters.
+fn resolve_diff_path(header: str, minus: Option<str>, plus: Option<str>, rename_to: Option<str>, copy_to: Option<str>) -> Option<str> {
+    if rename_to is .Some(raw) { return decode_c_path(strip_diff_trailer(raw)) }
+    if copy_to is .Some(raw) { return decode_c_path(strip_diff_trailer(raw)) }
+    if plus is .Some(plus_value) {
+        let plus_raw = strip_diff_trailer(plus_value)
+        if plus_raw == "/dev/null" {
+            if minus is .Some(minus_value) {
+                let minus_raw = strip_diff_trailer(minus_value)
+                if minus_raw != "/dev/null" { return resolve_using_source(header, minus_raw) }
+            }
+            return .None
+        }
+        if resolve_using_destination(header, plus_raw.clone()) is .Some(path) { return .Some(path) }
+        if minus is .Some(minus_value) {
+            let minus_raw = strip_diff_trailer(minus_value)
+            if minus_raw != "/dev/null" { return resolve_using_source(header, minus_raw) }
+        }
+    }
+    .None
+}
+
+/// A multi-file unified diff as per-file insertion/deletion counts, in git's own summary phrasing.
+/// Only lines inside a hunk body count, so the `+++ b/...` / `--- a/...` file headers — which sit
+/// before the first `@@` of their file — never pollute the totals. Fires only when the whole
+/// output is a patch series; anything else keeps the line filter.
+fn summarize_git_diff(lines: Vec<str>) -> Option<Vec<str>> {
+    if lines.is_empty() || !lines[0u64].starts_with("diff --git ") { return .None }
+    if hard_error(lines) { return .None }
+
+    // First resolve every file name from that file's metadata. One ambiguous header declines
+    // the whole summary: a correct no-summary patch is better than a confidently wrong name.
+    let paths = Vec.new<str>()
+    let in_file = false
+    let in_hunk_scan = false
+    let header = "".clone()
+    let minus: Option<str> = .None
+    let plus: Option<str> = .None
+    let rename_to: Option<str> = .None
+    let copy_to: Option<str> = .None
+    for i in 0..lines.len() {
+        let l = lines[i]
+        if l.starts_with("diff --git ") {
+            if in_file {
+                if resolve_diff_path(header, minus, plus, rename_to, copy_to) is .Some(path) {
+                    paths.push(path)
+                } else {
+                    return .None
+                }
+            }
+            in_file = true
+            in_hunk_scan = false
+            header = l.clone()
+            minus = .None
+            plus = .None
+            rename_to = .None
+            copy_to = .None
+        } else if in_file && !in_hunk_scan {
+            if l.starts_with("@@") {
+                in_hunk_scan = true
+            } else if l.starts_with("--- ") {
+                minus = .Some(l[4u64..l.len()].clone())
+            } else if l.starts_with("+++ ") {
+                plus = .Some(l[4u64..l.len()].clone())
+            } else if l.starts_with("rename to ") {
+                rename_to = .Some(l[10u64..l.len()].clone())
+            } else if l.starts_with("copy to ") {
+                copy_to = .Some(l[8u64..l.len()].clone())
+            }
+        }
+    }
+    if in_file {
+        if resolve_diff_path(header, minus, plus, rename_to, copy_to) is .Some(path) {
+            paths.push(path)
+        } else {
+            return .None
+        }
+    }
+
+    let adds = Vec.new<u64>()
+    let dels = Vec.new<u64>()
+    let in_hunk = false
+    for i in 0..lines.len() {
+        let l = lines[i]
+        if l.starts_with("diff --git ") {
+            adds.push(0u64)
+            dels.push(0u64)
+            in_hunk = false
+        } else if l.starts_with("@@") {
+            in_hunk = true
+        } else if in_hunk && !adds.is_empty() {
+            let last = adds.len() - 1u64
+            if l.starts_with("+") {
+                adds[last] = adds[last] + 1u64
+            } else if l.starts_with("-") {
+                dels[last] = dels[last] + 1u64
+            }
+        }
+    }
+    if paths.is_empty() || paths.len() != adds.len() { return .None }
+    if paths.len() < 4u64 && lines.len() <= 100u64 { return .None }
+    let added = 0u64
+    let deleted = 0u64
+    for i in 0..paths.len() {
+        added = added + adds[i]
+        deleted = deleted + dels[i]
+    }
+    let head = "".clone()
+    std.text.push_u64(mut head, paths.len())
+    head.push(" files changed, ")
+    std.text.push_u64(mut head, added)
+    head.push(" insertions(+), ")
+    std.text.push_u64(mut head, deleted)
+    head.push(" deletions(-)")
+    let out = Vec.new<str>()
+    out.push(summary_marker(head))
+    for i in 0..paths.len() {
+        let row = paths[i].clone()
+        row.push(" | +")
+        std.text.push_u64(mut row, adds[i])
+        row.push(" -")
+        std.text.push_u64(mut row, dels[i])
+        out.push(row)
+    }
+    .Some(out)
+}
+
+fn hexish(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8)
+        if !ok { return false }
+    }
+    true
+}
+
+/// The default `git log` as `<short-sha> <subject>` per commit, capped at 20 — the reduction
+/// tokf ships — while merge/backfill structure it cannot parse keeps the line filter instead.
+fn summarize_git_log(lines: Vec<str>) -> Option<Vec<str>> {
+    if lines.is_empty() || !lines[0u64].starts_with("commit ") { return .None }
+    if hard_error(lines) { return .None }
+    let rows = Vec.new<str>()
+    let total = 0u64
+    let i = 0u64
+    while i < lines.len() {
+        let l = lines[i]
+        if l.starts_with("commit ") {
+            total = total + 1u64
+            if rows.len() < 20u64 {
+                let rest = l[7u64..l.len()]
+                let end = rest.find(" ") ?? rest.len()
+                let sha = rest[0u64..std.num.min(end, 8u64)].clone()
+                let subject = "".clone()
+                let j = i + 1u64
+                while j < lines.len() && !lines[j].starts_with("commit ") {
+                    let t = lines[j]
+                    if subject.is_empty() && t.starts_with("    ") && !t.trim().is_empty() {
+                        subject = t.trim().clone()
+                    }
+                    j = j + 1u64
+                }
+                if !hexish(sha) { return .None }
+                let row = sha.clone()
+                row.push(" ")
+                row.push(subject)
+                rows.push(row)
+            }
+        }
+        i = i + 1u64
+    }
+    if rows.is_empty() || lines.len() <= 20u64 { return .None }
+    let head = "".clone()
+    if total > rows.len() {
+        head.push("first ")
+        std.text.push_u64(mut head, rows.len())
+        head.push(" of ")
+    }
+    std.text.push_u64(mut head, total)
+    if total == 1u64 { head.push(" commit") } else { head.push(" commits") }
+    let out = Vec.new<str>()
+    out.push(summary_marker(head))
+    for i in 0..rows.len() { out.push(rows[i].clone()) }
+    .Some(out)
+}
+
+/// A line only git's object-transfer machinery prints. Before one of these has been seen,
+/// text that merely resembles a meter — including a genuine match such as
+/// `Total coverage: 93% (93/100)` — is content and must not be dropped.
+fn transfer_progress_record(t: str) -> bool {
+    for prefix in [
+        "Enumerating objects:", "Counting objects:", "Compressing objects:", "Writing objects:",
+        "Receiving objects:", "Resolving deltas:",
+        "remote: Enumerating objects:", "remote: Counting objects:", "remote: Compressing objects:",
+        "remote: Writing objects:", "remote: Receiving objects:", "remote: Resolving deltas:",
+    ] {
+        if t.starts_with(prefix) { return true }
+    }
+    false
+}
+
+fn digit_after(t: str, prefix: str) -> bool {
+    if !t.starts_with(prefix) || t.len() <= prefix.len() { return false }
+    let b = t.byte(prefix.len())
+    b >= 48u8 && b <= 57u8
+}
+
+/// Git's byte-count record is `Total <number> (delta ...)`; prose beginning with `Total `
+/// — notably coverage output found by `git grep -h` — is not a transfer record.
+fn transfer_total(t: str) -> bool {
+    digit_after(t, "Total ") || digit_after(t, "remote: Total ")
+}
+
+fn transfer_noise(t: str) -> bool {
+    t.is_empty() || transfer_progress_record(t) || transfer_total(t)
+        || t.starts_with("Delta compression") || t.starts_with("updating local tracking ref")
+        || t.starts_with("To ")
+}
+
+/// `git push`/`fetch`/`pull` transfer spam collapses to the outcome lines: ref updates, rejections
+/// and non-progress `remote:` content survive; the meters, the byte totals and the tracking-ref
+/// chatter go. Pure filtering, no invention — the marker only says noise was dropped, and only
+/// fires after a recognizable transfer record was actually present.
+fn summarize_git_progress(lines: Vec<str>) -> Option<Vec<str>> {
+    let saw_transfer = false
+    for i in 0..lines.len() {
+        if transfer_progress_record(lines[i].trim()) { saw_transfer = true }
+    }
+    if !saw_transfer { return .None }
+    let out = Vec.new<str>()
+    let dropped = 0u64
+    for i in 0..lines.len() {
+        let l = lines[i]
+        let t = l.trim()
+        if transfer_noise(t) {
+            dropped = dropped + 1u64
+        } else {
+            out.push(l.clone())
+        }
+    }
+    if dropped == 0u64 { return .None }
+    let head = "".clone()
+    std.text.push_u64(mut head, dropped)
+    head.push(" transfer noise lines dropped")
+    let final = Vec.new<str>()
+    final.push(summary_marker(head))
+    for i in 0..out.len() { final.push(out[i].clone()) }
+    .Some(final)
+}
+
+/// A cargo excerpt gutter line: decimal line number, then ` |` — part of the block it sits in.
+fn gutter(l: str) -> bool {
+    let i = 0u64
+    while i < l.len() && l.byte(i) >= 48u8 && l.byte(i) <= 57u8 { i += 1u64 }
+    if i == 0u64 || i >= l.len() { return false }
+    l[i..l.len()].starts_with(" |")
+}
+
+/// Cargo-style warning blocks condensed: the first block of each warning kind stays whole (it
+/// carries the excerpt and the fix hint), repeats of the same kind shrink to their header and
+/// `-->` location lines. Errors keep their full blocks either way.
+fn summarize_warning_blocks(lines: Vec<str>) -> Option<Vec<str>> {
+    let blocks = 0u64
+    for i in 0..lines.len() {
+        if lines[i].starts_with("warning:") { blocks = blocks + 1u64 }
+    }
+    if blocks < 2u64 { return .None }
+    let seen = Vec.new<str>()
+    let out = Vec.new<str>()
+    let dropped = 0u64
+    let in_block = false
+    let condensing = false
+    let was_block = false
+    for i in 0..lines.len() {
+        let l = lines[i]
+        if l.starts_with("warning:") {
+            let tick = l.find("`") ?? l.len()
+            let key = l[0u64..tick].clone()
+            in_block = true
+            condensing = seen.contains(key)
+            if !condensing { seen.push(key) }
+            out.push(l.clone())
+        } else if in_block {
+            let t = l.trim()
+            if t.is_empty() {
+                in_block = false
+                dropped = dropped + 1u64
+            } else if !l.starts_with(" ") && !l.starts_with("\t") && !gutter(l) {
+                in_block = false
+                out.push(l.clone())
+            } else if t.starts_with("-->") {
+                out.push(l.clone())
+            } else if condensing {
+                dropped = dropped + 1u64
+            } else {
+                out.push(l.clone())
+            }
+        } else if t_is_blank(l) {
+            dropped = dropped + 1u64
+        } else {
+            out.push(l.clone())
+        }
+    }
+    if dropped == 0u64 { return .None }
+    let head = "".clone()
+    std.text.push_u64(mut head, dropped)
+    head.push(" warning detail lines dropped")
+    let final = Vec.new<str>()
+    final.push(summary_marker(head))
+    for i in 0..out.len() { final.push(out[i].clone()) }
+    .Some(final)
+}
+
+fn t_is_blank(l: str) -> bool {
+    l.trim().is_empty()
+}
+
+/// Run the named summarizer when the command line did not explicitly ask for a content format.
+/// `.Some` output opens with SUMMARY_MARKER and replaces the line filter's answer wholesale.
+fn apply_summary(mode: str, kind: btk.exec.classify.Kind, argv: [str], lines: Vec<str>) -> Option<Vec<str>> {
+    match mode {
+        "git-diff" => if diff_passthrough(argv) { .None } else { summarize_git_diff(lines) },
+        "git-log" => if kind == .GitLogFiles || log_passthrough(argv) { .None } else { summarize_git_log(lines) },
+        "git-progress" => if btk.exec.classify.is_git_transfer(argv) { summarize_git_progress(lines) } else { .None },
+        "warning-blocks" => summarize_warning_blocks(lines),
+        _ => .None,
+    }
+}
+
+fn summary_mode(packs: Vec<btk.exec.packs.Pack>, active: Vec<u64>) -> str {
+    for i in 0..active.len() {
+        if packs[active[i]].summary is .Some(mode) { return mode.clone() }
+    }
+    ""
 }
 
 // ---------------------------------------------------------------- note + cap

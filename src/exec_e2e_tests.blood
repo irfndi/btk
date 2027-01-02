@@ -826,3 +826,140 @@ test "e2e: btk exec compresses file listings and search hits end to end" {
         assert kept.stdout.contains("totals/sum.py")
     }
 }
+
+@timeout(ms: 600000)
+test "e2e: lossy summaries cut bytes and recall restores the original byte for byte" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-e2e-summary")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let bin = match exec_test_binary(dir) {
+            .Ok(b) => std.sys.Fs.resolve(b) ?? b,
+            .Err(_) => { assert false; return },
+        }
+        let cases = [
+            ("git diff", "bench/corpus/commands/git/git-diff-multi.txt"),
+            ("git log", "bench/corpus/commands/git/git-log-verbose.txt"),
+            ("git push", "bench/corpus/commands/git/git-push-verbose.txt"),
+            ("cargo build", "bench/corpus/commands/build/cargo-build-warnings.txt"),
+        ]
+        for ci in 0..cases.len() {
+            let (command, name) = cases[ci]
+            let fixture = std.sys.Fs.resolve(name)?
+            let original = std.sys.Fs.read_text(fixture.clone()) ?? ""
+            let out = replay(bin.clone(), dir.clone(), command.clone(), fixture.clone())?
+            assert exit_of(out) == 0u64
+            assert out.stdout.starts_with(btk.exec.shape.SUMMARY_MARKER)
+            assert out.stdout.len() < original.len() / 2u64
+            assert out.stdout.contains("--recall ")
+            let at = out.stdout.find("--recall ") ?? 0u64
+            assert at > 0u64
+            let id = out.stdout[at + 9u64..out.stdout.len()].trim()
+            let (code, recalled, _) = exec_run_shell("BTK_HOME=$dir $bin exec --recall $id")
+            assert code == 0u8
+            assert recalled == original
+        }
+
+        // flags that ask git for a content format are honored: no summary, no recall pointer
+        let fixture = std.sys.Fs.resolve("bench/corpus/commands/git/git-diff-multi.txt")?
+        let (pc, po, _) = exec_run_shell("BTK_HOME=$dir $bin exec --kind git-diff -- sh -c 'cat $fixture' --stat")
+        assert pc == 0u8
+        assert po.contains("diff --git ")
+        assert !po.starts_with(btk.exec.shape.SUMMARY_MARKER)
+        assert !po.contains("--recall ")
+
+        // a short log stays as printed: replacing it with a summary would not pay for its marker
+        let shortlog = replay(bin.clone(), dir.clone(), "git log", std.sys.Fs.resolve("tests/fixtures/git_log.txt")?)?
+        assert !shortlog.stdout.starts_with(btk.exec.shape.SUMMARY_MARKER)
+        assert shortlog.stdout.contains("init")
+    }
+}
+
+
+/// The repeated-warning input whose summary is smaller than the raw bytes but whose summary
+/// plus recall pointer is larger. `large` adds enough dropped detail that the pair normally fits,
+/// isolating store failures from the size rule.
+fn atomic_warning_input(large: bool) -> str {
+    let out = "warning: unused variable: `x`
+ --> src/a.rs:1:1
+  |
+1 | let x = 1;
+  |
+
+".clone()
+    out.push("warning: unused variable: `x`
+ --> src/b.rs:2:2
+  |
+2 | let y = 2;
+")
+    out.push("2 | xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+")
+    if large {
+        out.push("2 | ")
+        for i in 0..120u64 { out.push("x") }
+        out.push("
+")
+    }
+    out.push("  |
+")
+    out
+}
+
+@timeout(ms: 600000)
+test "e2e: lossy summaries are atomic with a working recovery reference" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-e2e-atomic-summary")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let bin = match exec_test_binary(tmp.path()) {
+            .Ok(b) => b,
+            .Err(_) => { assert false; return },
+        }
+
+        // (a) summary smaller than input, but summary + recall pointer larger: no unrecoverable summary.
+        let small = atomic_warning_input(false)
+        assert small.len() == 182u64
+        let small_file = tmp.join("warnings-small.txt")?
+        std.sys.write_text(small_file.clone(), small.clone())?
+        let small_home = tmp.join("home-small")?
+        std.sys.Fs.make_dir_all(small_home.clone())?
+        let (small_code, small_out, _) = exec_run_shell("BTK_HOME=$small_home $bin exec --kind build -- cat $small_file")
+        assert small_code == 0u8
+        assert !small_out.starts_with(btk.exec.shape.SUMMARY_MARKER)
+        assert !small_out.contains("--recall ")
+        assert small_out.len() <= small.len()
+        assert small_out.contains("warning: unused variable")
+
+        // (b) a failing recall store must not produce a dangling pointer or unrecoverable summary.
+        let large = atomic_warning_input(true)
+        let large_file = tmp.join("warnings-large.txt")?
+        std.sys.write_text(large_file.clone(), large.clone())?
+        let blocked_home = tmp.join("home-blocked")?
+        std.sys.Fs.make_dir_all(blocked_home.clone())?
+        let blocked_recall = std.path.join(blocked_home.clone(), "recall")
+        std.sys.write_text(blocked_recall, "this blocks recall directory creation
+")?
+        let (blocked_code, blocked_out, _) = exec_run_shell("BTK_HOME=$blocked_home $bin exec --kind build -- cat $large_file")
+        assert blocked_code == 0u8
+        assert !blocked_out.starts_with(btk.exec.shape.SUMMARY_MARKER)
+        assert !blocked_out.contains("--recall ")
+        assert blocked_out.len() <= large.len()
+        assert blocked_out.contains("warning: unused variable")
+
+        // (c) --tee is itself the recovery artifact: it still permits a clean summary even when
+        // the content-addressed recall directory is unavailable.
+        let tee_home = tmp.join("home-tee")?
+        std.sys.Fs.make_dir_all(tee_home.clone())?
+        let tee_blocked = std.path.join(tee_home.clone(), "recall")
+        std.sys.write_text(tee_blocked, "this blocks recall directory creation
+")?
+        let tee_file = tmp.join("warnings-full.txt")?
+        let (tee_code, tee_out, _) = exec_run_shell("BTK_HOME=$tee_home $bin exec --kind build --tee $tee_file -- cat $large_file")
+        assert tee_code == 0u8
+        assert tee_out.starts_with(btk.exec.shape.SUMMARY_MARKER)
+        assert tee_out.contains("full output: ")
+        assert tee_out.contains(tee_file.clone())
+        assert !tee_out.contains("--recall ")
+        let spilled = std.sys.Fs.read_text(tee_file.clone())?
+        assert spilled == large
+    }
+}
