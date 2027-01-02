@@ -144,7 +144,7 @@ pub fn plan_uninstall(spec: AdapterSpec, mut plan: Vec<PlannedWrite>) needs { st
                 harness: spec.id.clone(),
                 path: spec.plugin.clone(),
                 action: if plugin_present { "remove".clone() } else { "missing".clone() },
-                detail: "opencode plugin".clone(),
+                detail: "harness plugin".clone(),
                 preview: "".clone(),
             },
             content: "".clone(),

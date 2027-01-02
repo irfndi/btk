@@ -49,6 +49,14 @@ fn adp_is_valid_json(text: str) -> bool {
     std.json.Value.is_object(parsed)
 }
 
+fn adp_repeat(ch: u8, n: u64) -> str {
+    let b = std.bytes.Bytes.with_capacity(n)
+    for _i in 0..n {
+        b.push_byte(ch)
+    }
+    b.to_str() catch { _ => "".clone() }
+}
+
 /// e2e: temp HOME with a fake Claude Code install — dry-run writes nothing, real init wires the
 /// hooks/instructions/skill with a backup, rerunning is idempotent, uninstall restores config.
 test "init dry-run, install, idempotent rerun and uninstall for claude-code" {
@@ -168,10 +176,13 @@ test "init wires codex, gemini-cli and opencode with their exact shapes" {
     assert adp_read_file("$home/.gemini/GEMINI.md").contains("<!-- btk:begin -->")
     assert adp_exists("$home/.gemini/skills/btk/SKILL.md")
 
-    // opencode: plugin with execute.after plus context wiring
+    // opencode: plugin with execute.after, context and model-request bridge wiring
     let plugin = adp_read_file("$home/.config/opencode/plugins/btk.ts")
     assert plugin.contains("tool.execute.after")
     assert plugin.contains("experimental.chat.system.transform")
+    assert plugin.contains("experimental.chat.messages.transform")
+    assert plugin.contains("model.request")
+    assert plugin.contains("bridgeMessages")
     assert plugin.contains("\"hook\", event")
     assert adp_read_file("$home/.config/opencode/AGENTS.md").contains("<!-- btk:begin -->")
     assert adp_exists("$home/.config/opencode/skills/btk/SKILL.md")
@@ -247,13 +258,22 @@ test "hook rewrites tool output for each harness within the budget" {
     assert o4.contains("\"result\"")
     assert !o4.contains(long)
 
+    let huge = adp_repeat(88u8, 5000u64)
+    let bridge_payload = "{\"session_id\":\"s1\",\"request\":{\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]},{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"content\":\"$huge\"}]}]}}"
+    let (c6, o6, _) = adp_run_shell("printf '%s' '$bridge_payload' | $env $bin hook model.request --harness opencode")
+    assert c6 == 0u8
+    assert adp_is_valid_json(o6)
+    assert o6.contains("\"request\"")
+    assert o6.contains("[btk trimmed tool result:")
+    assert !o6.contains(huge)
+
     let (c5, o5, _) = adp_run_shell("printf '%s' '{\"session_id\":\"s1\"}' | $env $bin hook SessionStart --harness claude-code")
     assert c5 == 0u8
     assert o5.trim() == "{}"
 
     let (gc, gout, _) = adp_run_shell("BTK_HOME=$bh $bin gain --json")
     assert gc == 0u8
-    assert gout.contains("\"events\":4")
+    assert gout.contains("\"events\":5")
     assert gout.contains("hook.cap") || gout.contains("\"saved\":")
     }
 }
@@ -413,6 +433,10 @@ test "landscape adapters install their shapes, rerun clean and uninstall" {
     assert kilo_plugin.contains("execute.after")
 
     assert adp_read_file("$home/.cline/rules/btk.md").contains("<!-- btk:begin -->")
+    let cline_plugin = adp_read_file("$home/.cline/plugins/btk.ts")
+    assert cline_plugin.contains("@cline/core")
+    assert cline_plugin.contains("beforeModel")
+    assert cline_plugin.contains("model.request")
     assert adp_read_file("$home/.config/amp/AGENTS.md").contains("<!-- btk:begin -->")
     assert adp_read_file("$home/.config/zed/AGENTS.md").contains("<!-- btk:begin -->")
     assert adp_read_file("$home/.aider/CONVENTIONS.md").contains("btk exec")
@@ -430,6 +454,7 @@ test "landscape adapters install their shapes, rerun clean and uninstall" {
     assert !adp_read_file("$home/.config/devin/config.json").contains("btk hook")
     assert !adp_read_file("$home/.qwen/settings.json").contains("btk hook")
     assert !adp_exists("$home/.config/kilo/plugin/btk.ts")
+    assert !adp_exists("$home/.cline/plugins/btk.ts")
     assert !adp_exists("$home/.cline/skills/btk/SKILL.md")
     assert !adp_exists("$home/.agents/skills/btk/SKILL.md")
     }
@@ -488,5 +513,69 @@ test "landscape hook outputs match each harness's documented field" {
     let (c6, o6, _) = adp_run_shell("printf '%s' '$factory_payload' | $env $bin hook PostToolUse --harness factory-droid")
     assert c6 == 0u8
     assert o6.trim() == "{}"
+    }
+}
+
+/// e2e: opencode and Cline ship request-bridge plugins and the hook bridge edits their requests
+/// fail-open.
+test "plugin adapters bridge model requests through btk hook" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-bridge")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let bh = tmp.join("btkhome")?
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let (sc, _, _) = adp_run_shell("mkdir -p $home $bh")
+    assert sc == 0u8
+    let env = "HOME=$home XDG_CONFIG_HOME=$home/.config CLINE_DIR=$home/.cline BTK_HOME=$bh"
+
+    let (ic, iout, _) = adp_run_shell("$env $bin init --agent opencode --agent cline --json")
+    assert ic == 0u8
+    assert !iout.contains("\"action\":\"error\"")
+    let opencode_plugin = adp_read_file("$home/.config/opencode/plugins/btk.ts")
+    assert opencode_plugin.contains("callBtk(\"model.request\"")
+    assert opencode_plugin.contains("experimental.chat.messages.transform")
+    assert opencode_plugin.contains("bridgeMessages")
+    assert opencode_plugin.contains("} catch {")
+    let cline_plugin = adp_read_file("$home/.cline/plugins/btk.ts")
+    assert cline_plugin.contains("@cline/core")
+    assert cline_plugin.contains("beforeModel")
+    assert cline_plugin.contains("callBtk(\"model.request\"")
+    assert cline_plugin.contains("} catch {")
+
+    let huge = adp_repeat(89u8, 5000u64)
+    let bridge_payload = "{\"session_id\":\"s1\",\"request\":{\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]},{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"content\":\"$huge\"}]}]}}"
+    let (c1, o1, _) = adp_run_shell("printf '%s' '$bridge_payload' | $env $bin hook model.request --harness opencode")
+    assert c1 == 0u8
+    assert adp_is_valid_json(o1)
+    assert o1.contains("\"request\"")
+    assert o1.contains("[btk trimmed tool result:")
+    assert !o1.contains(huge)
+
+    let (c2, o2, _) = adp_run_shell("printf '%s' '$bridge_payload' | $env $bin hook model.request --harness cline")
+    assert c2 == 0u8
+    assert adp_is_valid_json(o2)
+    assert o2.contains("\"request\"")
+    assert o2.contains("[btk trimmed tool result:")
+    assert !o2.contains(huge)
+
+    let (c3, o3, _) = adp_run_shell("printf '%s' '{bad' | $env $bin hook model.request --harness cline")
+    assert c3 == 0u8
+    assert o3.trim() == "{}"
+
+    let (gc, gout, _) = adp_run_shell("$env $bin gain --json")
+    assert gc == 0u8
+    assert gout.contains("hook model.request")
+
+    let (uc, _, _) = adp_run_shell("$env $bin uninstall --agent opencode --agent cline --json")
+    assert uc == 0u8
+    assert !adp_exists("$home/.config/opencode/plugins/btk.ts")
+    assert !adp_exists("$home/.cline/plugins/btk.ts")
     }
 }
