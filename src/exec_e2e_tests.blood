@@ -646,7 +646,7 @@ test "e2e: btk exec compresses file listings and search hits end to end" {
 
         // ls -la noise: total and dot entries drop, real entries stay verbatim — including
         // any file or path that merely starts with "total " without being a block count.
-        let long = "total 40\ndrwxr-xr-x 2 dev dev 4096 Jan  2 00:16 .\ndrwxr-xr-x 3 dev dev 4096 Jan  2 00:16 ..\n-rw-r--r-- 1 dev dev   48 Jan  2 00:16 handler_00.py\n"
+        let long = "total 40\ndrwxr-xr-x 2 dev dev 4096 Jan  2 00:16 .\ndrwxr-xr-x 3 dev dev 4096 Jan  2 00:16 ..\n-rw-r--r-- 1 dev dev   48 Jan  2 00:16 handler_00.py\nlrwxrwxrwx 1 dev dev    1 Jan  2 00:16 self -> .\n"
         let long_file = tmp.join("long.txt")?
         std.sys.write_text(long_file.clone(), long)?
         let slim = spawn(btk_argv(bin.clone(), [ "exec", "--kind", "listing", "--", "cat", long_file.clone() ]))?
@@ -654,6 +654,7 @@ test "e2e: btk exec compresses file listings and search hits end to end" {
         assert !slim.stdout.contains("total 40")
         assert !slim.stdout.contains(" 00:16 .")
         assert slim.stdout.contains("-rw-r--r-- 1 dev dev   48 Jan  2 00:16 handler_00.py")
+        assert slim.stdout.contains("lrwxrwxrwx 1 dev dev    1 Jan  2 00:16 self -> .")
 
         let named = "total files/readme.md\ntotal files/index.md\ntotals/sum.py\n"
         let named_file = tmp.join("named.txt")?

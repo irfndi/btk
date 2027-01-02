@@ -723,6 +723,9 @@ pub fn dot_entry(line: str) -> bool {
         if !perm { return false }
     }
     if line.byte(10u64) != 32u8 { return false }
+    // A symlink entry ends in `name -> target`; the `.`/`..` directories themselves never do,
+    // so anything with a target arrow is a real entry however its target reads.
+    if line.contains(" -> ") { return false }
     let t = line.trim()
     t.ends_with(" .") || t.ends_with(" ..") || t == "." || t == ".."
 }
