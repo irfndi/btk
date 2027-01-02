@@ -1,0 +1,60 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 656B done
+#1 DONE 0.0s
+
+#2 [internal] load .dockerignore
+#2 transferring context: 2B done
+#2 DONE 0.0s
+
+#3 [internal] load build context
+#3 transferring context: 840B done
+#3 DONE 0.0s
+
+#4 [ 1/12] COPY config-00.json /etc/queue/config-00.json
+#4 DONE 0.0s
+
+#5 [ 2/12] COPY config-01.json /etc/queue/config-01.json
+#5 DONE 0.1s
+
+#6 [ 3/12] COPY config-02.json /etc/queue/config-02.json
+#6 DONE 0.0s
+
+#7 [ 4/12] COPY config-03.json /etc/queue/config-03.json
+#7 DONE 0.0s
+
+#8 [ 5/12] COPY config-04.json /etc/queue/config-04.json
+#8 DONE 0.0s
+
+#9 [ 6/12] COPY config-05.json /etc/queue/config-05.json
+#9 DONE 0.0s
+
+#10 [ 7/12] COPY config-06.json /etc/queue/config-06.json
+#10 DONE 0.0s
+
+#11 [ 8/12] COPY config-07.json /etc/queue/config-07.json
+#11 DONE 0.0s
+
+#12 [ 9/12] COPY config-08.json /etc/queue/config-08.json
+#12 DONE 0.0s
+
+#13 [10/12] COPY config-09.json /etc/queue/config-09.json
+#13 DONE 0.0s
+
+#14 [11/12] COPY config-10.json /etc/queue/config-10.json
+#14 DONE 0.0s
+
+#15 [12/12] COPY config-11.json /etc/queue/config-11.json
+#15 DONE 0.0s
+
+#16 exporting to image
+#16 exporting layers 0.1s done
+#16 exporting manifest sha256:da79ffb90a045eb3385820cfd98fb0473258a639b951ae37a3af4752b0ff315b
+#16 exporting manifest sha256:da79ffb90a045eb3385820cfd98fb0473258a639b951ae37a3af4752b0ff315b done
+#16 exporting config sha256:6042361d77065dc44d5673f7b0c3a94b4be2e285923b8826af2823a62708ecb7 0.0s done
+#16 exporting attestation manifest sha256:ddff5ec6c6f86f8acc1acb25e0d81324585707b37ef66c7fa1c7d249b079b204 0.0s done
+#16 exporting manifest list sha256:7af3b505b2ebc1640611e37e85abaa4ea9fdf38f67c8406ad5ac45cdd7fb0dca done
+#16 naming to moby-dangling@sha256:7af3b505b2ebc1640611e37e85abaa4ea9fdf38f67c8406ad5ac45cdd7fb0dca done
+#16 unpacking to moby-dangling@sha256:7af3b505b2ebc1640611e37e85abaa4ea9fdf38f67c8406ad5ac45cdd7fb0dca 0.1s done
+#16 DONE 0.2s

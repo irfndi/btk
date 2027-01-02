@@ -20,6 +20,7 @@ commands:
   context    assemble budgeted context; checkpoint, handoff and resume a session
   report     opt-in, redacted, deduped defect report
   corpus     validate, generate and check the capability corpus
+  bench      replay the benchmark corpus and compare token savings
   hook       harness hook entry point (fail-open JSON on stdin/stdout)
   ledger     internal ledger utility (add, path)
 
@@ -50,6 +51,7 @@ pub fn route(args: [str]) -> Reply needs { std.sys.Env, std.sys.Fs, std.sys.Cloc
         "doctor" => btk.core.doctor.run(args),
         "gain" | "ledger" => btk.ledger.run(args),
         "corpus" => btk.corpus.run(args),
+        "bench" => btk.bench.run(args),
         "exec" => btk.exec.run(args) catch {
             _ => Reply { text: "btk: exec failed\n", code: 1u8 },
         },

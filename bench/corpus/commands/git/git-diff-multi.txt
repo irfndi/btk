@@ -1,0 +1,234 @@
+diff --git a/services/analytics/components/handler_05.py b/services/analytics/components/handler_05.py
+index e2604ff..2e528c0 100644
+--- a/services/analytics/components/handler_05.py
++++ b/services/analytics/components/handler_05.py
+@@ -6,7 +6,7 @@ def handle_05(request):
+     # request step 04: validate the payload and record the result
+     # request step 05: validate the payload and record the result
+     # request step 06: validate the payload and record the result
+     # request step 07: validate the payload and record the result
+     # request step 08: validate the payload and record the result
+     # request step 09: validate the payload and record the result
+-    return {'status': 200, 'handler': 5}
++    return {'status': 202, 'handler': 5}
+diff --git a/services/analytics/components/handler_11.py b/services/analytics/components/handler_11.py
+index e41ebed..0ebfcea 100644
+--- a/services/analytics/components/handler_11.py
++++ b/services/analytics/components/handler_11.py
+@@ -6,7 +6,7 @@ def handle_11(request):
+     # request step 04: validate the payload and record the result
+     # request step 05: validate the payload and record the result
+     # request step 06: validate the payload and record the result
+     # request step 07: validate the payload and record the result
+     # request step 08: validate the payload and record the result
+     # request step 09: validate the payload and record the result
+-    return {'status': 200, 'handler': 11}
++    return {'status': 202, 'handler': 11}
+diff --git a/services/analytics/components/handler_17.py b/services/analytics/components/handler_17.py
+index a3b718e..e867dcd 100644
+--- a/services/analytics/components/handler_17.py
++++ b/services/analytics/components/handler_17.py
+@@ -6,7 +6,7 @@ def handle_17(request):
+     # request step 04: validate the payload and record the result
+     # request step 05: validate the payload and record the result
+     # request step 06: validate the payload and record the result
+     # request step 07: validate the payload and record the result
+     # request step 08: validate the payload and record the result
+     # request step 09: validate the payload and record the result
+-    return {'status': 200, 'handler': 17}
++    return {'status': 202, 'handler': 17}
+diff --git a/services/customers/components/handler_04.py b/services/customers/components/handler_04.py
+index 9a671bd..13b5787 100644
+--- a/services/customers/components/handler_04.py
++++ b/services/customers/components/handler_04.py
+@@ -6,7 +6,7 @@ def handle_04(request):
+     # request step 04: validate the payload and record the result
+     # request step 05: validate the payload and record the result
+     # request step 06: validate the payload and record the result
+     # request step 07: validate the payload and record the result
+     # request step 08: validate the payload and record the result
+     # request step 09: validate the payload and record the result
+-    return {'status': 200, 'handler': 4}
++    return {'status': 202, 'handler': 4}
+diff --git a/services/customers/components/handler_10.py b/services/customers/components/handler_10.py
+index 57a3a36..a7babe5 100644
+--- a/services/customers/components/handler_10.py
++++ b/services/customers/components/handler_10.py
+@@ -6,7 +6,7 @@ def handle_10(request):
+     # request step 04: validate the payload and record the result
+     # request step 05: validate the payload and record the result
+     # request step 06: validate the payload and record the result
+     # request step 07: validate the payload and record the result
+     # request step 08: validate the payload and record the result
+     # request step 09: validate the payload and record the result
+-    return {'status': 200, 'handler': 10}
++    return {'status': 202, 'handler': 10}
+diff --git a/services/customers/components/handler_16.py b/services/customers/components/handler_16.py
+index 7c5fe61..f1d4889 100644
+--- a/services/customers/components/handler_16.py
++++ b/services/customers/components/handler_16.py
+@@ -6,7 +6,7 @@ def handle_16(request):
+     # request step 04: validate the payload and record the result
+     # request step 05: validate the payload and record the result
+     # request step 06: validate the payload and record the result
+     # request step 07: validate the payload and record the result
+     # request step 08: validate the payload and record the result
+     # request step 09: validate the payload and record the result
+-    return {'status': 200, 'handler': 16}
++    return {'status': 202, 'handler': 16}
+diff --git a/services/inventory/components/handler_01.py b/services/inventory/components/handler_01.py
+index d0804db..a7ee8a5 100644
+--- a/services/inventory/components/handler_01.py
++++ b/services/inventory/components/handler_01.py
+@@ -6,7 +6,7 @@ def handle_01(request):
+     # request step 04: validate the payload and record the result
+     # request step 05: validate the payload and record the result
+     # request step 06: validate the payload and record the result
+     # request step 07: validate the payload and record the result
+     # request step 08: validate the payload and record the result
+     # request step 09: validate the payload and record the result
+-    return {'status': 200, 'handler': 1}
++    return {'status': 202, 'handler': 1}
+diff --git a/services/inventory/components/handler_07.py b/services/inventory/components/handler_07.py
+index 99b8dc1..48869a7 100644
+--- a/services/inventory/components/handler_07.py
++++ b/services/inventory/components/handler_07.py
+@@ -6,7 +6,7 @@ def handle_07(request):
+     # request step 04: validate the payload and record the result
+     # request step 05: validate the payload and record the result
+     # request step 06: validate the payload and record the result
+     # request step 07: validate the payload and record the result
+     # request step 08: validate the payload and record the result
+     # request step 09: validate the payload and record the result
+-    return {'status': 200, 'handler': 7}
++    return {'status': 202, 'handler': 7}
+diff --git a/services/inventory/components/handler_13.py b/services/inventory/components/handler_13.py
+index ae80fce..ce3f423 100644
+--- a/services/inventory/components/handler_13.py
++++ b/services/inventory/components/handler_13.py
+@@ -6,7 +6,7 @@ def handle_13(request):
+     # request step 04: validate the payload and record the result
+     # request step 05: validate the payload and record the result
+     # request step 06: validate the payload and record the result
+     # request step 07: validate the payload and record the result
+     # request step 08: validate the payload and record the result
+     # request step 09: validate the payload and record the result
+-    return {'status': 200, 'handler': 13}
++    return {'status': 202, 'handler': 13}
+diff --git a/services/orders/components/handler_00.py b/services/orders/components/handler_00.py
+index 94145c6..755b5b5 100644
+--- a/services/orders/components/handler_00.py
++++ b/services/orders/components/handler_00.py
+@@ -6,7 +6,7 @@ def handle_00(request):
+     # request step 04: validate the payload and record the result
+     # request step 05: validate the payload and record the result
+     # request step 06: validate the payload and record the result
+     # request step 07: validate the payload and record the result
+     # request step 08: validate the payload and record the result
+     # request step 09: validate the payload and record the result
+-    return {'status': 200, 'handler': 0}
++    return {'status': 202, 'handler': 0}
+diff --git a/services/orders/components/handler_06.py b/services/orders/components/handler_06.py
+index 3e2eb7c..e2ff1ad 100644
+--- a/services/orders/components/handler_06.py
++++ b/services/orders/components/handler_06.py
+@@ -6,7 +6,7 @@ def handle_06(request):
+     # request step 04: validate the payload and record the result
+     # request step 05: validate the payload and record the result
+     # request step 06: validate the payload and record the result
+     # request step 07: validate the payload and record the result
+     # request step 08: validate the payload and record the result
+     # request step 09: validate the payload and record the result
+-    return {'status': 200, 'handler': 6}
++    return {'status': 202, 'handler': 6}
+diff --git a/services/orders/components/handler_12.py b/services/orders/components/handler_12.py
+index fb44c37..8b7efcf 100644
+--- a/services/orders/components/handler_12.py
++++ b/services/orders/components/handler_12.py
+@@ -6,7 +6,7 @@ def handle_12(request):
+     # request step 04: validate the payload and record the result
+     # request step 05: validate the payload and record the result
+     # request step 06: validate the payload and record the result
+     # request step 07: validate the payload and record the result
+     # request step 08: validate the payload and record the result
+     # request step 09: validate the payload and record the result
+-    return {'status': 200, 'handler': 12}
++    return {'status': 202, 'handler': 12}
+diff --git a/services/payments/components/handler_02.py b/services/payments/components/handler_02.py
+index b91be2e..9552407 100644
+--- a/services/payments/components/handler_02.py
++++ b/services/payments/components/handler_02.py
+@@ -6,7 +6,7 @@ def handle_02(request):
+     # request step 04: validate the payload and record the result
+     # request step 05: validate the payload and record the result
+     # request step 06: validate the payload and record the result
+     # request step 07: validate the payload and record the result
+     # request step 08: validate the payload and record the result
+     # request step 09: validate the payload and record the result
+-    return {'status': 200, 'handler': 2}
++    return {'status': 202, 'handler': 2}
+diff --git a/services/payments/components/handler_08.py b/services/payments/components/handler_08.py
+index 39b36d8..f21328f 100644
+--- a/services/payments/components/handler_08.py
++++ b/services/payments/components/handler_08.py
+@@ -6,7 +6,7 @@ def handle_08(request):
+     # request step 04: validate the payload and record the result
+     # request step 05: validate the payload and record the result
+     # request step 06: validate the payload and record the result
+     # request step 07: validate the payload and record the result
+     # request step 08: validate the payload and record the result
+     # request step 09: validate the payload and record the result
+-    return {'status': 200, 'handler': 8}
++    return {'status': 202, 'handler': 8}
+diff --git a/services/payments/components/handler_14.py b/services/payments/components/handler_14.py
+index 8456c34..06a6f88 100644
+--- a/services/payments/components/handler_14.py
++++ b/services/payments/components/handler_14.py
+@@ -6,7 +6,7 @@ def handle_14(request):
+     # request step 04: validate the payload and record the result
+     # request step 05: validate the payload and record the result
+     # request step 06: validate the payload and record the result
+     # request step 07: validate the payload and record the result
+     # request step 08: validate the payload and record the result
+     # request step 09: validate the payload and record the result
+-    return {'status': 200, 'handler': 14}
++    return {'status': 202, 'handler': 14}
+diff --git a/services/shipping/components/handler_03.py b/services/shipping/components/handler_03.py
+index 68b71cc..7d9f748 100644
+--- a/services/shipping/components/handler_03.py
++++ b/services/shipping/components/handler_03.py
+@@ -6,7 +6,7 @@ def handle_03(request):
+     # request step 04: validate the payload and record the result
+     # request step 05: validate the payload and record the result
+     # request step 06: validate the payload and record the result
+     # request step 07: validate the payload and record the result
+     # request step 08: validate the payload and record the result
+     # request step 09: validate the payload and record the result
+-    return {'status': 200, 'handler': 3}
++    return {'status': 202, 'handler': 3}
+diff --git a/services/shipping/components/handler_09.py b/services/shipping/components/handler_09.py
+index e297f73..dfea720 100644
+--- a/services/shipping/components/handler_09.py
++++ b/services/shipping/components/handler_09.py
+@@ -6,7 +6,7 @@ def handle_09(request):
+     # request step 04: validate the payload and record the result
+     # request step 05: validate the payload and record the result
+     # request step 06: validate the payload and record the result
+     # request step 07: validate the payload and record the result
+     # request step 08: validate the payload and record the result
+     # request step 09: validate the payload and record the result
+-    return {'status': 200, 'handler': 9}
++    return {'status': 202, 'handler': 9}
+diff --git a/services/shipping/components/handler_15.py b/services/shipping/components/handler_15.py
+index ac07107..d73880f 100644
+--- a/services/shipping/components/handler_15.py
++++ b/services/shipping/components/handler_15.py
+@@ -6,7 +6,7 @@ def handle_15(request):
+     # request step 04: validate the payload and record the result
+     # request step 05: validate the payload and record the result
+     # request step 06: validate the payload and record the result
+     # request step 07: validate the payload and record the result
+     # request step 08: validate the payload and record the result
+     # request step 09: validate the payload and record the result
+-    return {'status': 200, 'handler': 15}
++    return {'status': 202, 'handler': 15}

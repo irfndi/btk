@@ -1,0 +1,46 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-8.4.2, pluggy-1.7.0 -- /home/ubuntu/.pyenv/versions/3.12.16/bin/python3
+cachedir: .pytest_cache
+rootdir: /workspace/sample/python
+collecting ... collected 18 items
+
+test_dispatch.py::test_dispatch_00 PASSED                                [  5%]
+test_dispatch.py::test_dispatch_01 PASSED                                [ 11%]
+test_dispatch.py::test_dispatch_02 PASSED                                [ 16%]
+test_dispatch.py::test_dispatch_03 PASSED                                [ 22%]
+test_dispatch.py::test_dispatch_04 PASSED                                [ 27%]
+test_dispatch.py::test_dispatch_05 PASSED                                [ 33%]
+test_dispatch.py::test_dispatch_06 PASSED                                [ 38%]
+test_dispatch.py::test_dispatch_07 PASSED                                [ 44%]
+test_dispatch.py::test_dispatch_08 PASSED                                [ 50%]
+test_dispatch.py::test_dispatch_09 PASSED                                [ 55%]
+test_dispatch.py::test_dispatch_10 PASSED                                [ 61%]
+test_dispatch.py::test_dispatch_11 PASSED                                [ 66%]
+test_dispatch.py::test_dispatch_12 PASSED                                [ 72%]
+test_dispatch.py::test_dispatch_13 PASSED                                [ 77%]
+test_dispatch.py::test_dispatch_14 PASSED                                [ 83%]
+test_dispatch.py::test_dispatch_15 PASSED                                [ 88%]
+test_dispatch.py::test_windows_dispatch SKIPPED (not supported on th...) [ 94%]
+test_dispatch.py::test_dispatch_order FAILED                             [100%]
+
+=================================== FAILURES ===================================
+_____________________________ test_dispatch_order ______________________________
+
+    def test_dispatch_order():
+        actual = ["placed", "settled", "paid"]
+>       assert actual == ["placed", "paid", "settled"]
+E       AssertionError: assert ['placed', 'settled', 'paid'] == ['placed', 'paid', 'settled']
+E         
+E         At index 1 diff: 'settled' != 'paid'
+E         
+E         Full diff:
+E           [
+E               'placed',
+E         +     'settled',...
+E         
+E         ...Full output truncated (3 lines hidden), use '-vv' to show
+
+test_dispatch.py:23: AssertionError
+=========================== short test summary info ============================
+FAILED test_dispatch.py::test_dispatch_order - AssertionError: assert ['place...
+=================== 1 failed, 16 passed, 1 skipped in 0.04s ====================

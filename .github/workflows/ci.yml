@@ -52,6 +52,7 @@ jobs:
       - name: Smoke
         run: |
           ./btk version
+          ./btk bench --corpus bench/corpus
           version="$(sed -n 's/^[[:blank:]]*version:[[:blank:]]*"\([^"]*\)".*$/\1/p' package.blood)"
           test "$(./btk version)" = "btk $version"
           BTK_HOME="$RUNNER_TEMP/btk-home" ./btk ledger add --before 100 --after 40 --route "echo hi" --session smoke

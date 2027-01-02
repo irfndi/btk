@@ -1,0 +1,78 @@
+namespace btk.bench
+
+const USAGE: str = "usage: btk bench [--corpus <dir>] [--json]\n"
+
+fn percentage(x10: u64) -> str {
+    "${x10 / 10u64}.${x10 % 10u64}%"
+}
+
+fn cell(tokens: u64, savings: u64) -> str {
+    "$tokens (${percentage(savings)})"
+}
+
+fn table_row(row: Row) -> str {
+    let t = row.tokens
+    let p = row.saved_pct_x10
+    "| ${row.category} | ${row.fixtures} | ${cell(t.raw, p.raw)} | ${cell(t.rtk, p.rtk)} | ${cell(t.tokf, p.tokf)} | ${cell(t.btk, p.btk)} | ${row.latency.p50_us} | ${row.latency.p95_us} | ${row.latency.max_us} |\n"
+}
+
+fn outcome(violations: u64) -> str {
+    if violations == 0u64 { "PASS" } else { "FAIL ($violations)" }
+}
+
+pub fn markdown(report: Report) -> str {
+    let out = "".clone()
+    out.push("# BTK benchmark: ${percentage(report.overall.saved_pct_x10.btk)} tokens saved vs raw\n\n")
+    out.push("Command output uses ceil(UTF-8 bytes/4); parentheses show savings against raw. BTK latency is live shaping time, in µs.\n")
+    out.push("RTK ${report.rtk_version}: pinned (${report.rtk_passthrough} passthrough); tokf ${report.tokf_version}: pinned (${report.tokf_passthrough} passthrough).\n\n")
+    out.push("| Category | Fixtures | raw | rtk | tokf | btk | BTK p50 µs | BTK p95 µs | BTK max µs |\n")
+    out.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
+    for row in report.categories { out.push(table_row(row)) }
+    out.push(table_row(report.overall))
+    out.push("\nInvariants (BTK replay): never_expand: ${outcome(report.never_expand_violations)}; exit_code_preserved: ${outcome(report.exit_code_preserved_violations)}.\n")
+    if !report.sessions.is_empty() {
+        out.push("\n## Session replay (separate from command estimates)\n\n")
+        out.push("Provider counters are shown as supplied. Billable-equivalent tokens and savings are modeled, not provider invoices.\n\n")
+        out.push("| Harness | Usage source | Input | Output | Cache read | Cache write | Total | raw | rtk | tokf | btk |\n")
+        out.push("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
+        for row in report.sessions {
+            let u = row.provider_usage
+            let t = row.modeled_billable_equiv_tokens
+            let p = row.modeled_saved_pct_x10
+            out.push("| ${row.harness} | ${row.usage_source} | ${u.input_tokens} | ${u.output_tokens} | ${u.cache_read_tokens} | ${u.cache_write_tokens} | ${row.provider_total_tokens} | ${cell(t.raw, p.raw)} | ${cell(t.rtk, p.rtk)} | ${cell(t.tokf, p.tokf)} | ${cell(t.btk, p.btk)} |\n")
+        }
+        let t = report.sessions_modeled_billable_equiv_tokens
+        let p = report.sessions_modeled_saved_pct_x10
+        out.push("| All replays | modeled sum | — | — | — | — | — | ${cell(t.raw, p.raw)} | ${cell(t.rtk, p.rtk)} | ${cell(t.tokf, p.tokf)} | ${cell(t.btk, p.btk)} |\n")
+    }
+    out
+}
+
+pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Fs, std.sys.Clock } {
+    let root = "bench/corpus".clone()
+    let json = false
+    let i = 1u64
+    while i < args.len() {
+        match args[i] {
+            "-h" | "--help" => return btk.cli.Reply { text: USAGE, code: 0u8 },
+            "--json" => json = true,
+            "--corpus" => {
+                i += 1u64
+                if i >= args.len() || args[i].is_empty() || args[i].starts_with("--") {
+                    return btk.cli.Reply { text: "btk bench: --corpus requires a directory\n$USAGE", code: 2u8 }
+                }
+                root = args[i].clone()
+            },
+            flag => return btk.cli.Reply { text: "btk bench: unknown flag '$flag'\n$USAGE", code: 2u8 },
+        }
+        i += 1u64
+    }
+    match replay_corpus(root) {
+        .Ok(report) => {
+            let text = if json { "${std.json.encode(report)}\n" } else { markdown(report) }
+            let passed = report.never_expand_violations == 0u64 && report.exit_code_preserved_violations == 0u64
+            btk.cli.Reply { text: text, code: if passed { 0u8 } else { 1u8 } }
+        },
+        .Err(msg) => btk.cli.Reply { text: "btk bench: $msg\n", code: 1u8 },
+    }
+}

@@ -1,0 +1,65 @@
+{
+  "harness": "codex",
+  "task": "Add checkout validation using only the rewrite hook for tool output",
+  "usage_source": "simulated",
+  "turns": [
+    {
+      "provider_usage": {
+        "input_tokens": 11040,
+        "output_tokens": 441,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 7660
+      },
+      "tool_outputs": [
+        {
+          "fixture": "git-log-verbose",
+          "fresh_input": true
+        },
+        {
+          "fixture": "find-tree",
+          "fresh_input": true
+        }
+      ]
+    },
+    {
+      "provider_usage": {
+        "input_tokens": 6870,
+        "output_tokens": 542,
+        "cache_read_tokens": 9670,
+        "cache_write_tokens": 1000
+      },
+      "tool_outputs": [
+        {
+          "fixture": "git-log-verbose",
+          "fresh_input": false
+        },
+        {
+          "fixture": "tsc-errors",
+          "fresh_input": true
+        },
+        {
+          "fixture": "existing-typing-errors",
+          "fresh_input": true
+        }
+      ]
+    },
+    {
+      "provider_usage": {
+        "input_tokens": 5326,
+        "output_tokens": 643,
+        "cache_read_tokens": 11570,
+        "cache_write_tokens": 550
+      },
+      "tool_outputs": [
+        {
+          "fixture": "git-log-verbose",
+          "fresh_input": false
+        },
+        {
+          "fixture": "vitest-run",
+          "fresh_input": true
+        }
+      ]
+    }
+  ]
+}

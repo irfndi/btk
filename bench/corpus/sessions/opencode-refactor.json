@@ -1,0 +1,62 @@
+{
+  "harness": "opencode",
+  "task": "Refactor request handlers while tracing related files and compiler warnings",
+  "usage_source": "simulated",
+  "related_ingest_fixture": "../../tests/fixtures/memory/opencode.db",
+  "turns": [
+    {
+      "provider_usage": {
+        "input_tokens": 10170,
+        "output_tokens": 391,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 7530
+      },
+      "tool_outputs": [
+        {
+          "fixture": "rg-search-hits",
+          "fresh_input": true
+        },
+        {
+          "fixture": "ls-la-large",
+          "fresh_input": true
+        }
+      ]
+    },
+    {
+      "provider_usage": {
+        "input_tokens": 6250,
+        "output_tokens": 492,
+        "cache_read_tokens": 9540,
+        "cache_write_tokens": 1000
+      },
+      "tool_outputs": [
+        {
+          "fixture": "rg-search-hits",
+          "fresh_input": false
+        },
+        {
+          "fixture": "cargo-build-warnings",
+          "fresh_input": true
+        }
+      ]
+    },
+    {
+      "provider_usage": {
+        "input_tokens": 4966,
+        "output_tokens": 593,
+        "cache_read_tokens": 11440,
+        "cache_write_tokens": 550
+      },
+      "tool_outputs": [
+        {
+          "fixture": "rg-search-hits",
+          "fresh_input": false
+        },
+        {
+          "fixture": "existing-cargo-test",
+          "fresh_input": true
+        }
+      ]
+    }
+  ]
+}

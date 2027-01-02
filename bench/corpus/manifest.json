@@ -1,0 +1,447 @@
+{
+  "schema_version": 1,
+  "capabilities_path": "../../corpus/capabilities.yaml",
+  "rtk_version": "1.4.0",
+  "tokf_version": "0.2.55",
+  "commands": [
+    {
+      "id": "git-status-dirty",
+      "category": "git",
+      "path": "commands/git/git-status-dirty.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter.vcs"
+      ],
+      "filter": "git-status",
+      "rtk_filter": "git-status",
+      "tokf_filter": "git/status.toml",
+      "rtk": {
+        "tokens": 714,
+        "mode": "pinned"
+      },
+      "tokf": {
+        "tokens": 714,
+        "mode": "pinned"
+      }
+    },
+    {
+      "id": "git-diff-multi",
+      "category": "git",
+      "path": "commands/git/git-diff-multi.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter.vcs",
+        "exec.lossy_summary"
+      ],
+      "filter": "git-diff",
+      "rtk_filter": "git-diff",
+      "tokf_filter": "git/diff.toml",
+      "rtk": {
+        "tokens": 1132,
+        "mode": "pinned"
+      },
+      "tokf": {
+        "tokens": 244,
+        "mode": "pinned"
+      }
+    },
+    {
+      "id": "git-log-verbose",
+      "category": "git",
+      "path": "commands/git/git-log-verbose.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter.vcs"
+      ],
+      "filter": "git-log",
+      "rtk_filter": "git-log",
+      "tokf_filter": "git/log.toml",
+      "rtk": {
+        "tokens": 50,
+        "mode": "pinned"
+      },
+      "tokf": {
+        "tokens": 217,
+        "mode": "pinned"
+      }
+    },
+    {
+      "id": "git-push-verbose",
+      "category": "git",
+      "path": "commands/git/git-push-verbose.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter.vcs"
+      ],
+      "filter": "git",
+      "rtk_filter": null,
+      "tokf_filter": "git/push.toml",
+      "rtk": {
+        "tokens": 2851,
+        "mode": "passthrough"
+      },
+      "tokf": {
+        "tokens": 3,
+        "mode": "pinned"
+      }
+    },
+    {
+      "id": "cargo-test-pass",
+      "category": "tests",
+      "path": "commands/tests/cargo-test-pass.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter.tests"
+      ],
+      "filter": "test",
+      "rtk_filter": "cargo-test",
+      "tokf_filter": "cargo/test.toml",
+      "rtk": {
+        "tokens": 10,
+        "mode": "pinned"
+      },
+      "tokf": {
+        "tokens": 30,
+        "mode": "pinned"
+      }
+    },
+    {
+      "id": "cargo-test-fail",
+      "category": "tests",
+      "path": "commands/tests/cargo-test-fail.txt",
+      "exit_code": 101,
+      "capability": [
+        "exec.filter.tests",
+        "exec.fail_safe"
+      ],
+      "filter": "test",
+      "rtk_filter": "cargo-test",
+      "tokf_filter": "cargo/test.toml",
+      "rtk": {
+        "tokens": 202,
+        "mode": "pinned"
+      },
+      "tokf": {
+        "tokens": 823,
+        "mode": "pinned"
+      }
+    },
+    {
+      "id": "pytest-mixed",
+      "category": "tests",
+      "path": "commands/tests/pytest-mixed.txt",
+      "exit_code": 1,
+      "capability": [
+        "exec.filter.tests",
+        "exec.fail_safe"
+      ],
+      "filter": "test",
+      "rtk_filter": "pytest",
+      "tokf_filter": "pytest.toml",
+      "rtk": {
+        "tokens": 126,
+        "mode": "pinned"
+      },
+      "tokf": {
+        "tokens": 130,
+        "mode": "pinned"
+      }
+    },
+    {
+      "id": "vitest-run",
+      "category": "tests",
+      "path": "commands/tests/vitest-run.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter.tests",
+        "exec.output_transform"
+      ],
+      "filter": "test",
+      "rtk_filter": "vitest",
+      "tokf_filter": "npm/test-vitest.toml",
+      "rtk": {
+        "tokens": 8,
+        "mode": "pinned"
+      },
+      "tokf": {
+        "tokens": 162,
+        "mode": "pinned"
+      }
+    },
+    {
+      "id": "blood-test",
+      "category": "tests",
+      "path": "commands/tests/blood-test.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter.tests"
+      ],
+      "filter": "test",
+      "rtk_filter": null,
+      "tokf_filter": null,
+      "rtk": {
+        "tokens": 124,
+        "mode": "passthrough"
+      },
+      "tokf": {
+        "tokens": 124,
+        "mode": "passthrough"
+      }
+    },
+    {
+      "id": "ls-la-large",
+      "category": "files",
+      "path": "commands/files/ls-la-large.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter.infra"
+      ],
+      "filter": "listing",
+      "rtk_filter": null,
+      "tokf_filter": "ls.toml",
+      "rtk": {
+        "tokens": 637,
+        "mode": "passthrough"
+      },
+      "tokf": {
+        "tokens": 622,
+        "mode": "pinned"
+      }
+    },
+    {
+      "id": "find-tree",
+      "category": "files",
+      "path": "commands/files/find-tree.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter.search"
+      ],
+      "filter": "listing",
+      "rtk_filter": "find",
+      "tokf_filter": null,
+      "rtk": {
+        "tokens": 295,
+        "mode": "pinned"
+      },
+      "tokf": {
+        "tokens": 563,
+        "mode": "passthrough"
+      }
+    },
+    {
+      "id": "rg-search-hits",
+      "category": "files",
+      "path": "commands/files/rg-search-hits.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter.search"
+      ],
+      "filter": "search",
+      "rtk_filter": "rg",
+      "tokf_filter": null,
+      "rtk": {
+        "tokens": 4299,
+        "mode": "pinned"
+      },
+      "tokf": {
+        "tokens": 5756,
+        "mode": "passthrough"
+      }
+    },
+    {
+      "id": "cargo-build-warnings",
+      "category": "build",
+      "path": "commands/build/cargo-build-warnings.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter.infra"
+      ],
+      "filter": "build",
+      "rtk_filter": null,
+      "tokf_filter": "cargo/build.toml",
+      "rtk": {
+        "tokens": 740,
+        "mode": "passthrough"
+      },
+      "tokf": {
+        "tokens": 2,
+        "mode": "pinned"
+      }
+    },
+    {
+      "id": "tsc-errors",
+      "category": "build",
+      "path": "commands/build/tsc-errors.txt",
+      "exit_code": 2,
+      "capability": [
+        "exec.filter.infra",
+        "exec.fail_safe"
+      ],
+      "filter": "build",
+      "rtk_filter": "tsc",
+      "tokf_filter": "tsc.toml",
+      "rtk": {
+        "tokens": 92,
+        "mode": "pinned"
+      },
+      "tokf": {
+        "tokens": 92,
+        "mode": "pinned"
+      }
+    },
+    {
+      "id": "docker-build",
+      "category": "build",
+      "path": "commands/build/docker-build.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter.infra"
+      ],
+      "filter": "docker",
+      "rtk_filter": null,
+      "tokf_filter": "docker/build.toml",
+      "rtk": {
+        "tokens": 499,
+        "mode": "passthrough"
+      },
+      "tokf": {
+        "tokens": 499,
+        "mode": "pinned"
+      }
+    },
+    {
+      "id": "json-api-logs",
+      "category": "logs",
+      "path": "commands/logs/json-api-logs.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.output_transform"
+      ],
+      "filter": "generic",
+      "rtk_filter": "log",
+      "tokf_filter": null,
+      "rtk": {
+        "tokens": 56,
+        "mode": "pinned"
+      },
+      "tokf": {
+        "tokens": 2765,
+        "mode": "passthrough"
+      }
+    },
+    {
+      "id": "ci-ansi-log",
+      "category": "logs",
+      "path": "commands/logs/ci-ansi-log.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.output_transform"
+      ],
+      "filter": "generic",
+      "rtk_filter": "log",
+      "tokf_filter": null,
+      "rtk": {
+        "tokens": 76,
+        "mode": "pinned"
+      },
+      "tokf": {
+        "tokens": 1993,
+        "mode": "passthrough"
+      }
+    },
+    {
+      "id": "existing-cargo-test",
+      "category": "tests",
+      "path": "../../tests/fixtures/cargo_test.txt",
+      "exit_code": 101,
+      "capability": [
+        "exec.filter.tests",
+        "exec.fail_safe"
+      ],
+      "filter": "test",
+      "rtk_filter": "cargo-test",
+      "tokf_filter": "cargo/test.toml",
+      "rtk": {
+        "tokens": 113,
+        "mode": "pinned"
+      },
+      "tokf": {
+        "tokens": 104,
+        "mode": "pinned"
+      }
+    },
+    {
+      "id": "existing-typing-errors",
+      "category": "build",
+      "path": "../../tests/fixtures/tsc.txt",
+      "exit_code": 2,
+      "capability": [
+        "exec.filter.infra",
+        "exec.fail_safe"
+      ],
+      "filter": "build",
+      "rtk_filter": "tsc",
+      "tokf_filter": "tsc.toml",
+      "rtk": {
+        "tokens": 102,
+        "mode": "pinned"
+      },
+      "tokf": {
+        "tokens": 102,
+        "mode": "pinned"
+      }
+    }
+  ],
+  "sessions": [
+    {
+      "id": "claude-code-bugfix",
+      "category": "sessions",
+      "path": "sessions/claude-code-bugfix.json",
+      "exit_code": 0,
+      "capability": [
+        "adapters.claude_code",
+        "exec.command_rewrite",
+        "proxy.cache_safe_edit",
+        "proxy.cache_accounting",
+        "memory.ingest.transcripts"
+      ]
+    },
+    {
+      "id": "opencode-refactor",
+      "category": "sessions",
+      "path": "sessions/opencode-refactor.json",
+      "exit_code": 0,
+      "capability": [
+        "adapters.opencode",
+        "exec.command_rewrite",
+        "proxy.cache_align",
+        "memory.ingest.transcripts"
+      ]
+    },
+    {
+      "id": "codex-feature",
+      "category": "sessions",
+      "path": "sessions/codex-feature.json",
+      "exit_code": 0,
+      "capability": [
+        "adapters.codex",
+        "exec.command_rewrite",
+        "proxy.gateway.openai",
+        "telemetry.cache_hits"
+      ]
+    },
+    {
+      "id": "cursor-multi-harness",
+      "category": "sessions",
+      "path": "sessions/cursor-multi-harness.json",
+      "exit_code": 0,
+      "capability": [
+        "adapters.grok_build",
+        "adapters.mcp_register",
+        "memory.cross_harness",
+        "memory.checkpoint_handoff",
+        "exec.recall"
+      ]
+    }
+  ]
+}
