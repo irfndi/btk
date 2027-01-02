@@ -70,6 +70,137 @@ fn fixtures() -> Vec<Fixture> {
     out
 }
 
+fn packed_exec(bin: str, dir: str, env: Vec<str>, kind: str, program: str, input: str) -> std.sys.Output
+    needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(bin)
+    std.sys.in_dir(mut cmd, dir)
+    cmd.env = .Some(env.clone())
+    let args = ["exec", "--kind", kind.clone(), "--", program.clone(), input.clone()]
+    for i in 0..args.len() { std.sys.arg(mut cmd, args[i].clone()) }
+    std.sys.Process.run_status(cmd)?
+}
+
+@timeout(ms: 600000)
+test "e2e: filter packs save bytes on recorded output without dropping diagnostics" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-packs-e2e")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let local = match exec_test_binary(dir) {
+            .Ok(b) => b,
+            .Err(msg) => { dbg(msg); assert false; return },
+        }
+        let bin = std.sys.Fs.resolve(local)?
+        let ls = tmp.join("ls")?
+        std.sys.Fs.symlink("/bin/cat", ls)?
+        let env = Vec.new<str>()
+        env.push("BTK_HOME=$dir")
+        let all = fixtures()
+        let saved = 0u64
+        for i in 0..all.len() {
+            let fx = all[i]
+            let path = std.sys.Fs.resolve(fx.path)?
+            let raw = std.sys.Fs.read_text(path)?
+            let kind = btk.exec.classify.parse(fx.kind) ?? .Generic
+            let base = btk.exec.shape.fail_open(kind, raw, btk.exec.DEFAULT_BUDGET)
+            let program = if kind == .Listing { ls.clone() } else { "/bin/cat" }
+            let out = packed_exec(bin, dir, env, fx.kind, program, path)?
+            assert exit_of(out) == 0u64
+            assert out.stderr.is_empty()
+            assert out.stdout.contains(fx.signal)
+            assert out.stdout.len() <= base.len()
+            if kind == .Search || kind == .Build { assert out.stdout == base }
+            if kind == .GitDiff {
+                let lines = raw.lines()
+                for j in 0..lines.len() {
+                    if lines[j].starts_with("+") || lines[j].starts_with("-") {
+                        assert out.stdout.contains(lines[j])
+                    }
+                }
+            }
+            if fx.path.ends_with("cargo_test.txt") {
+                assert out.stdout.contains("assertion `left == right` failed")
+                assert out.stdout.contains("left: 3")
+                assert out.stdout.contains("right: 4")
+            }
+            if fx.path.ends_with("pytest.txt") { assert out.stdout.contains("test_sample.py:7: AssertionError") }
+            if fx.path.ends_with("vitest.txt") { assert out.stdout.contains("sum.test.ts:5:44") }
+            if kind == .Docker { assert out.stdout.contains("Dockerfile:3") }
+            if kind == .Listing { assert !out.stdout.contains("total 409") }
+            let reduction = base.len() - out.stdout.len()
+            saved += reduction
+            dbg("${fx.path}: ${base.len()} -> ${out.stdout.len()} bytes (saved $reduction)")
+        }
+        assert saved > 0u64
+    }
+}
+
+@timeout(ms: 600000)
+test "e2e: filter packs overlay builtins with user then project rules and fail open" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-packs-overrides")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let local = match exec_test_binary(dir) {
+            .Ok(b) => b,
+            .Err(msg) => { dbg(msg); assert false; return },
+        }
+        let bin = std.sys.Fs.resolve(local)?
+        let user = tmp.join("user/filters")?
+        let xdg = tmp.join("xdg")?
+        let xdg_filters = std.path.join(xdg, "btk/filters")
+        let project = tmp.join(".btk/filters")?
+        std.sys.Fs.make_dir_all(user)?
+        std.sys.Fs.make_dir_all(xdg_filters)?
+        std.sys.Fs.make_dir_all(project)?
+        let input = tmp.join("inline.txt")?
+        let raw = "Finished `test` profile (built-in noise)\nCompiling keep even though the base filter drops this\nuser progress is long enough to make dropping it count\nproject progress is long enough to make dropping it count\nuser WARN failure must stay visible\ntest result: FAILED\n"
+        std.sys.write_text(input, raw)?
+        let env = Vec.new<str>()
+        let home = tmp.join("user")?
+        env.push("BTK_HOME=$home")
+        env.push("XDG_CONFIG_HOME=$xdg")
+        let default = packed_exec(bin, dir, env, "test", "/bin/cat", input)?
+        assert !default.stdout.contains("built-in noise")
+        let user_pack = std.path.join(user, "test.toml")
+        let user_rules = "name = 'test'\nkinds = ['test']\ncommands = [['cat']]\ndrop_prefixes = ['user ']\nkeep_prefixes = ['Compiling keep']"
+        std.sys.write_text(user_pack, user_rules)?
+        std.sys.write_text(std.path.join(xdg_filters, "test.toml"), user_rules)?
+        let project_pack = std.path.join(project, "a-test.toml")
+        std.sys.write_text(project_pack, "name = 'test'\nenabled = ]")?
+        std.sys.Fs.make_dir_all(std.path.join(project, "unreadable.toml"))?
+        let from_user = packed_exec(bin, dir, env, "test", "/bin/cat", input)?
+        assert exit_of(from_user) == 0u64
+        assert from_user.stderr.is_empty()
+        assert from_user.stdout.contains("built-in noise")
+        assert from_user.stdout.contains("Compiling keep")
+        assert from_user.stdout.contains("project progress")
+        assert !from_user.stdout.contains("user progress")
+        assert from_user.stdout.contains("user WARN failure must stay visible")
+        let xdg_env = Vec.new<str>()
+        xdg_env.push("XDG_CONFIG_HOME=$xdg")
+        let from_xdg = packed_exec(bin, dir, xdg_env, "test", "/bin/cat", input)?
+        assert from_xdg.stdout == from_user.stdout
+
+        std.sys.write_text(project_pack, "name = 'test'\nkinds = ['test']\ndrop_prefixes = ['project ']\nkeep_contains = ['progress is long enough']")?
+        let project_rules = std.path.join(project, "z-test.toml")
+        std.sys.write_text(project_rules, "name = 'test'\nkinds = ['test']\ndrop_prefixes = ['project ']")?
+        std.sys.write_text(std.path.join(project, "extra.toml"),
+            "name = 'extra'\ncommands = [['cat']]\ndrop_prefixes = ['user ']\nkeep_prefixes = ['user progress']")?
+        let from_project = packed_exec(bin, dir, env, "test", "/bin/cat", input)?
+        assert from_project.stdout.contains("user progress")
+        assert !from_project.stdout.contains("project progress")
+        assert from_project.stdout.contains("test result: FAILED")
+
+        std.sys.write_text(project_rules, "name = 'test'\nenabled = false")?
+        let disabled = packed_exec(bin, dir, env, "test", "/bin/cat", input)?
+        assert disabled.stdout.contains("built-in noise")
+        assert disabled.stdout.contains("user progress")
+        assert disabled.stdout.contains("project progress")
+        assert !disabled.stdout.contains("Compiling keep")
+    }
+}
+
 @timeout(ms: 600000)
 test "e2e: btk exec over recorded command output" {
     provide { std.sys.Host } {

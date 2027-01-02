@@ -1,0 +1,5 @@
+name = "docker"
+kinds = ["docker"]
+drop_blank = true
+drop_prefixes = ["------"]
+keep_contains = ["ERROR:", " WARN ", " not found"]
