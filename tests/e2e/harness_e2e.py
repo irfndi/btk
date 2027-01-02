@@ -82,14 +82,30 @@ def source_install(work, env):
     release = work / "empty-release"
     release.mkdir()
     installed = work / "bin"
-    install_env = dict(env, BTK_INSTALL_DIR=str(installed), BTK_RELEASE_BASE=release.as_uri(),
-                       BTK_SOURCE_URL=repo.as_uri())
-    result = run(["sh", "-c", 'curl -fsSL "$1" | sh', "btk-install",
-                  (ROOT / "scripts/install.sh").as_uri()],
-                 work, install_env, work / "install", timeout=600)
+    command = ["sh", "-c", 'curl -fsSL "$1" | sh', "btk-install",
+               (ROOT / "scripts/install.sh").as_uri()]
+    install_env = dict(env, BTK_INSTALL_DIR=str(installed), BTK_RELEASE_BASE=release.as_uri())
+    canonical_env = dict(install_env, GIT_CONFIG_COUNT="1",
+                         GIT_CONFIG_KEY_0=f"url.{repo.as_uri()}.insteadOf",
+                         GIT_CONFIG_VALUE_0="https://github.com/irfndi/btk.git")
+    result = run(command, work, canonical_env, work / "install", timeout=600)
     require("building from source" in result.stdout, "installer did not take the source fallback")
     require((installed / "btk").is_file(), "installer did not produce a BTK binary")
     print("ok: one-line installer built main despite the remote HEAD pointing at toolchain/skeleton", flush=True)
+
+    git(repo, env, "switch", "--quiet", "main")
+    git(repo, env, "branch", "-m", "fixture-default")
+    custom = work / "custom-bin"
+    custom_env = dict(install_env, BTK_SOURCE_URL=repo.as_uri(), BTK_INSTALL_DIR=str(custom))
+    run(command, work, custom_env, work / "install-custom", timeout=600)
+    require((custom / "btk").is_file(), "custom remote without main did not build its default branch")
+    print("ok: one-line installer built a custom remote's default branch without main", flush=True)
+
+    override = dict(custom_env, BTK_SOURCE_REF="toolchain/skeleton")
+    result = run(command, work, override, work / "install-explicit-ref", timeout=600, check=False)
+    require(result.returncode != 0 and "blood build failed" in result.stderr,
+            "explicit source ref did not select the intentionally unbuildable skeleton branch")
+    print("ok: explicit source ref overrides a custom remote's default branch", flush=True)
     return installed
 
 

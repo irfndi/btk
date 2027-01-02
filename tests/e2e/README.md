@@ -9,8 +9,9 @@ npm install --prefix /path/to/harnesses \
 python3 tests/e2e/harness_e2e.py --harness-dir /path/to/harnesses/node_modules/.bin
 ```
 
-The suite exercises the one-line installer with a local source remote whose
-default branch is not `main`. It initializes BTK in isolated homes, then runs
+The suite exercises the one-line installer with a local source remote: it
+checks that the canonical URL selects `main`, a custom URL follows the
+remote default, and an explicit ref overrides it. It initializes BTK in isolated homes, then runs
 `git status` and `git log --stat` through each harness with and without BTK.
 The model is a deterministic loopback server; no provider credentials or
 billed inference are used. The suite uses npm to prepare OpenCode's plugin
