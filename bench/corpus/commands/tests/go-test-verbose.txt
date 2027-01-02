@@ -1,0 +1,10 @@
+=== RUN   TestLedgerAppend
+=== PAUSE TestLedgerAppend
+=== CONT  TestLedgerAppend
+--- PASS: TestLedgerAppend (0.00s)
+=== RUN   TestGainExport
+    gain_test.go:42: expected saved 1700, got 1600
+--- FAIL: TestGainExport (0.01s)
+FAIL
+ok  	btk/ledger	0.012s
+FAIL	btk/ledger	0.013s

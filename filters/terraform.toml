@@ -1,0 +1,6 @@
+name = "terraform"
+commands = [["terraform"], ["tofu"]]
+drop_blank = true
+drop_dividers = true
+drop_prefixes = ["Initializing ", "Checking for available ", "Finding latest version of ", "Installing ", "Downloading ", "Still creating...", "Still modifying...", "Still destroying...", "Refreshing state..."]
+keep_prefixes = ["Plan:", "Changes to Outputs:", "Error:", "Terraform will perform"]

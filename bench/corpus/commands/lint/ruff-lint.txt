@@ -1,0 +1,5 @@
+warning: The top-level linter settings are deprecated
+src/ledger/gain.blood:42:5: F401 `unused` imported but unused
+src/report/command.blood:88:9: E501 Line too long (121 > 120)
+Found 2 errors.
+All checks passed!

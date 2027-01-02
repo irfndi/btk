@@ -19,6 +19,7 @@ commands:
   recall     print a stored full output (btk recall <id> | --list | --prune)
   proxy      local prompt-cache-safe LLM gateway (service install|status|...)
   launch     run a harness with the loopback proxy base URL (claude|codex|opencode)
+  filters    list, validate and test TOML filter packs
   memory     local harness-agnostic memory store (add, search, ingest, merge, ...)
   context    assemble budgeted context; checkpoint, handoff and resume a session
   report     opt-in, redacted, deduped defect report
@@ -59,6 +60,7 @@ pub fn route(args: [str]) -> Reply needs { std.sys.Env, std.sys.Fs, std.sys.Cloc
             _ => Reply { text: "btk: exec failed\n", code: 1u8 },
         },
         "recall" => btk.exec.recall.run(args),
+        "filters" => btk.exec.filters.run(args),
         "memory" | "context" => btk.memory.run(args),
         "proxy" => btk.proxy.run(args),
         "launch" => btk.launch.run(args),

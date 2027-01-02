@@ -191,3 +191,68 @@ test "binary tolerates a corrupt ledger" {
     assert qout.contains("\"saved\":60")
     }
 }
+
+/// Integration: gain export separates bytes/4 exec estimates from provider cache counters and
+/// exposes daily and by-command views without leaving the machine.
+test "gain export separates exec estimates from provider cache counters" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-gain-export")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let bin = match test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(msg) => {
+            assert false
+            return
+        },
+    }
+    let seed = [
+        "ledger add --before 1000 --after 250 --route 'git status' --kind git-status --session s1 --harness claude-code --ts 1700000000",
+        "ledger add --before 1000 --after 700 --route '/v1/messages' --kind proxy.usage.input --session s2 --harness claude-code --ts 1700000100",
+        "ledger add --before 250 --after 250 --route '/v1/messages' --kind proxy.usage.cache_write --session s2 --harness claude-code --ts 1700000100",
+        "ledger add --before 50 --after 50 --route '/v1/messages' --kind proxy.output --session s2 --harness claude-code --ts 1700000100",
+        "ledger add --before 400 --after 100 --route 'cargo test' --kind test --session s3 --harness codex --ts 1700086400",
+    ]
+    for i in 0..seed.len() {
+        let (c, _, e) = run_shell("BTK_HOME=$home $bin ${seed[i]}")
+        if c != 0u8 { dbg(e) }
+        assert c == 0u8
+    }
+    let (jc, jout, jerr) = run_shell("BTK_HOME=$home $bin gain --export json --daily --by-command")
+    if jc != 0u8 { dbg(jerr) }
+    assert jc == 0u8
+    assert jout.contains("\"schema\":\"btk.gain.export.v1\"")
+    assert jout.contains("\"estimated_exec\":{\"events\":2,\"tokens_before\":1400,\"tokens_after\":350,\"saved\":1050,\"basis\":\"bytes/4\"}")
+    assert jout.contains("\"cache_read_tokens\":300")
+    assert jout.contains("\"cache_write_tokens\":250")
+    assert jout.contains("\"uncached_input_tokens\":700")
+    assert jout.contains("\"output_tokens\":50")
+    assert jout.contains("\"day\":\"2023-11-14\"")
+    assert jout.contains("\"day\":\"2023-11-15\"")
+    assert jout.contains("\"rows\":[")
+    assert jout.contains("\"saved\":1350")
+
+    let (tc, tout, _) = run_shell("BTK_HOME=$home $bin gain --daily")
+    assert tc == 0u8
+    assert tout.contains("estimated exec savings: 1050 tokens (bytes/4)")
+    assert tout.contains("cache_read 300")
+    assert tout.contains("by day:")
+    assert tout.contains("2023-11-14")
+
+    let (cc, cout, _) = run_shell("BTK_HOME=$home $bin gain --export csv")
+    assert cc == 0u8
+    assert cout.contains("ts,harness,session_id,route,kind,tokens_before,tokens_after,saved")
+    assert cout.contains("git status")
+    let (bc, bout, _) = run_shell("BTK_HOME=$home $bin gain --export csv --by-command")
+    assert bc == 0u8
+    assert bout.contains("route,events,tokens_before,tokens_after,saved")
+    assert bout.contains("git status,1,1000,250,750")
+    let (dc, dout, _) = run_shell("BTK_HOME=$home $bin gain --export csv --daily")
+    assert dc == 0u8
+    assert dout.contains("day,events,tokens_before,tokens_after,saved,exec_saved,cache_read,cache_write,uncached_input,output")
+    assert dout.contains("2023-11-14")
+    let (ec, eout, eerr) = run_shell("BTK_HOME=$home $bin gain --export xml")
+    assert ec == 2u8
+    assert eerr.contains("unsupported --export")
+    }
+}

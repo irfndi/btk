@@ -6,7 +6,10 @@
   "commands": [
     {
       "id": "git-status-dirty",
-      "argv": ["git", "status"],
+      "argv": [
+        "git",
+        "status"
+      ],
       "category": "git",
       "path": "commands/git/git-status-dirty.txt",
       "exit_code": 0,
@@ -27,7 +30,10 @@
     },
     {
       "id": "git-diff-multi",
-      "argv": ["git", "diff"],
+      "argv": [
+        "git",
+        "diff"
+      ],
       "category": "git",
       "path": "commands/git/git-diff-multi.txt",
       "exit_code": 0,
@@ -49,7 +55,10 @@
     },
     {
       "id": "git-log-verbose",
-      "argv": ["git", "log"],
+      "argv": [
+        "git",
+        "log"
+      ],
       "category": "git",
       "path": "commands/git/git-log-verbose.txt",
       "exit_code": 0,
@@ -70,7 +79,10 @@
     },
     {
       "id": "git-push-verbose",
-      "argv": ["git", "push"],
+      "argv": [
+        "git",
+        "push"
+      ],
       "category": "git",
       "path": "commands/git/git-push-verbose.txt",
       "exit_code": 0,
@@ -91,7 +103,10 @@
     },
     {
       "id": "cargo-test-pass",
-      "argv": ["cargo", "test"],
+      "argv": [
+        "cargo",
+        "test"
+      ],
       "category": "tests",
       "path": "commands/tests/cargo-test-pass.txt",
       "exit_code": 0,
@@ -112,7 +127,10 @@
     },
     {
       "id": "cargo-test-fail",
-      "argv": ["cargo", "test"],
+      "argv": [
+        "cargo",
+        "test"
+      ],
       "category": "tests",
       "path": "commands/tests/cargo-test-fail.txt",
       "exit_code": 101,
@@ -134,7 +152,9 @@
     },
     {
       "id": "pytest-mixed",
-      "argv": ["pytest"],
+      "argv": [
+        "pytest"
+      ],
       "category": "tests",
       "path": "commands/tests/pytest-mixed.txt",
       "exit_code": 1,
@@ -156,7 +176,10 @@
     },
     {
       "id": "vitest-run",
-      "argv": ["vitest", "run"],
+      "argv": [
+        "vitest",
+        "run"
+      ],
       "category": "tests",
       "path": "commands/tests/vitest-run.txt",
       "exit_code": 0,
@@ -178,7 +201,10 @@
     },
     {
       "id": "blood-test",
-      "argv": ["blood", "test"],
+      "argv": [
+        "blood",
+        "test"
+      ],
       "category": "tests",
       "path": "commands/tests/blood-test.txt",
       "exit_code": 0,
@@ -199,7 +225,10 @@
     },
     {
       "id": "ls-la-large",
-      "argv": ["ls", "-la"],
+      "argv": [
+        "ls",
+        "-la"
+      ],
       "category": "files",
       "path": "commands/files/ls-la-large.txt",
       "exit_code": 0,
@@ -220,7 +249,9 @@
     },
     {
       "id": "find-tree",
-      "argv": ["find"],
+      "argv": [
+        "find"
+      ],
       "category": "files",
       "path": "commands/files/find-tree.txt",
       "exit_code": 0,
@@ -241,7 +272,9 @@
     },
     {
       "id": "rg-search-hits",
-      "argv": ["rg"],
+      "argv": [
+        "rg"
+      ],
       "category": "files",
       "path": "commands/files/rg-search-hits.txt",
       "exit_code": 0,
@@ -262,7 +295,10 @@
     },
     {
       "id": "cargo-build-warnings",
-      "argv": ["cargo", "build"],
+      "argv": [
+        "cargo",
+        "build"
+      ],
       "category": "build",
       "path": "commands/build/cargo-build-warnings.txt",
       "exit_code": 0,
@@ -283,7 +319,10 @@
     },
     {
       "id": "tsc-errors",
-      "argv": ["tsc", "--noEmit"],
+      "argv": [
+        "tsc",
+        "--noEmit"
+      ],
       "category": "build",
       "path": "commands/build/tsc-errors.txt",
       "exit_code": 2,
@@ -305,7 +344,10 @@
     },
     {
       "id": "docker-build",
-      "argv": ["docker", "build"],
+      "argv": [
+        "docker",
+        "build"
+      ],
       "category": "build",
       "path": "commands/build/docker-build.txt",
       "exit_code": 0,
@@ -366,7 +408,10 @@
     },
     {
       "id": "existing-cargo-test",
-      "argv": ["cargo", "test"],
+      "argv": [
+        "cargo",
+        "test"
+      ],
       "category": "tests",
       "path": "../../tests/fixtures/cargo_test.txt",
       "exit_code": 101,
@@ -388,7 +433,10 @@
     },
     {
       "id": "existing-typing-errors",
-      "argv": ["tsc", "--noEmit"],
+      "argv": [
+        "tsc",
+        "--noEmit"
+      ],
       "category": "build",
       "path": "../../tests/fixtures/tsc.txt",
       "exit_code": 2,
@@ -432,6 +480,355 @@
       },
       "tokf": {
         "tokens": 1975,
+        "mode": "passthrough"
+      }
+    },
+    {
+      "id": "gh-pr-view",
+      "argv": [
+        "gh",
+        "pr",
+        "view",
+        "42"
+      ],
+      "category": "cli",
+      "path": "commands/cli/gh-pr-view.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter_packs"
+      ],
+      "filter": "generic",
+      "rtk_filter": null,
+      "tokf_filter": null,
+      "rtk": {
+        "tokens": 57,
+        "mode": "passthrough"
+      },
+      "tokf": {
+        "tokens": 57,
+        "mode": "passthrough"
+      }
+    },
+    {
+      "id": "kubectl-get-pods",
+      "argv": [
+        "kubectl",
+        "get",
+        "pods",
+        "-A"
+      ],
+      "category": "cloud",
+      "path": "commands/cloud/kubectl-get-pods.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter.infra",
+        "exec.filter_packs"
+      ],
+      "filter": "generic",
+      "rtk_filter": null,
+      "tokf_filter": null,
+      "rtk": {
+        "tokens": 131,
+        "mode": "passthrough"
+      },
+      "tokf": {
+        "tokens": 131,
+        "mode": "passthrough"
+      }
+    },
+    {
+      "id": "terraform-plan",
+      "argv": [
+        "terraform",
+        "plan"
+      ],
+      "category": "cloud",
+      "path": "commands/cloud/terraform-plan.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter.infra",
+        "exec.filter_packs"
+      ],
+      "filter": "generic",
+      "rtk_filter": null,
+      "tokf_filter": null,
+      "rtk": {
+        "tokens": 107,
+        "mode": "passthrough"
+      },
+      "tokf": {
+        "tokens": 107,
+        "mode": "passthrough"
+      }
+    },
+    {
+      "id": "aws-describe-instances",
+      "argv": [
+        "aws",
+        "ec2",
+        "describe-instances"
+      ],
+      "category": "cloud",
+      "path": "commands/cloud/aws-describe-instances.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter.infra",
+        "exec.filter_packs"
+      ],
+      "filter": "generic",
+      "rtk_filter": null,
+      "tokf_filter": null,
+      "rtk": {
+        "tokens": 64,
+        "mode": "passthrough"
+      },
+      "tokf": {
+        "tokens": 64,
+        "mode": "passthrough"
+      }
+    },
+    {
+      "id": "go-test-verbose",
+      "argv": [
+        "go",
+        "test",
+        "./..."
+      ],
+      "category": "tests",
+      "path": "commands/tests/go-test-verbose.txt",
+      "exit_code": 1,
+      "capability": [
+        "exec.filter.tests",
+        "exec.filter_packs"
+      ],
+      "filter": "test",
+      "rtk_filter": null,
+      "tokf_filter": null,
+      "rtk": {
+        "tokens": 69,
+        "mode": "passthrough"
+      },
+      "tokf": {
+        "tokens": 69,
+        "mode": "passthrough"
+      }
+    },
+    {
+      "id": "jest-run",
+      "argv": [
+        "jest"
+      ],
+      "category": "tests",
+      "path": "commands/tests/jest-run.txt",
+      "exit_code": 1,
+      "capability": [
+        "exec.filter.tests",
+        "exec.filter_packs"
+      ],
+      "filter": "test",
+      "rtk_filter": null,
+      "tokf_filter": null,
+      "rtk": {
+        "tokens": 99,
+        "mode": "passthrough"
+      },
+      "tokf": {
+        "tokens": 99,
+        "mode": "passthrough"
+      }
+    },
+    {
+      "id": "playwright-run",
+      "argv": [
+        "playwright",
+        "test"
+      ],
+      "category": "tests",
+      "path": "commands/tests/playwright-run.txt",
+      "exit_code": 1,
+      "capability": [
+        "exec.filter.tests",
+        "exec.filter_packs"
+      ],
+      "filter": "test",
+      "rtk_filter": null,
+      "tokf_filter": null,
+      "rtk": {
+        "tokens": 76,
+        "mode": "passthrough"
+      },
+      "tokf": {
+        "tokens": 76,
+        "mode": "passthrough"
+      }
+    },
+    {
+      "id": "ruff-lint",
+      "argv": [
+        "ruff",
+        "check",
+        "."
+      ],
+      "category": "lint",
+      "path": "commands/lint/ruff-lint.txt",
+      "exit_code": 1,
+      "capability": [
+        "exec.filter_packs"
+      ],
+      "filter": "lint",
+      "rtk_filter": null,
+      "tokf_filter": null,
+      "rtk": {
+        "tokens": 54,
+        "mode": "passthrough"
+      },
+      "tokf": {
+        "tokens": 54,
+        "mode": "passthrough"
+      }
+    },
+    {
+      "id": "mypy-check",
+      "argv": [
+        "mypy",
+        "src"
+      ],
+      "category": "lint",
+      "path": "commands/lint/mypy-check.txt",
+      "exit_code": 1,
+      "capability": [
+        "exec.filter_packs"
+      ],
+      "filter": "lint",
+      "rtk_filter": null,
+      "tokf_filter": null,
+      "rtk": {
+        "tokens": 63,
+        "mode": "passthrough"
+      },
+      "tokf": {
+        "tokens": 63,
+        "mode": "passthrough"
+      }
+    },
+    {
+      "id": "npm-install",
+      "argv": [
+        "npm",
+        "install"
+      ],
+      "category": "build",
+      "path": "commands/build/npm-install.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter_packs"
+      ],
+      "filter": "build",
+      "rtk_filter": null,
+      "tokf_filter": null,
+      "rtk": {
+        "tokens": 55,
+        "mode": "passthrough"
+      },
+      "tokf": {
+        "tokens": 55,
+        "mode": "passthrough"
+      }
+    },
+    {
+      "id": "pnpm-install",
+      "argv": [
+        "pnpm",
+        "install"
+      ],
+      "category": "build",
+      "path": "commands/build/pnpm-install.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter_packs"
+      ],
+      "filter": "build",
+      "rtk_filter": null,
+      "tokf_filter": null,
+      "rtk": {
+        "tokens": 43,
+        "mode": "passthrough"
+      },
+      "tokf": {
+        "tokens": 43,
+        "mode": "passthrough"
+      }
+    },
+    {
+      "id": "bun-install",
+      "argv": [
+        "bun",
+        "install"
+      ],
+      "category": "build",
+      "path": "commands/build/bun-install.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter_packs"
+      ],
+      "filter": "build",
+      "rtk_filter": null,
+      "tokf_filter": null,
+      "rtk": {
+        "tokens": 33,
+        "mode": "passthrough"
+      },
+      "tokf": {
+        "tokens": 33,
+        "mode": "passthrough"
+      }
+    },
+    {
+      "id": "pip-install",
+      "argv": [
+        "pip",
+        "install",
+        "requests"
+      ],
+      "category": "build",
+      "path": "commands/build/pip-install.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter_packs"
+      ],
+      "filter": "build",
+      "rtk_filter": null,
+      "tokf_filter": null,
+      "rtk": {
+        "tokens": 82,
+        "mode": "passthrough"
+      },
+      "tokf": {
+        "tokens": 82,
+        "mode": "passthrough"
+      }
+    },
+    {
+      "id": "uv-sync",
+      "argv": [
+        "uv",
+        "sync"
+      ],
+      "category": "build",
+      "path": "commands/build/uv-sync.txt",
+      "exit_code": 0,
+      "capability": [
+        "exec.filter_packs"
+      ],
+      "filter": "build",
+      "rtk_filter": null,
+      "tokf_filter": null,
+      "rtk": {
+        "tokens": 50,
+        "mode": "passthrough"
+      },
+      "tokf": {
+        "tokens": 50,
         "mode": "passthrough"
       }
     }

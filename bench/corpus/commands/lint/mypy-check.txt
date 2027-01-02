@@ -1,0 +1,5 @@
+Collected 12 files
+src/gain.py:42: error: Incompatible return value type (got "int", expected "str")
+src/report.py:88: note: See https://mypy.readthedocs.io/
+Found 1 error in 1 file (checked 12 source files)
+Success: no issues found in 12 source files

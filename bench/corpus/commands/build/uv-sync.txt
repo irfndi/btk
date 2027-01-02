@@ -1,0 +1,7 @@
+Using CPython 3.12.4 interpreter
+Creating virtual environment at: .venv
+Resolved 18 packages in 12ms
+Prepared 18 packages in 41ms
+Installed 18 packages in 18ms
+ + requests==2.32.3
+ + urllib3==2.2.3

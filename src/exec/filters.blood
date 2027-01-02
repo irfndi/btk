@@ -1,0 +1,235 @@
+namespace btk.exec.filters
+
+const USAGE: str = """
+usage: btk filters <list|validate|test <pack>> [flags]
+
+Inspect and verify TOML filter packs. Embedded defaults live in the binary; custom
+packs are read from the user config directory then `.btk/filters/*.toml` in the
+project, replacing a pack with the same name.
+
+subcommands:
+  list                              list effective packs and their provenance
+  validate [path]                   parse and validate embedded, user and project packs
+  test <pack> [--file <p>] [--command <cmd>] [--kind <k>] [--budget <bytes>]
+                                    shape stdin or `--file` with one pack and print it
+
+flags:
+  -h, --help                        print this message
+"""
+
+fn need_usage() -> btk.cli.Reply {
+    btk.cli.Reply { text: USAGE, code: 2u8 }
+}
+
+fn message_of(e: btk.exec.packs.PackError) -> (str, str) {
+    match e {
+        btk.exec.packs.PackError.Malformed { path, msg } => (path.clone(), msg.clone()),
+    }
+}
+
+fn kinds_text(pack: btk.exec.packs.Pack) -> str {
+    let out = ""
+    for i in 0..pack.kinds.len() {
+        if out.len() > 0u64 { out.push(",") }
+        out.push(btk.exec.classify.name(pack.kinds[i]))
+    }
+    out
+}
+
+fn command_text(argv: Vec<str>) -> str {
+    let out = ""
+    for i in 0..argv.len() {
+        if i > 0u64 { out.push(" ") }
+        out.push(argv[i])
+    }
+    out
+}
+
+fn commands_text(pack: btk.exec.packs.Pack) -> str {
+    let out = ""
+    for i in 0..pack.commands.len() {
+        if i > 0u64 { out.push(" | ") }
+        out.push(command_text(pack.commands[i]))
+    }
+    out
+}
+
+fn run_list() -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs } {
+    let entries = btk.exec.packs.load_layered()
+    let out = std.bytes.Bytes.new()
+    out.push_str("btk filters: ${entries.len()} pack(s)\n")
+    for e in entries {
+        let p = e.pack
+        let state = if p.enabled { "enabled" } else { "disabled" }
+        let kinds = kinds_text(p)
+        let commands = commands_text(p)
+        out.push_str("  ${p.name}  [${e.source}, $state]")
+        if kinds.len() > 0u64 { out.push_str(" kinds=$kinds") }
+        if commands.len() > 0u64 { out.push_str(" commands=$commands") }
+        out.push_str("\n")
+    }
+    let text = try { out.to_str()? } catch { _ => "" }
+    btk.cli.Reply { text: text, code: 0u8 }
+}
+
+fn validate_one(path: str, mut errors: Vec<str>, count: u64) -> u64 needs { std.sys.Fs } {
+    match btk.exec.packs.read_file(path) {
+        .Ok(_) => count + 1u64,
+        .Err(e) => {
+            let (_, msg) = message_of(e)
+            errors.push("$path: $msg")
+            count
+        },
+    }
+}
+
+fn run_validate(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs } {
+    let explicit: Option<str> = .None
+    for i in 0..args.len() {
+        if args[i] == "--help" || args[i] == "-h" { return btk.cli.Reply { text: USAGE, code: 0u8 } }
+        if !args[i].starts_with("-") && explicit.is_none() { explicit = .Some(args[i].clone()) }
+    }
+    let errors = Vec.new<str>()
+    if explicit is .Some(path) {
+        let _valid = validate_one(path.clone(), mut errors, 0u64)
+        if errors.len() > 0u64 {
+            let out = std.bytes.Bytes.new()
+            for i in 0..errors.len() { out.push_str("btk filters validate: ${errors[i]}\n") }
+            let text = try { out.to_str()? } catch { _ => "" }
+            return btk.cli.Reply { text: text, code: 1u8 }
+        }
+        return btk.cli.Reply { text: "btk filters validate: ok (1 pack)\n", code: 0u8 }
+    }
+    let count = btk.exec.packs.builtins().len()
+    let dirs = btk.exec.packs.source_dirs()
+    for d in 0..dirs.len() {
+        let dir = dirs[d]
+        let listed = std.sys.Fs.list(dir) catch { _ => continue }
+        let names = Vec.new<str>()
+        for i in 0..listed.len() {
+            let name = listed[i].name
+            if name.ends_with(".toml") { names.push(name.clone()) }
+        }
+        names.sort()
+        for i in 0..names.len() {
+            let _ = validate_one(std.path.join(dir, names[i]), mut errors, count)
+        }
+    }
+    if errors.len() > 0u64 {
+        let out = std.bytes.Bytes.new()
+        for i in 0..errors.len() { out.push_str("btk filters validate: ${errors[i]}\n") }
+        let text = try { out.to_str()? } catch { _ => "" }
+        return btk.cli.Reply { text: text, code: 1u8 }
+    }
+    btk.cli.Reply { text: "btk filters validate: ok ($count built-in pack(s))\n", code: 0u8 }
+}
+
+fn flag_str(args: [str], name: str) -> Option<str> {
+    let prefix = "${name}="
+    for i in 0..args.len() {
+        let a = args[i]
+        if a == name && i + 1u64 < args.len() { return .Some(args[i + 1u64].clone()) }
+        if a.starts_with(prefix) { return .Some(a[name.len() + 1u64..a.len()].clone()) }
+    }
+    .None
+}
+
+fn split_command(raw: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    for part in raw.split(" ") {
+        let t = part.trim()
+        if t.len() > 0u64 { out.push(t.clone()) }
+    }
+    out
+}
+
+fn read_input(path: Option<str>) -> Result<str, str> needs { std.sys.Fs, std.sys.Stdio } {
+    match path {
+        .Some(p) => {
+            let bytes = std.sys.Fs.read_regular_bounded(p, 1_048_576u64) catch { _ => return .Err("cannot read input file") }
+            let text = bytes.to_str() catch { _ => return .Err("input file is not valid UTF-8") }
+            .Ok(text)
+        },
+        .None => {
+            let buf = std.bytes.Bytes.new()
+            let _n = std.sys.Stdio.read_in(mut buf) catch { _ => 0u64 }
+            let text = buf.to_str() catch { _ => return .Err("stdin is not valid UTF-8") }
+            .Ok(text)
+        },
+    }
+}
+
+fn find_pack(entries: Vec<btk.exec.packs.PackEntry>, name: str) -> Option<btk.exec.packs.Pack> {
+    for i in 0..entries.len() {
+        if entries[i].pack.name == name { return .Some(entries[i].pack.clone()) }
+    }
+    .None
+}
+
+fn run_test(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let pack_name = ""
+    let i = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--help" || a == "-h" { return btk.cli.Reply { text: USAGE, code: 0u8 } }
+        if a == "--file" || a == "--command" || a == "--kind" || a == "--budget" {
+            i += 2u64
+        } else if a.starts_with("--file=") || a.starts_with("--command=")
+            || a.starts_with("--kind=") || a.starts_with("--budget=") {
+            i += 1u64
+        } else if !a.starts_with("-") && pack_name.is_empty() {
+            pack_name = a.clone()
+            i += 1u64
+        } else {
+            return btk.cli.Reply { text: "btk filters test: unknown argument '$a'\n$USAGE", code: 2u8 }
+        }
+    }
+    if pack_name.is_empty() {
+        return btk.cli.Reply { text: "btk filters test: missing pack name\n$USAGE", code: 2u8 }
+    }
+    let entries = btk.exec.packs.load_layered()
+    let pack = match find_pack(entries, pack_name.clone()) {
+        .Some(p) => p,
+        .None => return btk.cli.Reply { text: "btk filters test: unknown pack '$pack_name'\n", code: 2u8 },
+    }
+    let input = match read_input(flag_str(args, "--file")) {
+        .Ok(t) => t,
+        .Err(msg) => return btk.cli.Reply { text: "btk filters test: $msg\n", code: 1u8 },
+    }
+    let argv = match flag_str(args, "--command") {
+        .Some(raw) => split_command(raw),
+        .None => Vec.new<str>(),
+    }
+    let kind = match flag_str(args, "--kind") {
+        .Some(name) => match btk.exec.classify.parse(name) {
+            .Some(k) => k,
+            .None => return btk.cli.Reply { text: "btk filters test: unknown kind '$name'\n", code: 2u8 },
+        },
+        .None => btk.exec.classify.classify(argv.view_of()),
+    }
+    let budget = match flag_str(args, "--budget") {
+        .Some(raw) => match std.num.parse_u64(raw.trim()) catch { _ => 0u64 } {
+            0u64 => input.len(),
+            n => n,
+        },
+        .None => input.len(),
+    }
+    let packs = Vec.new<btk.exec.packs.Pack>()
+    packs.push(pack)
+    let shaped = btk.exec.shape.fail_open_with_packs(kind, argv.view_of(), packs, input.clone(), budget)
+    btk.cli.Reply { text: shaped, code: 0u8 }
+}
+
+/// `btk filters`: inspect, validate and test filter packs (routes one cli.blood arm).
+pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if args.len() < 2u64 {
+        return need_usage()
+    }
+    match args[1u64] {
+        "list" => run_list(),
+        "validate" => run_validate(args[2u64..]),
+        "test" => run_test(args[2u64..]),
+        "help" => btk.cli.Reply { text: USAGE, code: 0u8 },
+        other => btk.cli.Reply { text: "btk filters: unknown subcommand '$other'\n$USAGE", code: 2u8 },
+    }
+}

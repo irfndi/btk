@@ -2,7 +2,7 @@
 
 > Generated 2027-01-02 from `corpus/capabilities.yaml` by `btk corpus docs`. Do not edit by hand.
 
-Totals: 81 capabilities — 66 implemented, 11 in-progress, 4 planned.
+Totals: 81 capabilities — 67 implemented, 11 in-progress, 3 planned.
 
 Every implemented capability must name at least one evidence artefact; `btk corpus coverage` and CI enforce it. The harness × capability matrix is in [`compatibility-matrix.md`](compatibility-matrix.md).
 
@@ -11,10 +11,10 @@ Every implemented capability must name at least one evidence artefact; `btk corp
 | Capability | Status | Promise | Evidence | Artefacts |
 |---|---|---|---|---|
 | `exec.command_rewrite` | implemented | Rewrite recognized shell commands into BTK-aware equivalents before they run, without the agent knowing. | integration, e2e, fuzz | `src/exec/rewrite.blood`, `src/hooks/hooks.blood`, `src/adapters/spec.blood`, `src/rewrite_tests.blood`, `tests/fixtures/replay/claude_pre_tool_use.json`, `tests/fixtures/replay/codex_pre_tool_use.json`, `tests/fixtures/replay/gemini_before_tool.json`, `tests/fixtures/replay/grok_pre_tool_use.json`, `tests/fixtures/replay/copilot_pre_tool_use.json` |
-| `exec.filter.tests` | implemented | Test, build and lint output keeps failures, assertions and locations; passes collapse to counts. | integration, e2e, fuzz | `src/exec/shape.blood`, `src/exec/classify.blood`, `src/exec_tests.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/pytest.txt`, `tests/fixtures/cargo_test.txt`, `tests/fixtures/tsc.txt`, `tests/fixtures/vitest.txt`, `filters/test.toml`, `filters/build.toml`, `filters/lint.toml`, `src/fuzz_tests.blood` |
+| `exec.filter.tests` | implemented | Test, build and lint output keeps failures, assertions and locations; passes collapse to counts. | integration, e2e, fuzz | `src/exec/shape.blood`, `src/exec/classify.blood`, `src/exec_tests.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/pytest.txt`, `tests/fixtures/cargo_test.txt`, `tests/fixtures/tsc.txt`, `tests/fixtures/vitest.txt`, `filters/test.toml`, `filters/build.toml`, `filters/lint.toml`, `filters/go-test.toml`, `filters/jest.toml`, `filters/playwright.toml`, `src/fuzz_tests.blood` |
 | `exec.filter.vcs` | implemented | git status/diff/log become compact summaries with reduced diff context and one line per commit. | integration, e2e, fuzz | `src/exec/shape.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/git_status.txt`, `tests/fixtures/git_diff.txt`, `tests/fixtures/git_log.txt`, `filters/git-status.toml`, `filters/git-diff.toml`, `filters/git-log.toml`, `src/fuzz_tests.blood` |
 | `exec.filter.search` | implemented | ls/tree/find/grep/rg output is grouped, counted and long lines cut. | integration, e2e, fuzz | `src/exec/shape.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/rg.txt`, `tests/fixtures/ls.txt`, `filters/search.toml`, `filters/find.toml`, `filters/listing.toml`, `src/fuzz_tests.blood` |
-| `exec.filter.infra` | implemented | docker/kubectl/terraform/cloud command output keeps essential fields only. | integration, e2e, fuzz | `src/exec/shape.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/docker_build.txt`, `filters/docker.toml`, `filters/net.toml`, `src/fuzz_tests.blood` |
+| `exec.filter.infra` | implemented | docker/kubectl/terraform/cloud command output keeps essential fields only. | integration, e2e, fuzz | `src/exec/shape.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/docker_build.txt`, `filters/docker.toml`, `filters/net.toml`, `filters/kubectl.toml`, `filters/terraform.toml`, `filters/aws.toml`, `src/fuzz_tests.blood` |
 | `exec.generic.cap` | implemented | Unfiltered commands get a fail-safe cap/dedupe/group pass that never prints more than the raw output. | e2e, fuzz, lean | `src/exec/shape.blood`, `verify/lean/BTK/Shaping.lean#shape_budget`, `src/exec_tests.blood`, `src/fuzz_tests.blood`, `src/exec_packs_tests.blood` |
 | `exec.output_transform` | implemented | Non-shell tool results (Read/Grep/MCP) are shaped where a harness can rewrite tool output. | integration, e2e, fuzz | `src/hooks/hooks.blood`, `src/adapters_tests.blood`, `tests/fixtures/replay/claude_post_tool_use.json` |
 | `exec.fail_safe` | implemented | Every hook fails open: errors, timeouts or malformed input leave the command untouched; exit code, stderr and signal survive. | fuzz, lean, e2e | `src/exec/shape.blood#fail_open`, `verify/lean/BTK/Shaping.lean#shape_selection`, `src/exec_tests.blood`, `src/adapters_tests.blood`, `tests/fixtures/replay/codex_post_tool_use.json`, `src/exec_e2e_tests.blood`, `src/fuzz_tests.blood` |
@@ -22,7 +22,7 @@ Every implemented capability must name at least one evidence artefact; `btk corp
 | `exec.recall` | implemented | Retrieve the original command/tool output from a local content-addressed store by id or path with TTL. | integration, e2e | `src/exec/store.blood`, `src/exec/recall.blood`, `src/exec.blood`, `src/exec_e2e_tests.blood`, `src/recall_proxy_ux_e2e_tests.blood`, `tests/fixtures/replay/exec_pytest.txt` |
 | `exec.bypass` | implemented | Run one command unfiltered with `btk bypass`, still counted in the ledger. | integration, e2e | `src/exec/bypass.blood`, `src/exec.blood`, `src/cli.blood`, `src/rewrite_tests.blood` |
 | `exec.tee` | implemented | Spill the full output to a local artifact and emit only a pointer when output exceeds the cap. | e2e | `src/exec.blood`, `src/exec_e2e_tests.blood`, `src/exec_e2e_tests.blood` |
-| `exec.filter_packs` | implemented | Editable TOML filter packs extend or disable built-in shapes per kind or command prefix, layered user then project with fail-open fallback. | integration, e2e, fuzz | `src/exec/packs.blood`, `filters/README.md`, `filters/test.toml`, `src/exec_packs_tests.blood`, `src/exec_e2e_tests.blood` |
+| `exec.filter_packs` | implemented | Editable TOML filter packs extend or disable built-in shapes per kind or command prefix, layered user then project with fail-open fallback. | integration, e2e, fuzz | `src/exec/packs.blood`, `src/exec/filters.blood`, `filters/README.md`, `filters/gh.toml`, `filters/npm.toml`, `filters/ruff.toml`, `filters/mypy.toml`, `filters/pip-uv.toml`, `src/exec_packs_tests.blood`, `src/exec_filters_tests.blood`, `src/exec_e2e_tests.blood` |
 
 ## proxy
 
@@ -95,7 +95,7 @@ Every implemented capability must name at least one evidence artefact; `btk corp
 | `telemetry.ledger` | implemented | A local SQLite ledger records bytes/tokens before and after per command, tool call and request. | integration, lean, tla | `src/ledger/ledger.blood`, `src/ledger_tests.blood`, `verify/lean/BTK/Accounting.lean#run_conservation`, `verify/tla/LedgerCrashRecovery.tla` |
 | `telemetry.gain` | implemented | `btk gain` reports measured tokens saved per command and per session, including JSON output. | integration, e2e | `src/ledger/gain.blood`, `src/ledger_tests.blood` |
 | `telemetry.cache_hits` | implemented | Cache hit ratio and cache write cost are derived from provider usage fields per session. | integration, e2e | `src/proxy/usage.blood`, `src/proxy/proxy.blood`, `src/proxy_e2e_tests.blood` |
-| `telemetry.export` | planned | Export the ledger as JSON/CSV for dashboards without sending anything off-machine. | integration | — |
+| `telemetry.export` | implemented | Export the ledger as JSON/CSV for dashboards without sending anything off-machine. | integration, e2e | `src/ledger/gain.blood`, `src/ledger_tests.blood` |
 | `telemetry.local_only` | implemented | No content or telemetry leaves the machine unless the user opts in. | e2e | `src/report_tests.blood`, `src/adapters_tests.blood`, `src/core/redact.blood` |
 
 ## reporting

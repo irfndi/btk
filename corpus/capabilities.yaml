@@ -329,6 +329,9 @@ capabilities:
   - filters/test.toml
   - filters/build.toml
   - filters/lint.toml
+  - filters/go-test.toml
+  - filters/jest.toml
+  - filters/playwright.toml
   - src/fuzz_tests.blood
   status: implemented
   harness_support:
@@ -742,6 +745,9 @@ capabilities:
   - tests/fixtures/docker_build.txt
   - filters/docker.toml
   - filters/net.toml
+  - filters/kubectl.toml
+  - filters/terraform.toml
+  - filters/aws.toml
   - src/fuzz_tests.blood
   status: implemented
   harness_support:
@@ -1698,9 +1704,15 @@ capabilities:
   - fuzz
   evidence_refs:
   - src/exec/packs.blood
+  - src/exec/filters.blood
   - filters/README.md
-  - filters/test.toml
+  - filters/gh.toml
+  - filters/npm.toml
+  - filters/ruff.toml
+  - filters/mypy.toml
+  - filters/pip-uv.toml
   - src/exec_packs_tests.blood
+  - src/exec_filters_tests.blood
   - src/exec_e2e_tests.blood
   status: implemented
   harness_support:
@@ -5659,9 +5671,11 @@ capabilities:
   promise: Export the ledger as JSON/CSV for dashboards without sending anything off-machine.
   evidence:
   - integration
+  - e2e
   evidence_refs:
-  notes: 'No ledger JSON/CSV export command; `btk memory export` covers the memory store only.'
-  status: planned
+  - src/ledger/gain.blood
+  - src/ledger_tests.blood
+  status: implemented
   harness_support: {}
   harness_independent: true
 - id: telemetry.local_only

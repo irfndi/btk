@@ -1,0 +1,6 @@
+name = "aws"
+commands = [["aws"]]
+drop_blank = true
+drop_dividers = true
+drop_prefixes = ["Completed ", "Waiting for ", "  State: ", "  Status: ", "  LaunchTime: "]
+keep_contains = ["error", "Error", "FAILED", "failed", "StatusReason"]

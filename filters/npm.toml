@@ -1,5 +1,4 @@
 name = "npm"
-kinds = ["build"]
-commands = [["npm"], ["pnpm"]]
-drop_prefixes = ["npm info using ", "npm info ok", "npm verbose cli ", "npm verbose title ", "npm verbose argv ", "npm verbose cwd ", "npm verbose exit 0", "npm http fetch GET 200 ", "npm http fetch GET 304 ", "Progress: resolved "]
-keep_contains = ["vulnerabilit"]
+commands = [["npm"], ["pnpm"], ["bun"]]
+drop_prefixes = ["npm info using ", "npm info ok", "npm verbose cli ", "npm verbose title ", "npm verbose argv ", "npm verbose cwd ", "npm verbose exit 0", "npm http fetch GET 200 ", "npm http fetch GET 304 ", "Progress: resolved ", "Scope: all ", "Packages: +", "Packages: -", "audited ", "found 0 vulnerabilities", "Saved lockfile", "Lockfile is up to date", "Resolving dependencies", "Resolved ", "Fetched ", "Installing dependencies", "installed "]
+keep_contains = ["vulnerabilit", "error", "Error"]

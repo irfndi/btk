@@ -452,7 +452,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `telemetry.ledger` | telemetry | A local SQLite ledger records bytes/tokens before and after per command, tool call and request. | integration, lean, tla | implemented | 28 |
 | `telemetry.gain` | telemetry | `btk gain` reports measured tokens saved per command and per session, including JSON output. | integration, e2e | implemented | all |
 | `telemetry.cache_hits` | telemetry | Cache hit ratio and cache write cost are derived from provider usage fields per session. | integration, e2e | implemented | 22 |
-| `telemetry.export` | telemetry | Export the ledger as JSON/CSV for dashboards without sending anything off-machine. | integration | planned | all |
+| `telemetry.export` | telemetry | Export the ledger as JSON/CSV for dashboards without sending anything off-machine. | integration, e2e | implemented | all |
 | `telemetry.local_only` | telemetry | No content or telemetry leaves the machine unless the user opts in. | e2e | implemented | all |
 | `report.fingerprint_dedupe` | reporting | Defects collapse to a stable fingerprint so one issue is filed per distinct failure. | integration, tla | implemented | all |
 | `report.redaction` | reporting | Reports carry versions and rule ids only after content and secrets are scrubbed. | fuzz, integration | implemented | all |

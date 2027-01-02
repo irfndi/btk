@@ -56,3 +56,16 @@ pub fn payload(f: btk.report.failure.Failure, fingerprint: str, version: str, la
         labels: labels.clone(),
     }
 }
+
+/// Manual report payload: title and body come from the user, already redacted by
+/// `failure.manual`, and still carry the fingerprint and environment footer.
+pub fn manual_payload(f: btk.report.failure.Failure, fingerprint: str, version: str, labels: Vec<str>, home: str) -> IssuePayload {
+    let env_line = environment(home)
+    let safe_title = btk.report.failure.clip(btk.core.redact.text_with(one_line(f.kind), home), 120u64)
+    let text = "### BTK manual defect report\n\n- fingerprint: `${fingerprint}`\n- version: $version\n- environment: $env_line\n- harness: ${f.harness}\n\n#### Title\n\n~~~\n$safe_title\n~~~\n\n#### Body\n\n~~~\n${f.excerpt}\n~~~\n\nFiled by `btk report` (opt-in). Secrets, e-mail addresses and home paths were redacted before upload.\n"
+    IssuePayload {
+        title: safe_title,
+        body: btk.core.redact.text_with(text, home),
+        labels: labels.clone(),
+    }
+}

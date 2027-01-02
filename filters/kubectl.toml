@@ -1,0 +1,6 @@
+name = "kubectl"
+commands = [["kubectl"], ["oc"]]
+drop_blank = true
+drop_dividers = true
+drop_prefixes = ["  Normal  ", "  Warning  ", "I0102 ", "E0102 "]
+keep_contains = ["Error", "error", "CrashLoop", "ImagePull"]

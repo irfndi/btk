@@ -1,0 +1,7 @@
+name = "jest"
+kinds = ["test"]
+commands = [["jest"], ["npx", "jest"], ["pnpm", "jest"], ["yarn", "jest"], ["bun", "test"]]
+drop_blank = true
+drop_dividers = true
+drop_prefixes = ["PASS ", "Test Suites:", "Tests:", "Snapshots:", "Time:", "Ran all test suites", "  console.log", "      at "]
+keep_prefixes = ["FAIL ", "● ", "Expected:", "Received:", "  ✕ ", "  ✓ "]
