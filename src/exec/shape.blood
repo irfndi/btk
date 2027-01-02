@@ -126,11 +126,13 @@ fn pack_candidate(
     for i in 0..original.len() {
         let line = original[i]
         let trimmed = line.trim()
-        // Structural noise (a backtrace frame is one even when its symbols say `panic`,
-        // an empty test-suite result is one even though it says `failed`) is noise no
-        // matter what the diagnostic substring heuristic says; an explicit pack keep
-        // rule still wins, as everywhere.
-        let kept = (diagnostic(trimmed) || is_kept(file_rows, i)) && !test_noise_always(line, trimmed, complete)
+        // Structural test noise (a backtrace frame is one even when its symbols say
+        // `panic`, an empty test-suite result is one even though it says `failed`) is
+        // noise no matter what the diagnostic substring heuristic says — but only for
+        // test output: a file named `E` in `git log --name-only` is a changed file, not
+        // a pytest diff marker. An explicit pack keep rule still wins, as everywhere.
+        let noisy = kind == .Test && test_noise_always(line, trimmed, complete)
+        let kept = (diagnostic(trimmed) || is_kept(file_rows, i)) && !noisy
         let drop = false
         for j in 0..active.len() {
             let pack = packs[active[j]]

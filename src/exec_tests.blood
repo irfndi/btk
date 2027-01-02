@@ -385,6 +385,16 @@ test "log shaping drops spinners, group markers and info chatter but keeps error
     assert btk.exec.shape.fail_open_with_packs(.Log, ["journalctl"], packs, shaped, 8000u64) == shaped
 }
 
+test "git log file rows survive even when a file is named like pytest noise" {
+    let raw = "commit bd7a12b39b2a0cb798aeba43eabf3557389f76ff\nAuthor: BTK Fixture <fixture@example.invalid>\nDate:   Thu Jan 1 00:00:00 2026 +0000\n\n    Rename helper\n\nE\nsrc/exec/shape.blood\nREADME.md\n"
+    let packs = btk.exec.packs.builtins()
+    let shaped = btk.exec.shape.fail_open_with_packs(.GitLogFiles, ["git", "log", "--name-only"], packs, raw, std.u64.MAX)
+    let lines = shaped.lines()
+    let found = false
+    for i in 0..lines.len() { if lines[i] == "E" { found = true } }
+    assert found
+}
+
 test "log shaping never drops an error line and never grows the input" (seed: u64, mut random: std.Tape) {
     let n = random.uint_span(0u64, 40u64)
     let text = "".clone()
