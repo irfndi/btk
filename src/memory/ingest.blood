@@ -265,6 +265,13 @@ fn handle_text(
     harness: str,
     mut items: Vec<Item>,
 ) {
+    // Harness-generated context envelopes are not conversation content; storing them would
+    // replay stale workspace and sandbox settings back into memory.
+    let t = text.trim()
+    if t.starts_with("<environment_context>") || t.starts_with("<skills_instructions>")
+        || t.starts_with("<user_instructions>") {
+        return
+    }
     let r = std.text.ascii_lower_str(role.trim()).clone()
     let is_user = r == "user" || r == "human"
     let is_assistant = r == "assistant" || r == "model" || r == "gemini" || r == "ai" || r == "agent"
