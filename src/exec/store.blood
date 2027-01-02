@@ -106,18 +106,28 @@ pub fn entries() -> Vec<Entry> needs { std.sys.Fs, std.sys.Env } {
 }
 
 /// Drop entries older than the TTL and the oldest entries past the count/byte caps.
-/// Never fails: an entry that cannot be removed is simply left in place.
-pub fn prune_with(p: Policy, now: i64) -> u64 needs { std.sys.Fs, std.sys.Env } {
+/// Never fails: an entry that cannot be removed is simply left in place. `keep` names the entry
+/// that must survive this prune (the original just saved for a recall pointer); empty keeps none.
+pub fn prune_with(p: Policy, now: i64, keep: str) -> u64 needs { std.sys.Fs, std.sys.Env } {
     let items = entries()
     let ttl_secs = std.u64.saturating_mul(p.retention_days, 86_400u64)
-    let mut_kept: u64 = 0u64
-    let mut_bytes: u64 = 0u64
+    let keep_bytes = 0u64
+    for e in items.clone() {
+        if !keep.is_empty() && e.id == keep {
+            keep_bytes = e.bytes
+        }
+    }
+    let mut_kept: u64 = if keep.is_empty() { 0u64 } else { 1u64 }
+    let mut_bytes: u64 = keep_bytes
     let removed = 0u64
     for e in items {
         let age = now - e.mtime
         let expired = p.retention_days > 0u64 && age > ttl_secs.to_i64()
         let over_count = p.max_entries > 0u64 && mut_kept >= p.max_entries
         let over_bytes = p.max_bytes > 0u64 && mut_bytes + e.bytes > p.max_bytes
+        if !keep.is_empty() && e.id == keep {
+            continue
+        }
         if expired || over_count || over_bytes {
             let pth = path_for(e.id.clone())
             std.sys.Fs.remove(pth) catch { _ => () }
@@ -133,7 +143,7 @@ pub fn prune_with(p: Policy, now: i64) -> u64 needs { std.sys.Fs, std.sys.Env } 
 /// Apply the configured policy with the current clock (best effort).
 pub fn prune() -> u64 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let p = policy()
-    prune_with(p, btk.core.clock.now_secs())
+    prune_with(p, btk.core.clock.now_secs(), "")
 }
 
 /// Total bytes on disk for the recall store (used by `btk recall --list`).
@@ -163,8 +173,9 @@ pub fn save(text: str) -> str
     let id = id_of(text)
     let d = dir()
     std.sys.Fs.make_dir_all(d)?
-    std.sys.write_text("$d/$id.out", text)?
+    let bytes: [u8] = std.bytes.of_str(text)
+    std.sys.Fs.write_atomic("$d/$id.out", bytes)?
     let p = policy()
-    let _ = prune_with(p, btk.core.clock.now_secs())
+    let _ = prune_with(p, btk.core.clock.now_secs(), id.clone())
     id
 }

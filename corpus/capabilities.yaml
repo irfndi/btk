@@ -2846,6 +2846,7 @@ capabilities:
   - src/proxy/config.blood
   - src/proxy_tests.blood
   - src/proxy_e2e_tests.blood
+  - src/concurrency_tests.blood
   status: implemented
   notes: 'Configurable rolling window (`budget_window_secs`), token and cost limits, and warn/hard policy: the warn band tightens pruning through the cache-safe editor, the hard limit refuses with a clear 429 naming session/limit/used/window, and `btk proxy --status` prints budget lines; usage is accounted in the ledger.'
   harness_support:
@@ -3308,6 +3309,7 @@ capabilities:
   - src/memory_tests.blood
   - verify/tla/StoreConcurrency.tla
   - src/fuzz_tests.blood
+  - src/concurrency_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -3647,6 +3649,7 @@ capabilities:
   - verify/lean/BTK/Memory.lean#merge_assoc
   - src/memory/record.blood
   - src/memory_tests.blood
+  - src/concurrency_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -5395,6 +5398,7 @@ capabilities:
   - src/ledger_tests.blood
   - verify/lean/BTK/Accounting.lean#run_conservation
   - verify/tla/LedgerCrashRecovery.tla
+  - src/concurrency_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -6320,6 +6324,7 @@ capabilities:
   evidence_refs:
   - verify/tla/LedgerCrashRecovery.tla
   - src/ledger_tests.blood
+  - src/concurrency_tests.blood
   status: implemented
   harness_support: {}
   harness_independent: true
@@ -6342,6 +6347,7 @@ capabilities:
   - tla
   evidence_refs:
   - verify/tla/StoreConcurrency.tla
+  - src/concurrency_tests.blood
   status: implemented
   harness_support: {}
   harness_independent: true

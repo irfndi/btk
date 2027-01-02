@@ -19,6 +19,8 @@ pub struct Event {
 @derive(Eq, Show)
 pub enum LedgerError {
     Open { path: str },
+    Corrupt { path: str },
+    Busy,
     Query { msg: str },
 }
 
@@ -95,30 +97,45 @@ fn ensure_parent(path: str) needs { std.sys.Fs } {
     }
 }
 
-fn quarantine(path: str) needs { std.sys.Fs, std.sys.Clock } {
-    let present = std.sys.Fs.exists(path) catch { _ => false }
-    if !present {
-        return
-    }
-    let stamp = btk.core.clock.now_secs()
-    let aside = "$path.corrupt-$stamp"
-    std.sys.Fs.rename(path, aside) catch { _ => () }
-}
-
 fn open_writer(path: str) -> bsqlite.Database needs { std.sys.Fs, std.sys.Clock } fails { LedgerError } {
     ensure_parent(path)
     let opened: Result<bsqlite.Database, bsqlite.Error> = try { bsqlite.Database.open_rw(path)? }
-    match opened {
+    let db = match opened {
         .Ok(db) => db,
-        .Err(_) => {
-            quarantine(path)
-            let retry: Result<bsqlite.Database, bsqlite.Error> = try { bsqlite.Database.open_rw(path)? }
-            match retry {
-                .Ok(db) => db,
-                .Err(_) => fail LedgerError.Open { path: path.clone() },
+        .Err(err) => {
+            if btk.core.sqlite.is_corrupt(err) {
+                let _ = btk.core.sqlite.quarantine(path)
+                let retry: Result<bsqlite.Database, bsqlite.Error> = try { bsqlite.Database.open_rw(path)? }
+                match retry {
+                    .Ok(again) => {
+                        again.set_busy_timeout(std.time.millis(btk.core.sqlite.BUSY_TIMEOUT_MS))
+                        again
+                    },
+                    .Err(second) => {
+                        if btk.core.sqlite.is_corrupt(second) { fail LedgerError.Corrupt { path: path.clone() } }
+                        if btk.core.sqlite.is_transient(second) { fail LedgerError.Busy }
+                        fail LedgerError.Open { path: path.clone() }
+                    },
+                }
+            } else if btk.core.sqlite.is_transient(err) {
+                fail LedgerError.Busy
+            } else {
+                fail LedgerError.Open { path: path.clone() }
             }
         },
     }
+    db.set_busy_timeout(std.time.millis(btk.core.sqlite.BUSY_TIMEOUT_MS))
+    db
+}
+
+fn engine_error(err: bsqlite.Error, path: str) -> LedgerError {
+    if btk.core.sqlite.is_transient(err) {
+        return LedgerError.Busy
+    }
+    if btk.core.sqlite.is_corrupt(err) {
+        return LedgerError.Corrupt { path: path.clone() }
+    }
+    LedgerError.Query { msg: db_message(err) }
 }
 
 fn params_for(e: Event) -> Vec<bsqlite.OwnedVal> {
@@ -138,8 +155,8 @@ fn params_for(e: Event) -> Vec<bsqlite.OwnedVal> {
 fn write_once(path: str, e: Event) needs { std.sys.Fs, std.sys.Clock } fails { LedgerError } {
     let db = open_writer(path)?
     defer bsqlite.Database.close(move db)
-    db.exec(SCHEMA) catch { err => fail LedgerError.Query { msg: db_message(err) } }
-    db.exec("BEGIN IMMEDIATE") catch { err => fail LedgerError.Query { msg: db_message(err) } }
+    db.exec(SCHEMA) catch { err => fail engine_error(err, path) }
+    db.exec("BEGIN IMMEDIATE") catch { err => fail engine_error(err, path) }
     let params = params_for(e)
     let inserted: Result<i64, bsqlite.Error> = try { db.exec_params(INSERT_SQL, params.view_of())? }
     match inserted {
@@ -149,13 +166,13 @@ fn write_once(path: str, e: Event) needs { std.sys.Fs, std.sys.Clock } fails { L
                 .Ok(_) => (),
                 .Err(err) => {
                     let _rb: Result<bsqlite.Outcome, bsqlite.Error> = try { db.exec("ROLLBACK")? }
-                    fail LedgerError.Query { msg: db_message(err) }
+                    fail engine_error(err, path)
                 },
             }
         },
         .Err(err) => {
             let _rb: Result<bsqlite.Outcome, bsqlite.Error> = try { db.exec("ROLLBACK")? }
-            fail LedgerError.Query { msg: db_message(err) }
+            fail engine_error(err, path)
         },
     }
 }
@@ -164,18 +181,32 @@ fn write_once(path: str, e: Event) needs { std.sys.Fs, std.sys.Clock } fails { L
 /// recreated once; if the write still fails the caller gets `None` (fail-open, never blocks the
 /// harness). One row is written in one transaction so a crash cannot half-write it.
 pub fn append_at(path: str, move e: Event) -> Option<Event> needs { std.sys.Fs, std.sys.Clock } {
-    let first: Result<(), LedgerError> = try { write_once(path, e)? }
-    match first {
-        .Ok(_) => .Some(e),
-        .Err(_) => {
-            quarantine(path)
-            let second: Result<(), LedgerError> = try { write_once(path, e)? }
-            match second {
-                .Ok(_) => .Some(e),
-                .Err(_) => .None,
-            }
+    let guard = btk.core.sqlite.lock_write(path)
+    match guard {
+        .None => return .None,
+        .Some(lock) => {
+            defer std.sys.Fs.Lock.release(move lock)
         },
     }
+    let attempt = 0u64
+    while attempt < btk.core.sqlite.MAX_ATTEMPTS {
+        let result: Result<(), LedgerError> = try { write_once(path, e.clone())? }
+        match result {
+            .Ok(_) => return .Some(e),
+            .Err(LedgerError.Busy) => {
+                btk.core.sqlite.backoff(attempt + 1u64)
+                attempt += 1u64
+            },
+            .Err(LedgerError.Corrupt { path: _ }) => {
+                let _ = btk.core.sqlite.quarantine(path)
+                btk.core.sqlite.backoff(attempt + 1u64)
+                attempt += 1u64
+            },
+            .Err(LedgerError.Open { path: _ }) => return .None,
+            .Err(LedgerError.Query { msg: _ }) => return .None,
+        }
+    }
+    .None
 }
 
 /// Append one event to the configured ledger (`$BTK_HOME/ledger.db` or XDG data dir).
@@ -239,6 +270,7 @@ pub fn query_at(path: str, since: i64, until: i64, harness: Option<str>) -> Vec<
         .Err(_) => return result,
     }
     defer bsqlite.Database.close(move db)
+    db.set_busy_timeout(std.time.millis(btk.core.sqlite.BUSY_TIMEOUT_MS))
     let params: Vec<bsqlite.OwnedVal> = match harness {
         .Some(h) => [
             bsqlite.OwnedVal.Int(since),
