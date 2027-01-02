@@ -215,6 +215,9 @@ pub fn supported_ids() -> Vec<str> {
     out.push("crush".clone())
     out.push("aider".clone())
     out.push("trae".clone())
+    out.push("pi".clone())
+    out.push("hermes".clone())
+    out.push("openclaw".clone())
     out
 }
 
@@ -385,6 +388,48 @@ pub fn spec_for(id: str) -> Option<AdapterSpec> needs { std.sys.Env } {
                 style: HookStyle.PluginOnly,
                 events: Vec.new(),
                 trust_note: "Cline loads SDK plugins from ~/.cline/plugins; restart Cline (or run cline hub plugins --reload btk) after init.".clone(),
+            })
+        },
+        "pi" => {
+            let home = home_dir()
+            let dir = under(home.clone(), [".pi".clone()])
+            .Some(AdapterSpec {
+                id: "pi".clone(),
+                settings: "".clone(),
+                instruction: std.path.join(dir.clone(), "AGENTS.md"),
+                skill: under(dir.clone(), ["skills".clone(), "btk".clone(), "SKILL.md".clone()]),
+                plugin: under(dir.clone(), ["agent".clone(), "extensions".clone(), "btk.ts".clone()]),
+                style: HookStyle.PluginOnly,
+                events: Vec.new(),
+                trust_note: "Pi auto-discovers extensions in ~/.pi/agent/extensions; restart Pi or run /reload after init. Oh My Pi reads .omp/extensions, copy btk.ts there for project-local use.".clone(),
+            })
+        },
+        "hermes" => {
+            let home = home_dir()
+            let dir = under(home.clone(), [".hermes".clone()])
+            .Some(AdapterSpec {
+                id: "hermes".clone(),
+                settings: "".clone(),
+                instruction: std.path.join(dir.clone(), "AGENTS.md"),
+                skill: under(dir.clone(), ["skills".clone(), "btk".clone(), "SKILL.md".clone()]),
+                plugin: under(dir.clone(), ["plugins".clone(), "btk.py".clone()]),
+                style: HookStyle.PluginOnly,
+                events: Vec.new(),
+                trust_note: "Hermes loads Python plugins from its plugins directory; restart Hermes after init. The plugin entry point follows rtk's pre_tool_call evidence and stays fail-open.".clone(),
+            })
+        },
+        "openclaw" => {
+            let home = home_dir()
+            let dir = under(home.clone(), [".openclaw".clone()])
+            .Some(AdapterSpec {
+                id: "openclaw".clone(),
+                settings: "".clone(),
+                instruction: std.path.join(dir.clone(), "AGENTS.md"),
+                skill: under(dir.clone(), ["skills".clone(), "btk".clone(), "SKILL.md".clone()]),
+                plugin: under(dir.clone(), ["plugins".clone(), "btk".clone(), "index.ts".clone()]),
+                style: HookStyle.PluginOnly,
+                events: Vec.new(),
+                trust_note: "Install the generated plugin once with `openclaw plugins install --link ~/.openclaw/plugins/btk --force && openclaw plugins enable btk`, then reload it.".clone(),
             })
         },
         "amp" => .Some(rule_spec(
@@ -1191,6 +1236,228 @@ export default plugin
     )
 }
 
+/// Pi / Oh My Pi extension (~/.pi/agent/extensions/btk.ts). Pi's `tool_result` handler can
+/// return a replacement content array; BTK runs the combined text through `execute.after` and
+/// maps the shaped result back. Missing BTK or any error returns nothing (fail-open).
+pub fn pi_plugin_source_with(btk_bin: str) -> Result<str, str> {
+    plugin_with_btk(
+    """
+// btk:begin — managed by `btk init`, removed by `btk uninstall`
+import { execFileSync } from "node:child_process"
+
+function callBtk(event: string, payload: unknown): any {
+  try {
+    const out = execFileSync("btk", ["hook", event, "--harness", "pi"], {
+      input: JSON.stringify(payload),
+      encoding: "utf8",
+      timeout: 5000,
+    })
+    return JSON.parse(out)
+  } catch {
+    return null
+  }
+}
+
+function textOf(content: any): string {
+  if (typeof content === "string") return content
+  if (Array.isArray(content)) return content.map(textOf).join("")
+  if (content && typeof content === "object") {
+    if (typeof content.text === "string") return content.text
+    if (typeof content.content === "string") return content.content
+  }
+  if (content === undefined || content === null) return ""
+  try {
+    return JSON.stringify(content)
+  } catch {
+    return String(content)
+  }
+}
+
+export default function btk(pi: any) {
+  try {
+    pi.on("tool_result", async (event: any) => {
+      try {
+        const content = Array.isArray(event && event.content) ? event.content : []
+        const original = textOf(content)
+        if (!original) return undefined
+        const response = callBtk("execute.after", {
+          session_id: event.toolCallId,
+          tool_name: event.toolName,
+          result: original,
+        })
+        if (response && typeof response.result === "string" && response.result !== original) {
+          return { content: [{ type: "text", text: response.result }] }
+        }
+      } catch {
+        return undefined
+      }
+      return undefined
+    })
+  } catch {
+    return undefined
+  }
+}
+// btk:end
+""",
+        btk_bin,
+    )
+}
+
+/// Hermes Python plugin (~/.hermes/plugins/btk.py). Follows the `pre_tool_call` hook evidence:
+/// mutates args["command"] in place when BTK returns a rewritten tool_input; every failure leaves
+/// the original arguments untouched.
+pub fn hermes_plugin_source_with(btk_bin: str) -> Result<str, str> {
+    let literal = std.json.Value.encode(str_value(btk_bin))
+    let template = """
+# btk:begin — managed by `btk init`, removed by `btk uninstall`
+import json
+import subprocess
+
+BTK_BIN = __BTK_BIN__
+
+
+def _btk(event, payload):
+    try:
+        proc = subprocess.run(
+            [BTK_BIN, "hook", event, "--harness", "hermes"],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        return json.loads(proc.stdout or "{}")
+    except Exception:
+        return {}
+
+
+def pre_tool_call(tool_name=None, args=None, **kwargs):
+    try:
+        if not isinstance(args, dict) or not isinstance(args.get("command"), str):
+            return args
+        response = _btk(
+            "PreToolUse",
+            {"tool_name": tool_name or "bash", "tool_input": {"command": args["command"]}},
+        )
+        hso = response.get("hookSpecificOutput") if isinstance(response, dict) else None
+        updated = hso.get("tool_input") if isinstance(hso, dict) else None
+        if isinstance(updated, dict) and isinstance(updated.get("command"), str):
+            args["command"] = updated["command"]
+    except Exception:
+        pass
+    return args
+# btk:end
+"""
+    .Ok(template.replace("__BTK_BIN__", literal))
+}
+
+/// OpenClaw native plugin entry (~/.openclaw/plugins/btk/index.ts). Uses the typed
+/// `tool_result_persist` hook to shape tool results before transcript persistence; any error or
+/// missing binary returns nothing so OpenClaw persists the original result.
+pub fn openclaw_plugin_source_with(btk_bin: str) -> Result<str, str> {
+    plugin_with_btk(
+    """
+// btk:begin — managed by `btk init`, removed by `btk uninstall`
+import { execFileSync } from "node:child_process"
+import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry"
+
+function callBtk(event: string, payload: unknown): any {
+  try {
+    const out = execFileSync("btk", ["hook", event, "--harness", "openclaw"], {
+      input: JSON.stringify(payload),
+      encoding: "utf8",
+      timeout: 5000,
+    })
+    return JSON.parse(out)
+  } catch {
+    return null
+  }
+}
+
+function textOf(content: any): string {
+  if (typeof content === "string") return content
+  if (Array.isArray(content)) return content.map(textOf).join("")
+  if (content && typeof content === "object") {
+    if (typeof content.text === "string") return content.text
+    if (typeof content.content === "string") return content.content
+  }
+  if (content === undefined || content === null) return ""
+  try {
+    return JSON.stringify(content)
+  } catch {
+    return String(content)
+  }
+}
+
+export default definePluginEntry({
+  id: "btk",
+  name: "BTK",
+  description: "BTK tool-result shaping and fail-open hooks",
+  register(api: any) {
+    try {
+      api.on("tool_result_persist", (event: any) => {
+        try {
+          const message = event && event.message ? event.message : event
+          if (!message || typeof message !== "object") return undefined
+          const original = textOf(message.content)
+          if (!original) return undefined
+          const response = callBtk("execute.after", {
+            session_id: message.id || (event && event.toolCallId),
+            tool_name: event && event.toolName,
+            result: original,
+          })
+          if (response && typeof response.result === "string" && response.result !== original) {
+            return { message: { ...message, content: [{ type: "text", text: response.result }] } }
+          }
+        } catch {
+          return undefined
+        }
+        return undefined
+      })
+    } catch {
+      return
+    }
+  },
+})
+// btk:end
+""",
+        btk_bin,
+    )
+}
+
+pub fn openclaw_manifest() -> str {
+    """
+{
+  "id": "btk",
+  "name": "BTK",
+  "description": "BTK tool-result shaping and fail-open hooks",
+  "activation": { "onStartup": true },
+  "configSchema": { "type": "object", "additionalProperties": false }
+}
+"""
+}
+
+pub fn openclaw_package_json() -> str {
+    """
+{
+  "name": "btk-openclaw-plugin",
+  "version": "0.0.1",
+  "type": "module",
+  "private": true,
+  "openclaw": { "extensions": ["./index.ts"] }
+}
+"""
+}
+
+pub fn plugin_event_for(id: str) -> str {
+    if id == "hermes" {
+        "PreToolUse".clone()
+    } else if id == "pi" || id == "openclaw" || id == "opencode" || id == "kilo-code" || id == "cline" {
+        "execute.after".clone()
+    } else {
+        "".clone()
+    }
+}
+
 pub fn plugin_source_for(id: str) -> Result<str, str> {
     plugin_source_for_with(id, "btk".clone())
 }
@@ -1200,6 +1467,12 @@ pub fn plugin_source_for_with(id: str, btk_bin: str) -> Result<str, str> {
         kilo_plugin_source_with(btk_bin)
     } else if id == "cline" {
         cline_plugin_source_with(btk_bin)
+    } else if id == "pi" {
+        pi_plugin_source_with(btk_bin)
+    } else if id == "hermes" {
+        hermes_plugin_source_with(btk_bin)
+    } else if id == "openclaw" {
+        openclaw_plugin_source_with(btk_bin)
     } else {
         plugin_source_with(btk_bin)
     }

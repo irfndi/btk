@@ -2,7 +2,7 @@
 
 > Generated 2027-01-02 from `corpus/capabilities.yaml` by `btk corpus docs`. Do not edit by hand.
 
-Totals: 79 capabilities — 61 implemented, 13 in-progress, 5 planned.
+Totals: 79 capabilities — 63 implemented, 12 in-progress, 4 planned.
 
 Every implemented capability must name at least one evidence artefact; `btk corpus coverage` and CI enforce it. The harness × capability matrix is in [`compatibility-matrix.md`](compatibility-matrix.md).
 
@@ -70,7 +70,7 @@ Every implemented capability must name at least one evidence artefact; `btk corp
 | `adapters.cline` | in-progress | Adapter for Cline CLI/SDK: file hooks and TS plugin hooks, OpenAI-compatible base URL, rules, MCP, task history. | e2e | `src/adapters/spec.blood`, `src/adapters_tests.blood` |
 | `adapters.copilot` | in-progress | Adapter for GitHub Copilot CLI and VS Code Copilot Chat hooks (including .claude cross-tool hooks). | e2e | `src/adapters/spec.blood`, `src/adapters_tests.blood` |
 | `adapters.factory_droid` | in-progress | Adapter for Factory Droid: hooks.json, customModels baseUrl, AGENTS.md, MCP, sessions. | e2e | `src/adapters/spec.blood`, `src/adapters_tests.blood` |
-| `adapters.plugin_harnesses` | in-progress | Adapters for plugin-based harnesses (opencode, Kilo Code, Amp, Cline SDK, Pi/OMP, Hermes, OpenClaw). | integration, e2e | `src/adapters/spec.blood`, `src/adapters/install.blood`, `src/adapters_tests.blood` |
+| `adapters.plugin_harnesses` | implemented | Adapters for plugin-based harnesses (opencode, Kilo Code, Amp, Cline SDK, Pi/OMP, Hermes, OpenClaw). | integration, e2e | `src/adapters/spec.blood`, `src/adapters/install.blood`, `src/adapters_tests.blood` |
 | `adapters.rules_only` | implemented | Rules-file fallback for harnesses without shell hooks: instruction block tells the agent to prefer btk commands. | integration, e2e | `src/adapters/spec.blood`, `src/adapters_tests.blood` |
 | `adapters.mcp_register` | planned | Register the BTK MCP server/skill in each harness's MCP config without clobbering existing servers. | integration, e2e | — |
 | `adapters.skill_file` | implemented | Install the BTK skill/instruction file so the agent knows the btk commands and recall tool. | integration, e2e | `skills/btk/SKILL.md`, `src/adapters/skill.blood`, `src/adapters_tests.blood` |
@@ -113,7 +113,7 @@ Every implemented capability must name at least one evidence artefact; `btk corp
 | `init.detect` | implemented | `btk init` detects installed harnesses by binary, config dir and env, and proposes the exact wiring. | integration, e2e | `src/adapters/registry.blood`, `src/adapters/init.blood`, `src/adapters_tests.blood` |
 | `init.dry_run` | implemented | `btk init --dry-run` shows every planned file change without writing. | integration | `src/adapters/init.blood`, `src/adapters_tests.blood` |
 | `init.idempotent_uninstall` | implemented | Re-running init is idempotent and `btk uninstall` restores the previous config. | integration, e2e | `src/adapters/install.blood`, `src/adapters/files.blood`, `src/adapters_tests.blood`, `verify/lean/BTK/Adapters.lean#init_idempotent`, `verify/lean/BTK/Adapters.lean#uninstall_init_clean`, `verify/tla/AdapterInstallUninstall.tla`, `src/fuzz_tests.blood` |
-| `init.verify` | planned | `btk doctor` verifies hooks fire and fail open on the live harness. | e2e | — |
+| `init.verify` | implemented | `btk doctor --verify` checks wired hooks/plugins, resolves the binary and permissions, and exercises fail-open and shaping round-trips. | e2e, integration | `src/core/doctor.blood`, `src/adapters/verify.blood`, `src/adapters_tests.blood` |
 
 ## verify
 

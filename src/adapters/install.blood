@@ -130,6 +130,11 @@ pub fn plan_install_with(spec: AdapterSpec, btk_bin: Option<str>, mut plan: Vec<
             .Ok(source) => plan.push(planned(spec.id.clone(), spec.plugin.clone(), "plugin".clone(), source, "harness tool-result plugin".clone())),
             .Err(msg) => plan.push(error_op(spec.id.clone(), spec.plugin.clone(), msg)),
         }
+        if spec.id == "openclaw" {
+            let dir = std.path.parent(spec.plugin.clone()) catch { _ => spec.plugin.clone() }
+            plan.push(planned(spec.id.clone(), std.path.join(dir.clone(), "openclaw.plugin.json"), "hooks".clone(), openclaw_manifest(), "openclaw plugin manifest".clone()))
+            plan.push(planned(spec.id.clone(), std.path.join(dir, "package.json"), "hooks".clone(), openclaw_package_json(), "openclaw plugin package".clone()))
+        }
     }
 }
 
@@ -338,6 +343,11 @@ pub fn plan_uninstall_with_context(spec: AdapterSpec, uninstalling: Vec<str>, mu
     }
     if !spec.plugin.is_empty() {
         plan.push(plan_remove_owned_file(spec.id.clone(), spec.plugin.clone(), "harness plugin".clone()))
+        if spec.id == "openclaw" {
+            let dir = std.path.parent(spec.plugin.clone()) catch { _ => spec.plugin.clone() }
+            plan.push(plan_remove_owned_file(spec.id.clone(), std.path.join(dir.clone(), "openclaw.plugin.json"), "openclaw plugin manifest".clone()))
+            plan.push(plan_remove_owned_file(spec.id.clone(), std.path.join(dir, "package.json"), "openclaw plugin package".clone()))
+        }
     }
 }
 

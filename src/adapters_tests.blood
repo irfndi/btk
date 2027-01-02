@@ -1356,3 +1356,109 @@ test "hook ownership matches the exact BTK command so init and uninstall stay cl
     assert !after.contains("btk hook PreToolUse --harness claude-code\"")
     }
 }
+
+/// e2e: `btk doctor --verify` checks wired harnesses end-to-end with an isolated BTK_HOME.
+test "doctor verify checks hook commands, permissions and fail-open shaping" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-verify")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let bh = tmp.join("btkhome")?
+    let fake_bin = tmp.join("bin")?
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let setup = "mkdir -p $home $bh $fake_bin $home/.claude && cp $bin $fake_bin/btk && printf '#!/bin/sh' > $fake_bin/claude && chmod +x $fake_bin/btk $fake_bin/claude"
+    let (sc, _, _) = adp_run_shell(setup)
+    assert sc == 0u8
+    let env = "HOME=$home XDG_CONFIG_HOME=$home/.config XDG_DATA_HOME=$home/.local/share CLAUDE_CONFIG_DIR=$home/.claude PATH=$fake_bin:$$PATH BTK_HOME=$bh"
+    let (ic, _, _) = adp_run_shell("$env $bin init --agent claude-code --json")
+    assert ic == 0u8
+
+    let (vc, vout, _) = adp_run_shell("$env $bin doctor --verify --json")
+    assert vc == 0u8
+    assert vout.contains("\"ok\":true")
+    assert vout.contains("claude-code")
+    assert vout.contains("\"fail_open\":\"pass\"")
+    assert vout.contains("\"shaping\":\"pass\"")
+    assert vout.contains("\"permissions\":\"ok\"")
+    // Isolated BTK_HOME: no ledger or memory files were written to the caller's home.
+    assert !adp_exists("$bh/ledger.db")
+
+    let (chc, _, _) = adp_run_shell("chmod 640 $home/.claude/settings.json")
+    assert chc == 0u8
+    let (wc, wout, _) = adp_run_shell("$env $bin doctor --verify")
+    assert wc == 0u8
+    assert wout.contains("permissions: warn")
+    assert wout.contains("expect 0600")
+
+    // A broken hook command fails verification with an actionable diagnostic.
+    let (bc, _, _) = adp_run_shell("printf '{\"hooks\":{\"PostToolUse\":[{\"matcher\":\"*\",\"hooks\":[{\"type\":\"command\",\"command\":\"/nonexistent/btk hook PostToolUse --harness claude-code\"}]}]}}' > $home/.claude/settings.json && chmod 600 $home/.claude/settings.json")
+    assert bc == 0u8
+    let (fc, fout, ferr) = adp_run_shell("$env $bin doctor --verify --json")
+    assert fc == 1u8
+    assert fout.trim().is_empty()
+    assert ferr.contains("\"ok\":false")
+    assert ferr.contains("does not resolve")
+    }
+}
+
+/// e2e: Pi, Hermes and OpenClaw plugin adapters install their surfaces and uninstall cleanly.
+test "plugin harnesses install Pi, Hermes and OpenClaw plugins" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-plugins")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let fake_bin = tmp.join("bin")?
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let setup = "mkdir -p $home $fake_bin && for b in pi hermes openclaw; do printf '#!/bin/sh' > $fake_bin/$$b; chmod +x $fake_bin/$$b; done"
+    let (sc, _, _) = adp_run_shell(setup)
+    assert sc == 0u8
+    let env = "HOME=$home XDG_CONFIG_HOME=$home/.config XDG_DATA_HOME=$home/.local/share PATH=$fake_bin:$$PATH BTK_HOME=$home/.btk"
+
+    let (ic, iout, _) = adp_run_shell("$env $bin init --agent pi --agent hermes --agent openclaw --json")
+    assert ic == 0u8
+    assert !iout.contains("\"action\":\"error\"")
+
+    let pi_plugin = adp_read_file("$home/.pi/agent/extensions/btk.ts")
+    assert pi_plugin.contains("tool_result")
+    assert pi_plugin.contains("callBtk(\"execute.after\"")
+    assert adp_read_file("$home/.pi/AGENTS.md").contains("<!-- btk:begin -->")
+    assert adp_exists("$home/.pi/skills/btk/SKILL.md")
+
+    let hermes_plugin = adp_read_file("$home/.hermes/plugins/btk.py")
+    assert hermes_plugin.contains("pre_tool_call")
+    assert hermes_plugin.contains("--harness\", \"hermes\"")
+    assert adp_read_file("$home/.hermes/AGENTS.md").contains("<!-- btk:begin -->")
+
+    let openclaw_plugin = adp_read_file("$home/.openclaw/plugins/btk/index.ts")
+    assert openclaw_plugin.contains("definePluginEntry")
+    assert openclaw_plugin.contains("tool_result_persist")
+    let manifest = adp_read_file("$home/.openclaw/plugins/btk/openclaw.plugin.json")
+    assert adp_is_valid_json(manifest)
+    assert manifest.contains("\"id\": \"btk\"") || manifest.contains("\"id\":\"btk\"")
+    assert adp_is_valid_json(adp_read_file("$home/.openclaw/plugins/btk/package.json"))
+
+    let (rc, rout, _) = adp_run_shell("$env $bin init --agent pi --agent hermes --agent openclaw --json")
+    assert rc == 0u8
+    assert rout.contains("\"changed\":0")
+
+    let (uc, _, _) = adp_run_shell("$env $bin uninstall --agent pi --agent hermes --agent openclaw --json")
+    assert uc == 0u8
+    assert !adp_exists("$home/.pi/agent/extensions/btk.ts")
+    assert !adp_exists("$home/.hermes/plugins/btk.py")
+    assert !adp_exists("$home/.openclaw/plugins/btk/index.ts")
+    assert !adp_exists("$home/.openclaw/plugins/btk/openclaw.plugin.json")
+    assert !adp_exists("$home/.openclaw/plugins/btk/package.json")
+    }
+}
