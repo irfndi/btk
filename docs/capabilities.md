@@ -2,7 +2,7 @@
 
 > Generated 2027-01-02 from `corpus/capabilities.yaml` by `btk corpus docs`. Do not edit by hand.
 
-Totals: 77 capabilities — 52 implemented, 14 in-progress, 11 planned.
+Totals: 79 capabilities — 55 implemented, 13 in-progress, 11 planned.
 
 Every implemented capability must name at least one evidence artefact; `btk corpus coverage` and CI enforce it. The harness × capability matrix is in [`compatibility-matrix.md`](compatibility-matrix.md).
 
@@ -11,17 +11,18 @@ Every implemented capability must name at least one evidence artefact; `btk corp
 | Capability | Status | Promise | Evidence | Artefacts |
 |---|---|---|---|---|
 | `exec.command_rewrite` | planned | Rewrite recognized shell commands into BTK-aware equivalents before they run, without the agent knowing. | integration, e2e, fuzz | — |
-| `exec.filter.tests` | implemented | Test, build and lint output keeps failures, assertions and locations; passes collapse to counts. | integration, e2e, fuzz | `src/exec/shape.blood`, `src/exec/classify.blood`, `src/exec_tests.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/pytest.txt`, `tests/fixtures/cargo_test.txt`, `tests/fixtures/tsc.txt`, `tests/fixtures/vitest.txt` |
-| `exec.filter.vcs` | implemented | git status/diff/log become compact summaries with reduced diff context and one line per commit. | integration, e2e, fuzz | `src/exec/shape.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/git_status.txt`, `tests/fixtures/git_diff.txt`, `tests/fixtures/git_log.txt` |
-| `exec.filter.search` | implemented | ls/tree/find/grep/rg output is grouped, counted and long lines cut. | integration, e2e, fuzz | `src/exec/shape.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/rg.txt`, `tests/fixtures/ls.txt` |
-| `exec.filter.infra` | implemented | docker/kubectl/terraform/cloud command output keeps essential fields only. | integration, e2e, fuzz | `src/exec/shape.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/docker_build.txt` |
-| `exec.generic.cap` | implemented | Unfiltered commands get a fail-safe cap/dedupe/group pass that never prints more than the raw output. | e2e, fuzz, lean | `src/exec/shape.blood`, `verify/lean/BTK/Shaping.lean#shape_budget`, `src/exec_tests.blood` |
+| `exec.filter.tests` | implemented | Test, build and lint output keeps failures, assertions and locations; passes collapse to counts. | integration, e2e, fuzz | `src/exec/shape.blood`, `src/exec/classify.blood`, `src/exec_tests.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/pytest.txt`, `tests/fixtures/cargo_test.txt`, `tests/fixtures/tsc.txt`, `tests/fixtures/vitest.txt`, `filters/test.toml`, `filters/build.toml`, `filters/lint.toml`, `src/fuzz_tests.blood` |
+| `exec.filter.vcs` | implemented | git status/diff/log become compact summaries with reduced diff context and one line per commit. | integration, e2e, fuzz | `src/exec/shape.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/git_status.txt`, `tests/fixtures/git_diff.txt`, `tests/fixtures/git_log.txt`, `filters/git-status.toml`, `filters/git-diff.toml`, `filters/git-log.toml`, `src/fuzz_tests.blood` |
+| `exec.filter.search` | implemented | ls/tree/find/grep/rg output is grouped, counted and long lines cut. | integration, e2e, fuzz | `src/exec/shape.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/rg.txt`, `tests/fixtures/ls.txt`, `filters/search.toml`, `filters/find.toml`, `filters/listing.toml`, `src/fuzz_tests.blood` |
+| `exec.filter.infra` | implemented | docker/kubectl/terraform/cloud command output keeps essential fields only. | integration, e2e, fuzz | `src/exec/shape.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/docker_build.txt`, `filters/docker.toml`, `filters/net.toml`, `src/fuzz_tests.blood` |
+| `exec.generic.cap` | implemented | Unfiltered commands get a fail-safe cap/dedupe/group pass that never prints more than the raw output. | e2e, fuzz, lean | `src/exec/shape.blood`, `verify/lean/BTK/Shaping.lean#shape_budget`, `src/exec_tests.blood`, `src/fuzz_tests.blood`, `src/exec_packs_tests.blood` |
 | `exec.output_transform` | implemented | Non-shell tool results (Read/Grep/MCP) are shaped where a harness can rewrite tool output. | integration, e2e, fuzz | `src/hooks/hooks.blood`, `src/adapters_tests.blood`, `tests/fixtures/replay/claude_post_tool_use.json` |
-| `exec.fail_safe` | implemented | Every hook fails open: errors, timeouts or malformed input leave the command untouched; exit code, stderr and signal survive. | fuzz, lean, e2e | `src/exec/shape.blood#fail_open`, `verify/lean/BTK/Shaping.lean#shape_selection`, `src/exec_tests.blood`, `src/adapters_tests.blood`, `tests/fixtures/replay/codex_post_tool_use.json` |
+| `exec.fail_safe` | implemented | Every hook fails open: errors, timeouts or malformed input leave the command untouched; exit code, stderr and signal survive. | fuzz, lean, e2e | `src/exec/shape.blood#fail_open`, `verify/lean/BTK/Shaping.lean#shape_selection`, `src/exec_tests.blood`, `src/adapters_tests.blood`, `tests/fixtures/replay/codex_post_tool_use.json`, `src/exec_e2e_tests.blood`, `src/fuzz_tests.blood` |
 | `exec.lossy_summary` | planned | Opt-in lossy summaries declare what was dropped and how to recover the original. | e2e, fuzz | — |
 | `exec.recall` | in-progress | Retrieve the original command/tool output from a local content-addressed store by id or path with TTL. | integration, e2e | `src/exec/store.blood`, `src/exec.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/replay/exec_pytest.txt` |
 | `exec.bypass` | planned | Run one command unfiltered with `btk bypass`, still counted in the ledger. | integration, e2e | — |
-| `exec.tee` | implemented | Spill the full output to a local artifact and emit only a pointer when output exceeds the cap. | e2e | `src/exec.blood`, `src/exec_e2e_tests.blood` |
+| `exec.tee` | implemented | Spill the full output to a local artifact and emit only a pointer when output exceeds the cap. | e2e | `src/exec.blood`, `src/exec_e2e_tests.blood`, `src/exec_e2e_tests.blood` |
+| `exec.filter_packs` | implemented | Editable TOML filter packs extend or disable built-in shapes per kind or command prefix, layered user then project with fail-open fallback. | integration, e2e, fuzz | `src/exec/packs.blood`, `filters/README.md`, `filters/test.toml`, `src/exec_packs_tests.blood`, `src/exec_e2e_tests.blood` |
 
 ## proxy
 
@@ -30,10 +31,10 @@ Every implemented capability must name at least one evidence artefact; `btk corp
 | `proxy.gateway.anthropic` | implemented | A local Anthropic Messages-compatible gateway relays /v1/messages with streaming passthrough. | integration, e2e | `src/proxy/proxy.blood`, `src/proxy_tests.blood`, `src/proxy_e2e_tests.blood` |
 | `proxy.gateway.openai` | implemented | The same gateway speaks OpenAI Chat Completions and Responses, streaming unchanged. | integration, e2e | `src/proxy/proxy.blood`, `src/proxy/usage.blood`, `src/proxy_tests.blood`, `src/proxy_e2e_tests.blood` |
 | `proxy.fail_open` | implemented | Any proxy error or timeout forwards the request unmodified to the real upstream. | e2e | `src/proxy/proxy.blood`, `src/proxy_e2e_tests.blood` |
-| `proxy.cache_safe_edit` | implemented | Proxy edits happen only at provider cache-safe boundaries; cache-breaking transforms are rejected. | lean, tla, e2e | `verify/lean/BTK/Cache.lean#cache_prefix_intact`, `verify/tla/ProxyCacheStateMachine.tla`, `src/proxy/editor.blood`, `src/proxy_tests.blood`, `src/proxy_e2e_tests.blood` |
-| `proxy.cache_align` | in-progress | Stabilise the cached prefix: stable ordering, breakpoint placement and stripping of volatile content. | integration, e2e | `src/proxy/editor.blood`, `src/proxy/config.blood`, `src/proxy_tests.blood` |
-| `proxy.tool_result_prune` | implemented | Oversized tool results are replaced by a preview + marker with an in-request retrieve tool (CCR-style). | integration, e2e, tla | `src/proxy/editor.blood`, `src/proxy_tests.blood`, `src/proxy_e2e_tests.blood`, `verify/tla/ProxyCacheStateMachine.tla` |
-| `proxy.history_compact` | implemented | Deterministic history dedupe/compaction at a cache-safe boundary, preserving the prefix. | integration, e2e, lean | `src/proxy/editor.blood`, `src/proxy_tests.blood`, `verify/lean/BTK/Cache.lean#cache_prefix_intact` |
+| `proxy.cache_safe_edit` | implemented | Proxy edits happen only at provider cache-safe boundaries; cache-breaking transforms are rejected. | lean, tla, e2e | `verify/lean/BTK/Cache.lean#cache_prefix_intact`, `verify/tla/ProxyCacheStateMachine.tla`, `src/proxy/editor.blood`, `src/proxy_tests.blood`, `src/proxy_e2e_tests.blood`, `tests/proxy_cache_replay.py`, `src/fuzz_tests.blood` |
+| `proxy.cache_align` | implemented | Stabilise the cached prefix: stable ordering, breakpoint placement and stripping of volatile content. | integration, e2e, lean, fuzz | `src/proxy/editor.blood`, `src/proxy/config.blood`, `src/proxy_tests.blood`, `src/proxy_e2e_tests.blood`, `tests/proxy_cache_replay.py`, `verify/lean/BTK/Cache.lean#cache_prefix_intact`, `src/fuzz_tests.blood` |
+| `proxy.tool_result_prune` | implemented | Oversized tool results are replaced by a preview + marker with an in-request retrieve tool (CCR-style). | integration, e2e, tla | `src/proxy/editor.blood`, `src/proxy_tests.blood`, `src/proxy_e2e_tests.blood`, `verify/tla/ProxyCacheStateMachine.tla`, `tests/proxy_cache_replay.py`, `src/fuzz_tests.blood` |
+| `proxy.history_compact` | implemented | Deterministic history dedupe/compaction at a cache-safe boundary, preserving the prefix. | integration, e2e, lean | `src/proxy/editor.blood`, `src/proxy_tests.blood`, `verify/lean/BTK/Cache.lean#cache_prefix_intact`, `tests/proxy_cache_replay.py`, `src/fuzz_tests.blood` |
 | `proxy.cache_accounting` | implemented | Every request records provider cache read/write/uncached token usage. | integration, e2e | `src/proxy/usage.blood`, `src/proxy/proxy.blood`, `src/proxy_e2e_tests.blood` |
 | `proxy.session_budget` | in-progress | Per-session token/cost budgets with warn and stop thresholds. | e2e | `src/proxy/proxy.blood`, `src/proxy/config.blood`, `src/proxy_tests.blood` |
 | `proxy.model_route` | planned | Eligible auxiliary or large-read requests route to a cheaper model while keeping the cache warm and sticky. | e2e, tla | — |
@@ -44,8 +45,8 @@ Every implemented capability must name at least one evidence artefact; `btk corp
 
 | Capability | Status | Promise | Evidence | Artefacts |
 |---|---|---|---|---|
-| `memory.store` | implemented | One local schema for observations, decisions, facts and the session ledger. | integration, tla | `src/memory/store.blood`, `src/memory/record.blood`, `src/memory_tests.blood`, `verify/tla/StoreConcurrency.tla` |
-| `memory.ingest.transcripts` | implemented | Parse harness session transcripts (JSONL/SQLite/JSON) into normalized memory records. | integration, e2e | `src/memory/ingest.blood`, `src/memory_tests.blood`, `tests/fixtures/memory/claude-session.jsonl`, `tests/fixtures/memory/opencode.db` |
+| `memory.store` | implemented | One local schema for observations, decisions, facts and the session ledger. | integration, tla | `src/memory/store.blood`, `src/memory/record.blood`, `src/memory_tests.blood`, `verify/tla/StoreConcurrency.tla`, `src/fuzz_tests.blood` |
+| `memory.ingest.transcripts` | implemented | Parse harness session transcripts (JSONL/SQLite/JSON) into normalized memory records. | integration, e2e | `src/memory/ingest.blood`, `src/memory_tests.blood`, `tests/fixtures/memory/claude-session.jsonl`, `tests/fixtures/memory/opencode.db`, `src/fuzz_tests.blood` |
 | `memory.inject.session_start` | implemented | Inject a budgeted memory slice at session start or prompt submit through the harness's context hook or instruction file. | integration, e2e | `src/hooks/hooks.blood`, `src/memory/context.blood`, `src/adapters_tests.blood` |
 | `memory.merge.conflicts` | implemented | Merge memories deterministically, resolving conflicting facts by recency and provenance rules. | lean, fuzz | `verify/lean/BTK/Memory.lean#merge_comm`, `verify/lean/BTK/Memory.lean#merge_assoc`, `src/memory/record.blood`, `src/memory_tests.blood` |
 | `memory.checkpoint_precompact` | implemented | Write a checkpoint before compaction and restore it after, never blocking the harness. | integration, e2e | `src/memory/context.blood`, `src/hooks/hooks.blood`, `src/adapters_tests.blood` |
@@ -59,7 +60,7 @@ Every implemented capability must name at least one evidence artefact; `btk corp
 | Capability | Status | Promise | Evidence | Artefacts |
 |---|---|---|---|---|
 | `adapters.registry_detect` | implemented | Detect installed harnesses (old and new names) and their hook capabilities before writing anything. | integration | `src/adapters/registry.blood`, `src/adapters/spec.blood`, `src/adapters_tests.blood` |
-| `adapters.hook_installer` | implemented | Idempotently patch, back up and uninstall harness hook configuration in exact per-harness JSON/TOML shapes. | integration, e2e | `src/adapters/install.blood`, `src/adapters/files.blood`, `src/adapters/spec.blood`, `src/adapters_tests.blood` |
+| `adapters.hook_installer` | implemented | Idempotently patch, back up and uninstall harness hook configuration in exact per-harness JSON/TOML shapes. | integration, e2e | `src/adapters/install.blood`, `src/adapters/files.blood`, `src/adapters/spec.blood`, `src/adapters_tests.blood`, `verify/lean/BTK/Adapters.lean#init_idempotent`, `verify/lean/BTK/Adapters.lean#uninstall_init_clean`, `verify/tla/AdapterInstallUninstall.tla`, `src/fuzz_tests.blood` |
 | `adapters.claude_code` | in-progress | Full Claude Code adapter: hooks, base URL, CLAUDE.md/AGENTS.md, MCP, transcript ingest. | e2e | `src/adapters/spec.blood`, `src/adapters_tests.blood`, `skills/btk/SKILL.md` |
 | `adapters.codex` | in-progress | Full Codex CLI adapter: trusted hooks.json, model_providers base_url, AGENTS.md, MCP, rollout ingest. | e2e | `src/adapters/spec.blood`, `src/adapters_tests.blood`, `skills/btk/SKILL.md` |
 | `adapters.gemini_cli` | in-progress | Full Gemini CLI adapter: BeforeTool/AfterTool hooks, GOOGLE_GEMINI_BASE_URL, GEMINI.md, mcpServers, chats ingest. | e2e | `src/adapters/spec.blood`, `src/adapters_tests.blood`, `skills/btk/SKILL.md` |
@@ -99,10 +100,10 @@ Every implemented capability must name at least one evidence artefact; `btk corp
 
 | Capability | Status | Promise | Evidence | Artefacts |
 |---|---|---|---|---|
-| `report.fingerprint_dedupe` | implemented | Defects collapse to a stable fingerprint so one issue is filed per distinct failure. | integration, tla | `src/report/failure.blood`, `src/report_tests.blood`, `verify/tla/ReportAtMostOnce.tla` |
-| `report.redaction` | implemented | Reports carry versions and rule ids only after content and secrets are scrubbed. | fuzz, integration | `src/report/render.blood`, `src/core/redact.blood`, `src/report_tests.blood` |
-| `report.opt_in_ratelimit` | implemented | Auto-reporting is opt-in, rate-limited and at-most-once per fingerprint. | e2e, tla | `src/report/command.blood`, `src/report/config.blood`, `src/report/ledger.blood`, `src/report_tests.blood`, `verify/tla/ReportAtMostOnce.tla` |
-| `report.upstream_issue` | implemented | Deduped issues are filed upstream through GitHub API or `gh issue create`. | e2e, tla | `src/report/filing.blood`, `src/report_tests.blood`, `verify/tla/ReportAtMostOnce.tla` |
+| `report.fingerprint_dedupe` | implemented | Defects collapse to a stable fingerprint so one issue is filed per distinct failure. | integration, tla | `src/report/failure.blood`, `src/report_tests.blood`, `verify/tla/ReportAtMostOnce.tla`, `verify/lean/BTK/Report.lean#at_most_once`, `src/fuzz_tests.blood` |
+| `report.redaction` | implemented | Reports carry versions and rule ids only after content and secrets are scrubbed. | fuzz, integration | `src/report/render.blood`, `src/core/redact.blood`, `src/report_tests.blood`, `verify/lean/BTK/Report.lean#redact_idempotent`, `src/fuzz_tests.blood` |
+| `report.opt_in_ratelimit` | implemented | Auto-reporting is opt-in, rate-limited and at-most-once per fingerprint. | e2e, tla | `src/report/command.blood`, `src/report/config.blood`, `src/report/ledger.blood`, `src/report_tests.blood`, `verify/tla/ReportAtMostOnce.tla`, `verify/lean/BTK/Report.lean#at_most_once`, `src/fuzz_tests.blood` |
+| `report.upstream_issue` | implemented | Deduped issues are filed upstream through GitHub API or `gh issue create`. | e2e, tla | `src/report/filing.blood`, `src/report_tests.blood`, `verify/tla/ReportAtMostOnce.tla`, `src/fuzz_tests.blood` |
 
 ## install
 
@@ -111,7 +112,7 @@ Every implemented capability must name at least one evidence artefact; `btk corp
 | `install.script` | in-progress | One-line curl install (Linux/macOS, checksum verified) plus package-manager channels. | e2e | `scripts/install.sh`, `scripts/smoke-install.sh`, `.github/workflows/release.yml` |
 | `init.detect` | implemented | `btk init` detects installed harnesses by binary, config dir and env, and proposes the exact wiring. | integration, e2e | `src/adapters/registry.blood`, `src/adapters/init.blood`, `src/adapters_tests.blood` |
 | `init.dry_run` | implemented | `btk init --dry-run` shows every planned file change without writing. | integration | `src/adapters/init.blood`, `src/adapters_tests.blood` |
-| `init.idempotent_uninstall` | implemented | Re-running init is idempotent and `btk uninstall` restores the previous config. | integration, e2e | `src/adapters/install.blood`, `src/adapters/files.blood`, `src/adapters_tests.blood` |
+| `init.idempotent_uninstall` | implemented | Re-running init is idempotent and `btk uninstall` restores the previous config. | integration, e2e | `src/adapters/install.blood`, `src/adapters/files.blood`, `src/adapters_tests.blood`, `verify/lean/BTK/Adapters.lean#init_idempotent`, `verify/lean/BTK/Adapters.lean#uninstall_init_clean`, `verify/tla/AdapterInstallUninstall.tla`, `src/fuzz_tests.blood` |
 | `init.verify` | planned | `btk doctor` verifies hooks fire and fail open on the live harness. | e2e | — |
 
 ## verify
@@ -120,10 +121,11 @@ Every implemented capability must name at least one evidence artefact; `btk corp
 |---|---|---|---|---|
 | `verify.ledger_conservation` | implemented | Lean: tokens_before >= tokens_after and ledger sum equals reported saved. | lean | `verify/lean/BTK/Accounting.lean#run_conservation`, `verify/tla/LedgerCrashRecovery.tla`, `src/ledger_tests.blood` |
 | `verify.compressor_budget` | implemented | Lean+Fuzz: every compressor is deterministic and never exceeds its output budget. | lean, fuzz | `verify/lean/BTK/Shaping.lean#shape_budget`, `verify/lean/BTK/Shaping.lean#shape_selection`, `src/exec_tests.blood` |
-| `verify.cache_prefix_preservation` | implemented | Lean: cache-safe transforms preserve the provider cache prefix and breakpoints. | lean | `verify/lean/BTK/Cache.lean#cache_prefix_intact`, `verify/tla/ProxyCacheStateMachine.tla`, `src/proxy_tests.blood` |
-| `verify.memory_merge_determinism` | implemented | Lean: memory merge is deterministic and conflict resolution is total. | lean | `verify/lean/BTK/Memory.lean#merge_assoc`, `verify/lean/BTK/Memory.lean#pick_comm`, `src/memory_tests.blood` |
+| `verify.cache_prefix_preservation` | implemented | Lean: cache-safe transforms preserve the provider cache prefix and breakpoints. | lean | `verify/lean/BTK/Cache.lean#cache_prefix_intact`, `verify/tla/ProxyCacheStateMachine.tla`, `src/proxy_tests.blood`, `tests/proxy_cache_replay.py` |
+| `verify.memory_merge_determinism` | implemented | Lean: memory merge is deterministic and conflict resolution is total. | lean | `verify/lean/BTK/Memory.lean#merge_assoc`, `verify/lean/BTK/Memory.lean#pick_comm`, `src/memory_tests.blood`, `src/fuzz_tests.blood` |
 | `verify.proxy_state_machine` | implemented | TLA+: gateway state machine, streaming passthrough and fail-open paths. | tla | `verify/tla/ProxyCacheStateMachine.tla` |
 | `verify.ledger_crash_recovery` | implemented | TLA+: the local ledger survives crash and restart without double counting. | tla | `verify/tla/LedgerCrashRecovery.tla`, `src/ledger_tests.blood` |
-| `verify.report_at_most_once` | implemented | TLA+: auto-issue reporting fires at most once per fingerprint. | tla | `verify/tla/ReportAtMostOnce.tla`, `src/report_tests.blood` |
+| `verify.report_at_most_once` | implemented | TLA+: auto-issue reporting fires at most once per fingerprint. | tla | `verify/tla/ReportAtMostOnce.tla`, `src/report_tests.blood`, `verify/lean/BTK/Report.lean#at_most_once` |
 | `verify.store_concurrency` | implemented | TLA+: concurrent session-store writes are serializable. | tla | `verify/tla/StoreConcurrency.tla` |
 | `verify.replay_e2e` | implemented | E2E: replay captured real harness transcripts and hook payloads against every adapter. | integration, e2e | `tests/fixtures/replay`, `src/replay_e2e_tests.blood` |
+| `verify.adapter_install_idempotent` | implemented | Lean+TLA+: repeated install/uninstall preserves user hook entries, is idempotent and leaves at most one BTK entry per managed event. | lean, tla | `verify/lean/BTK/Adapters.lean#init_idempotent`, `verify/lean/BTK/Adapters.lean#uninstall_init_clean`, `verify/tla/AdapterInstallUninstall.tla`, `src/adapters_tests.blood` |

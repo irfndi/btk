@@ -317,6 +317,10 @@ capabilities:
   - tests/fixtures/cargo_test.txt
   - tests/fixtures/tsc.txt
   - tests/fixtures/vitest.txt
+  - filters/test.toml
+  - filters/build.toml
+  - filters/lint.toml
+  - src/fuzz_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -452,6 +456,10 @@ capabilities:
   - tests/fixtures/git_status.txt
   - tests/fixtures/git_diff.txt
   - tests/fixtures/git_log.txt
+  - filters/git-status.toml
+  - filters/git-diff.toml
+  - filters/git-log.toml
+  - src/fuzz_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -586,6 +594,10 @@ capabilities:
   - src/exec_e2e_tests.blood
   - tests/fixtures/rg.txt
   - tests/fixtures/ls.txt
+  - filters/search.toml
+  - filters/find.toml
+  - filters/listing.toml
+  - src/fuzz_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -719,6 +731,9 @@ capabilities:
   - src/exec/shape.blood
   - src/exec_e2e_tests.blood
   - tests/fixtures/docker_build.txt
+  - filters/docker.toml
+  - filters/net.toml
+  - src/fuzz_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -852,6 +867,8 @@ capabilities:
   - src/exec/shape.blood
   - verify/lean/BTK/Shaping.lean#shape_budget
   - src/exec_tests.blood
+  - src/fuzz_tests.blood
+  - src/exec_packs_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -1055,6 +1072,8 @@ capabilities:
   - src/exec_tests.blood
   - src/adapters_tests.blood
   - tests/fixtures/replay/codex_post_tool_use.json
+  - src/exec_e2e_tests.blood
+  - src/fuzz_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -1594,6 +1613,7 @@ capabilities:
   evidence_refs:
   - src/exec.blood
   - src/exec_e2e_tests.blood
+  - src/exec_e2e_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -1651,6 +1671,141 @@ capabilities:
       mechanism: PostToolUse hook updated_output
       confidence: verified
       source: charmbracelet/crush docs/integrations/hooks + https://crush.charm.land/configuration/
+- id: exec.filter_packs
+  layer: exec
+  promise: Editable TOML filter packs extend or disable built-in shapes per kind or command prefix, layered user then project with fail-open fallback.
+  evidence:
+  - integration
+  - e2e
+  - fuzz
+  evidence_refs:
+  - src/exec/packs.blood
+  - filters/README.md
+  - filters/test.toml
+  - src/exec_packs_tests.blood
+  - src/exec_e2e_tests.blood
+  status: implemented
+  harness_support:
+    claude-code:
+      support: full
+      mechanism: 'PreToolUse hook: hookSpecificOutput.updatedInput (matcher Bash)'
+      confidence: verified
+      source: https://code.claude.com/docs/en/hooks.md
+    codex:
+      support: full
+      mechanism: 'PreToolUse hook: permissionDecision=allow + hookSpecificOutput.updatedInput'
+      confidence: verified
+      source: https://developers.openai.com/codex/hooks/ + https://developers.openai.com/codex/config-reference/
+    gemini-cli:
+      support: full
+      mechanism: 'BeforeTool hook: hookSpecificOutput.tool_input'
+      confidence: verified
+      source: https://geminicli.com/docs/hooks/reference/
+    opencode:
+      support: full
+      mechanism: plugin ctx.tool.hook('execute.before') mutates event.input (V2); tool.execute.before (V1)
+      confidence: verified
+      source: https://opencode.ai/docs/build/plugins/server.md
+    grok-build:
+      support: full
+      mechanism: Agents Window .cursor/hooks.json preToolUse -> updated_input; Terminal .grok/hooks/*.json PreToolUse
+      confidence: verified
+      source: https://docs.grok.com/build/agents-window/hooks + https://docs.grok.com/build/features/hooks
+    devin-local:
+      support: full
+      mechanism: .devin/hooks.v1.json PreToolUse -> hookSpecificOutput.updatedInput
+      confidence: verified
+      source: https://docs.devin.ai/cli/extensibility/hooks/overview
+    cline:
+      support: full
+      mechanism: SDK plugin beforeTool replaces input (file hook PreToolUse cannot rewrite)
+      confidence: verified
+      source: https://docs.cline.bot/sdk/plugins.md + .clinerules/hooks/README.md
+    copilot-cli:
+      support: full
+      mechanism: preToolUse hook -> modifiedArgs (snake/Pascal aliases supported)
+      confidence: verified
+      source: https://docs.github.com/en/copilot/reference/hooks-reference
+    copilot-vscode:
+      support: full
+      mechanism: PreToolUse hook -> updatedInput (VS Code Copilot Chat)
+      confidence: verified
+      source: https://docs.github.com/en/copilot/reference/hooks-reference
+    amp:
+      support: full
+      mechanism: JS plugin amp.on('tool.call') modify/synthesize
+      confidence: verified
+      source: https://ampcode.com/docs/plugin-api
+    goose:
+      support: partial
+      mechanism: PreToolUse hook can block only; no input rewrite documented
+      confidence: verified
+      source: https://goose-docs.ai/docs/guides/context-engineering/hooks/
+    openhands:
+      support: partial
+      mechanism: .openhands/hooks.json PreToolUse (Claude-compatible schema; updatedInput not confirmed)
+      confidence: likely
+      source: https://docs.openhands.dev/openhands/usage/customization/hooks
+    factory-droid:
+      support: full
+      mechanism: PreToolUse hook -> hookSpecificOutput.updatedInput
+      confidence: verified
+      source: https://docs.factory.com/harness/hooks
+    kilo-code:
+      support: full
+      mechanism: TS plugin tool.execute.before mutates output.args
+      confidence: verified
+      source: https://github.com/kilo-org/kilocode plugins docs
+    kiro:
+      support: partial
+      mechanism: PreToolUse trigger action=command (block/inject; input rewrite not confirmed)
+      confidence: likely
+      source: https://kiro.dev/docs/hooks/
+    qwen-code:
+      support: full
+      mechanism: PreToolUse hook (Gemini-compatible) -> tool_input
+      confidence: verified
+      source: https://qwenlm.github.io/qwen-code-docs/en/users/features/hooks/
+    crush:
+      support: full
+      mechanism: PreToolUse hook -> updated_input
+      confidence: verified
+      source: charmbracelet/crush docs/integrations/hooks + https://crush.charm.land/configuration/
+    trae:
+      support: full
+      mechanism: .trae/hooks.json PreToolUse -> updatedInput
+      confidence: verified
+      source: https://docs.trae.ai/ide/hook-configuration-reference
+    auggie:
+      support: partial
+      mechanism: settings.json PreToolUse hook (block/deny confirmed; rewrite not confirmed)
+      confidence: likely
+      source: https://docs.augmentcode.com/cli/hooks
+    mistral-vibe:
+      support: full
+      mechanism: pre_tool hook -> hook_specific_output.tool_input (rtk adapter)
+      confidence: likely
+      source: rtk-ai/rtk hooks/README.md + src/hooks/constants.rs (cloned 2027-01-01)
+    pi:
+      support: full
+      mechanism: TypeScript extension tool_call event mutates input (rtk adapter)
+      confidence: likely
+      source: rtk-ai/rtk hooks/README.md + src/hooks/constants.rs (cloned 2027-01-01)
+    hermes:
+      support: full
+      mechanism: Python plugin pre_tool_call mutates args['command'] (rtk adapter)
+      confidence: likely
+      source: rtk-ai/rtk hooks/README.md + src/hooks/constants.rs (cloned 2027-01-01)
+    antigravity:
+      support: full
+      mechanism: PreToolUse plugin -> overwrite.CommandLine (rtk adapter)
+      confidence: likely
+      source: rtk-ai/rtk hooks/README.md + src/hooks/constants.rs (cloned 2027-01-01)
+    claude-agent-sdk:
+      support: full
+      mechanism: SDK hooks PreToolUse callback (HookMatcher)
+      confidence: verified
+      source: https://code.claude.com/docs/en/agent-sdk/hooks.md
 - id: proxy.gateway.anthropic
   layer: proxy
   promise: A local Anthropic Messages-compatible gateway relays /v1/messages with streaming passthrough.
@@ -2031,6 +2186,8 @@ capabilities:
   - src/proxy/editor.blood
   - src/proxy_tests.blood
   - src/proxy_e2e_tests.blood
+  - tests/proxy_cache_replay.py
+  - src/fuzz_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -2151,12 +2308,17 @@ capabilities:
   evidence:
   - integration
   - e2e
+  - lean
+  - fuzz
   evidence_refs:
   - src/proxy/editor.blood
   - src/proxy/config.blood
   - src/proxy_tests.blood
-  notes: 'Boundary detection and suffix-only edits shipped; stable ordering, breakpoint placement and volatile stripping remain.'
-  status: in-progress
+  - src/proxy_e2e_tests.blood
+  - tests/proxy_cache_replay.py
+  - verify/lean/BTK/Cache.lean#cache_prefix_intact
+  - src/fuzz_tests.blood
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -2280,6 +2442,8 @@ capabilities:
   - src/proxy_tests.blood
   - src/proxy_e2e_tests.blood
   - verify/tla/ProxyCacheStateMachine.tla
+  - tests/proxy_cache_replay.py
+  - src/fuzz_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -2403,6 +2567,8 @@ capabilities:
   - src/proxy/editor.blood
   - src/proxy_tests.blood
   - verify/lean/BTK/Cache.lean#cache_prefix_intact
+  - tests/proxy_cache_replay.py
+  - src/fuzz_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -3091,6 +3257,7 @@ capabilities:
   - src/memory/record.blood
   - src/memory_tests.blood
   - verify/tla/StoreConcurrency.tla
+  - src/fuzz_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -3204,6 +3371,7 @@ capabilities:
   - src/memory_tests.blood
   - tests/fixtures/memory/claude-session.jsonl
   - tests/fixtures/memory/opencode.db
+  - src/fuzz_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -4279,6 +4447,10 @@ capabilities:
   - src/adapters/files.blood
   - src/adapters/spec.blood
   - src/adapters_tests.blood
+  - verify/lean/BTK/Adapters.lean#init_idempotent
+  - verify/lean/BTK/Adapters.lean#uninstall_init_clean
+  - verify/tla/AdapterInstallUninstall.tla
+  - src/fuzz_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -5434,6 +5606,8 @@ capabilities:
   - src/report/failure.blood
   - src/report_tests.blood
   - verify/tla/ReportAtMostOnce.tla
+  - verify/lean/BTK/Report.lean#at_most_once
+  - src/fuzz_tests.blood
   status: implemented
   harness_support: {}
   harness_independent: true
@@ -5447,6 +5621,8 @@ capabilities:
   - src/report/render.blood
   - src/core/redact.blood
   - src/report_tests.blood
+  - verify/lean/BTK/Report.lean#redact_idempotent
+  - src/fuzz_tests.blood
   status: implemented
   harness_support: {}
   harness_independent: true
@@ -5462,6 +5638,8 @@ capabilities:
   - src/report/ledger.blood
   - src/report_tests.blood
   - verify/tla/ReportAtMostOnce.tla
+  - verify/lean/BTK/Report.lean#at_most_once
+  - src/fuzz_tests.blood
   status: implemented
   harness_support: {}
   harness_independent: true
@@ -5475,6 +5653,7 @@ capabilities:
   - src/report/filing.blood
   - src/report_tests.blood
   - verify/tla/ReportAtMostOnce.tla
+  - src/fuzz_tests.blood
   status: implemented
   harness_support: {}
   harness_independent: true
@@ -5679,6 +5858,10 @@ capabilities:
   - src/adapters/install.blood
   - src/adapters/files.blood
   - src/adapters_tests.blood
+  - verify/lean/BTK/Adapters.lean#init_idempotent
+  - verify/lean/BTK/Adapters.lean#uninstall_init_clean
+  - verify/tla/AdapterInstallUninstall.tla
+  - src/fuzz_tests.blood
   status: implemented
   harness_support:
     claude-code:
@@ -5999,6 +6182,7 @@ capabilities:
   - verify/lean/BTK/Cache.lean#cache_prefix_intact
   - verify/tla/ProxyCacheStateMachine.tla
   - src/proxy_tests.blood
+  - tests/proxy_cache_replay.py
   status: implemented
   harness_support: {}
   harness_independent: true
@@ -6011,6 +6195,7 @@ capabilities:
   - verify/lean/BTK/Memory.lean#merge_assoc
   - verify/lean/BTK/Memory.lean#pick_comm
   - src/memory_tests.blood
+  - src/fuzz_tests.blood
   status: implemented
   harness_support: {}
   harness_independent: true
@@ -6043,6 +6228,7 @@ capabilities:
   evidence_refs:
   - verify/tla/ReportAtMostOnce.tla
   - src/report_tests.blood
+  - verify/lean/BTK/Report.lean#at_most_once
   status: implemented
   harness_support: {}
   harness_independent: true
@@ -6207,3 +6393,16 @@ capabilities:
       mechanism: SDK hooks PreToolUse callback (HookMatcher)
       confidence: verified
       source: https://code.claude.com/docs/en/agent-sdk/hooks.md
+- id: verify.adapter_install_idempotent
+  layer: verify
+  promise: 'Lean+TLA+: repeated install/uninstall preserves user hook entries, is idempotent and leaves at most one BTK entry per managed event.'
+  evidence:
+  - lean
+  - tla
+  evidence_refs:
+  - verify/lean/BTK/Adapters.lean#init_idempotent
+  - verify/lean/BTK/Adapters.lean#uninstall_init_clean
+  - verify/tla/AdapterInstallUninstall.tla
+  - src/adapters_tests.blood
+  status: implemented
+  harness_independent: true

@@ -22,6 +22,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `exec.recall` | exec | ● | ● | ● | ● | ● | ● | ● | ● |
 | `exec.bypass` | exec | ● | ● | ● | ● | ● | ● | ● | ● |
 | `exec.tee` | exec | ● | ● | ● | ● | ◐ | — | ● | ● |
+| `exec.filter_packs` | exec | ● | ● | ● | ● | ● | ● | ● | ● |
 
 ### proxy
 
@@ -127,6 +128,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `verify.report_at_most_once` | verify | — | — | — | — | — | — | — | — |
 | `verify.store_concurrency` | verify | — | — | — | — | — | — | — | — |
 | `verify.replay_e2e` | verify | ● | ● | ● | ● | ● | ● | ● | ● |
+| `verify.adapter_install_idempotent` | verify | — | — | — | — | — | — | — | — |
 
 ## 2. Tier-2 harnesses × capabilities (selected layers)
 
@@ -144,6 +146,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `exec.recall` | exec | ● | — | ● | ● | ● | ● | ● | ● | ● | ● | ● | ● | ● | ◐ | ● |
 | `exec.bypass` | exec | ● | — | ● | ◐ | ◐ | ● | — | — | ● | ◐ | ● | ● | — | ● | ◐ |
 | `exec.tee` | exec | — | — | ● | — | — | — | — | — | ● | — | ● | ● | — | — | — |
+| `exec.filter_packs` | exec | ● | — | ● | ◐ | ◐ | ● | — | — | ● | ◐ | ● | ● | — | ● | ◐ |
 | `proxy.gateway.anthropic` | proxy | — | ● | ◐ | ● | ● | ● | ● | ● | ? | ? | ? | ◐ | ? | ? | ? |
 | `proxy.gateway.openai` | proxy | — | ● | ◐ | ● | ● | ● | ● | ● | ? | ? | ? | ◐ | ? | ? | ? |
 | `proxy.fail_open` | proxy | — | ● | ◐ | ● | ● | ● | ● | ● | ? | ? | ? | ◐ | ? | ? | ? |
@@ -204,6 +207,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `exec.recall` | exec | ● | ● | ● | ● | — | — | ● | — |
 | `exec.bypass` | exec | ● | ● | ● | ● | — | — | ● | — |
 | `exec.tee` | exec | — | — | — | — | — | — | — | — |
+| `exec.filter_packs` | exec | ● | ● | ● | ● | — | — | ● | — |
 | `proxy.gateway.anthropic` | proxy | — | — | — | — | — | — | — | — |
 | `proxy.gateway.openai` | proxy | — | — | — | — | — | — | — | — |
 | `proxy.fail_open` | proxy | — | — | — | — | — | — | — | — |
@@ -394,11 +398,12 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `exec.recall` | exec | Retrieve the original command/tool output from a local content-addressed store by id or path with TTL. | integration, e2e | in-progress | 27 |
 | `exec.bypass` | exec | Run one command unfiltered with `btk bypass`, still counted in the ledger. | integration, e2e | planned | 24 |
 | `exec.tee` | exec | Spill the full output to a local artifact and emit only a pointer when output exceeds the cap. | e2e | implemented | 11 |
+| `exec.filter_packs` | exec | Editable TOML filter packs extend or disable built-in shapes per kind or command prefix, layered user then project with fail-open fallback. | integration, e2e, fuzz | implemented | 24 |
 | `proxy.gateway.anthropic` | proxy | A local Anthropic Messages-compatible gateway relays /v1/messages with streaming passthrough. | integration, e2e | implemented | 22 |
 | `proxy.gateway.openai` | proxy | The same gateway speaks OpenAI Chat Completions and Responses, streaming unchanged. | integration, e2e | implemented | 22 |
 | `proxy.fail_open` | proxy | Any proxy error or timeout forwards the request unmodified to the real upstream. | e2e | implemented | 22 |
 | `proxy.cache_safe_edit` | proxy | Proxy edits happen only at provider cache-safe boundaries; cache-breaking transforms are rejected. | lean, tla, e2e | implemented | 22 |
-| `proxy.cache_align` | proxy | Stabilise the cached prefix: stable ordering, breakpoint placement and stripping of volatile content. | integration, e2e | in-progress | 22 |
+| `proxy.cache_align` | proxy | Stabilise the cached prefix: stable ordering, breakpoint placement and stripping of volatile content. | integration, e2e, lean, fuzz | implemented | 22 |
 | `proxy.tool_result_prune` | proxy | Oversized tool results are replaced by a preview + marker with an in-request retrieve tool (CCR-style). | integration, e2e, tla | implemented | 22 |
 | `proxy.history_compact` | proxy | Deterministic history dedupe/compaction at a cache-safe boundary, preserving the prefix. | integration, e2e, lean | implemented | 22 |
 | `proxy.cache_accounting` | proxy | Every request records provider cache read/write/uncached token usage. | integration, e2e | implemented | 22 |
@@ -459,6 +464,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `verify.report_at_most_once` | verify | TLA+: auto-issue reporting fires at most once per fingerprint. | tla | implemented | all |
 | `verify.store_concurrency` | verify | TLA+: concurrent session-store writes are serializable. | tla | implemented | all |
 | `verify.replay_e2e` | verify | E2E: replay captured real harness transcripts and hook payloads against every adapter. | integration, e2e | implemented | 28 |
+| `verify.adapter_install_idempotent` | verify | Lean+TLA+: repeated install/uninstall preserves user hook entries, is idempotent and leaves at most one BTK entry per managed event. | lean, tla | implemented | all |
 
 ## 6. Coverage gaps (from the YAML)
 
