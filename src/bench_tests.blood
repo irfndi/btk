@@ -21,6 +21,9 @@ test "benchmark shaping folds rate redraws but preserves misleading pytest failu
     assert shaped.contains("FAILED [ 25%]")
     assert shaped.contains("ERROR [ 50%]")
     assert !shaped.contains("a long passing case")
+    // a passing test merely named `warn` is not a diagnostic and collapses like any pass
+    let warns = "test_queue.py::test_warn_once PASSED [ 50%]\ntest_queue.py::test_ok PASSED [100%]\n"
+    assert !btk.bench.shape_output("test", warns).contains("test_warn_once")
 }
 
 test "benchmark shapes captured cargo failures without dropping diagnostics" {

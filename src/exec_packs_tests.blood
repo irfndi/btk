@@ -25,6 +25,9 @@ test "the log pack drops spinners, group markers and info chatter while errors s
     assert !shaped.contains("waiting for worker")
     assert !shaped.contains("::group::")
     assert !shaped.contains("\"/health\"")
+    // a field merely named `critical` does not make an info record a diagnostic
+    let routine = "{\"level\": \"info\", \"critical\": false, \"path\": \"/status\"}\n"
+    assert !btk.exec.shape.fail_open_with_packs(.Log, ["journalctl"], packs, routine, std.u64.MAX).contains("critical")
 }
 
 test "filter packs keep shaping bounded, idempotent and never worse" (seed: u64, mut random: std.Tape) {

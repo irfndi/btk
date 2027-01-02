@@ -83,8 +83,22 @@ fn sealed(input: str) -> bool {
 fn diagnostic(line: str) -> bool {
     let t = std.text.ascii_lower_str(line)
     t.contains("error") || t.contains("fail") || t.contains("fatal") || t.contains("panic")
-        || t.contains("exception") || t.contains("warning") || t.contains("critical")
-        || t.contains("warn") || t.contains("not found") || t.starts_with("test result:")
+        || t.contains("exception") || t.contains("warning") || t.contains("not found")
+        || t.contains("warn:") || t.contains("warn ") || t.starts_with("test result:")
+        || severity_level(t)
+}
+
+/// A structured severity field above info/debug: `"level": "warn"` (spaced or compact JSON)
+/// or logfmt `level=critical`. Value-exact so `test_warn_once` or `"critical": false` never
+/// masquerade as diagnostics.
+fn severity_level(t: str) -> bool {
+    let levels = ["warn", "crit", "critical"]
+    for i in 0..levels.len() {
+        let sev = levels[i]
+        if t.contains("\"level\": \"$sev\"") || t.contains("\"level\":\"$sev\"") { return true }
+        if t.contains("level=$sev ") || t.ends_with("level=$sev") { return true }
+    }
+    false
 }
 
 fn pack_candidate(
