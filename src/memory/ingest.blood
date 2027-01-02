@@ -265,6 +265,13 @@ fn handle_text(
     harness: str,
     mut items: Vec<Item>,
 ) {
+    // Harness-generated context envelopes are not conversation content; storing them would
+    // replay stale workspace and sandbox settings back into memory.
+    let t = text.trim()
+    if t.starts_with("<environment_context>") || t.starts_with("<skills_instructions>")
+        || t.starts_with("<user_instructions>") {
+        return
+    }
     let r = std.text.ascii_lower_str(role.trim()).clone()
     let is_user = r == "user" || r == "human"
     let is_assistant = r == "assistant" || r == "model" || r == "gemini" || r == "ai" || r == "agent"
@@ -436,6 +443,179 @@ fn handle_content(
     }
 }
 
+/// Join a JSON string array (e.g. a shell argv) into one command line.
+fn join_command_args(cursor: std.json.Cursor) -> str {
+    let out = std.bytes.Bytes.new()
+    let arr = cursor
+    loop (i: u64 = 0) {
+        if i >= 64u64 {
+            break
+        }
+        let nxt = arr.next_elem() catch { _ => break }
+        match nxt {
+            .Some(elem) => match cursor_kind(elem) {
+                .Some(std.json.Kind.Str) => {
+                    let s = elem.as_str() catch { _ => continue(i + 1u64) }
+                    if !out.is_empty() {
+                        out.push_byte(32u8)
+                    }
+                    out.push_str(s)
+                },
+                _ => (),
+            },
+            .None => break,
+        }
+        continue(i + 1u64)
+    }
+    try { out.to_str()? } catch { _ => "".clone() }
+}
+
+/// Emit the shell command inside a Codex `function_call` arguments JSON string
+/// (`{"cmd": "..."}`, `{"command": "..."}` or `{"command": ["bash", "-lc", "..."]}`).
+fn emit_function_args(mut items: Vec<Item>, ts: i64, tool: str, args: str, session: str, harness: str) {
+    let trimmed = args.trim()
+    if trimmed.is_empty() {
+        return
+    }
+    let bytes: [u8] = trimmed
+    let c = std.json.Cursor.new(bytes)
+    match cursor_kind(c) {
+        .Some(std.json.Kind.Object) => (),
+        _ => {
+            emit_command(mut items, ts, tool, trimmed, session, harness)
+            return
+        },
+    }
+    let emitted = false
+    match c_str(c, "cmd") {
+        .Some(cmd) => {
+            emit_command(mut items, ts, tool.clone(), cmd, session, harness)
+            emitted = true
+        },
+        .None => (),
+    }
+    if !emitted {
+        match c_str(c, "command") {
+            .Some(cmd) => {
+                emit_command(mut items, ts, tool.clone(), cmd, session, harness)
+                emitted = true
+            },
+            .None => (),
+        }
+    }
+    if !emitted {
+        match c_field(c, "command") {
+            .Some(arr) => match cursor_kind(arr) {
+                .Some(std.json.Kind.Array) => {
+                    let joined = join_command_args(arr)
+                    if !joined.is_empty() {
+                        emit_command(mut items, ts, tool.clone(), joined, session, harness)
+                    }
+                },
+                _ => (),
+            },
+            .None => (),
+        }
+    }
+    for key in ["file_path", "path", "filePath", "filename", "workdir"] {
+        match c_str(c, key) {
+            .Some(fp) => {
+                if fp.contains("/") {
+                    push_item(mut items, ts, "observation", fp, "path", session, harness)
+                }
+            },
+            .None => (),
+        }
+    }
+}
+
+/// Keyword matching alone misses failures like `No such file or directory`; Codex output
+/// carries the exit status either as `Process exited with code N` (plain text) or as
+/// `"exit_code": N` in the JSON envelope's metadata.
+fn output_failed(raw: str) -> bool {
+    if looks_error(raw) {
+        return true
+    }
+    if raw.contains("Process exited with code") && !raw.contains("Process exited with code 0") {
+        return true
+    }
+    raw.contains("\"exit_code\"") && !raw.contains("\"exit_code\": 0") && !raw.contains("\"exit_code\":0")
+}
+
+/// A Codex `function_call_output` is either plain text or a JSON envelope
+/// (`{"output": "...", "metadata": {...}}`); unwrap the envelope when present.
+fn unwrap_output_text(raw: str) -> str {
+    let trimmed = raw.trim()
+    if !trimmed.starts_with("{") {
+        return trimmed.clone()
+    }
+    let bytes: [u8] = trimmed
+    let c = std.json.Cursor.new(bytes)
+    match cursor_kind(c) {
+        .Some(std.json.Kind.Object) => (),
+        _ => return trimmed.clone(),
+    }
+    match c_str(c, "output") {
+        .Some(inner) => inner.clone(),
+        .None => trimmed.clone(),
+    }
+}
+
+/// Unwrap one Codex rollout `payload` object (0.180.0 `response_item` envelopes):
+/// supported message and shell-call records are ingested, every other event is ignored.
+fn handle_rollout_payload(
+    payload: std.json.Cursor,
+    ts: i64,
+    session: str,
+    harness: str,
+    mut items: Vec<Item>,
+) {
+    let ptype = match c_str(payload, "type") {
+        .Some(t) => t.trim().clone(),
+        .None => "".clone(),
+    }
+    if ptype == "message" {
+        let role = match c_str(payload, "role") {
+            .Some(r) => r.trim().clone(),
+            .None => "".clone(),
+        }
+        match c_field(payload, "content") {
+            .Some(cc) => handle_content(cc, ts, role, session, harness, mut items),
+            .None => (),
+        }
+        return
+    }
+    if ptype == "function_call" {
+        let tool = match c_str(payload, "name") {
+            .Some(n) => n.clone(),
+            .None => "tool".clone(),
+        }
+        match c_str(payload, "arguments") {
+            .Some(args) => emit_function_args(mut items, ts, tool, args, session, harness),
+            .None => (),
+        }
+        return
+    }
+    if ptype == "function_call_output" {
+        match c_str(payload, "output") {
+            .Some(out) => {
+                let failed = output_failed(out)
+                let text = unwrap_output_text(out)
+                if text.is_empty() {
+                    return
+                }
+                if failed {
+                    push_item(mut items, ts, "observation", text, "error", session, harness)
+                } else {
+                    emit_paths(mut items, text, ts, session, harness)
+                }
+            },
+            .None => (),
+        }
+        return
+    }
+}
+
 /// Parse one JSONL line into durable items. Returns false when the line is not valid JSON.
 pub fn parse_jsonl_line(
     line: str,
@@ -500,6 +680,13 @@ pub fn parse_jsonl_line(
         .Some(cmd) => emit_command(mut items, ts, top_type, cmd, session, harness),
         .None => (),
     }
+    match c_field(c, "payload") {
+        .Some(payload) => match cursor_kind(payload) {
+            .Some(std.json.Kind.Object) => handle_rollout_payload(payload, ts, session, harness, mut items),
+            _ => (),
+        },
+        .None => (),
+    }
     true
 }
 
@@ -525,6 +712,13 @@ pub fn parse_jsonl_text(
     (lines, malformed)
 }
 
+/// Codex rollout filenames are `rollout-<timestamp>-<uuid>`; only the basename may carry that
+/// prefix, so a parent directory named e.g. `rollout-notes` never misclassifies another harness.
+fn is_rollout_name(path: str) -> bool {
+    let stem = std.text.ascii_lower_str(file_stem(path)).clone()
+    stem.starts_with("rollout-")
+}
+
 pub fn infer_harness(path: str) -> str {
     let l = std.text.ascii_lower_str(path).clone()
     if l.contains("opencode") {
@@ -537,7 +731,7 @@ pub fn infer_harness(path: str) -> str {
         "crush".clone()
     } else if l.contains("cline") {
         "cline".clone()
-    } else if l.contains("codex") {
+    } else if l.contains("codex") || is_rollout_name(path) {
         "codex".clone()
     } else if l.contains("gemini") {
         "gemini-cli".clone()
@@ -946,6 +1140,26 @@ fn known_harnesses() -> Vec<str> {
     v
 }
 
+/// Codex rollout files are `rollout-<timestamp>-<session-uuid>.jsonl`; use the session UUID
+/// (not the whole stem) as the session so `context --session <codex-id>` finds the records.
+fn codex_session_from_file(path: str) -> str {
+    let stem = file_stem(path)
+    let bytes: [u8] = stem
+    if stem.starts_with("rollout-") && bytes.len > 44u64 {
+        let start = bytes.len - 36u64
+        let dashes = 0u64
+        for i in start..bytes.len {
+            if bytes[i] == 45u8 {
+                dashes += 1u64
+            }
+        }
+        if bytes[start - 1u64] == 45u8 && dashes == 4u64 {
+            return stem[start..bytes.len].clone()
+        }
+    }
+    stem.clone()
+}
+
 fn collect_items_from_files(
     files: Vec<str>,
     harness_opt: Option<str>,
@@ -958,7 +1172,7 @@ fn collect_items_from_files(
             .Some(h) => h.clone(),
             .None => infer_harness(f),
         }
-        let session = file_stem(f)
+        let session = if harness == "codex" { codex_session_from_file(f) } else { file_stem(f) }
         if is_sqlite_path(f) {
             ingest_sqlite_file(f, harness, session, mut items, mut stats)
         } else {

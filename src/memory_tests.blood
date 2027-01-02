@@ -296,6 +296,94 @@ test "memory e2e: ingest, search, context budget, export, prune and fail-open" {
     }
 }
 
+test "codex rollout payload unwraps messages, shell calls and outputs" {
+    let line_call = r#"{"timestamp":"2027-01-02T01:27:24.000Z","type":"response_item","payload":{"type":"function_call","status":"completed","name":"exec_command","arguments":"{\"cmd\": \"git status --short\", \"workdir\": \"/home/user/project\"}","call_id":"call_1"}}"#
+    let line_out = r#"{"timestamp":"2027-01-02T01:27:24.500Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_1","output":"{\"output\": \"Error: failed to read src/main.blood\", \"metadata\": {\"exit_code\": 1}}"}}"#
+    let line_argv = r#"{"timestamp":"2027-01-02T01:27:25.000Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\": [\"bash\", \"-lc\", \"git diff --stat\"]}","call_id":"call_2"}}"#
+    let line_msg = r#"{"timestamp":"2027-01-02T01:27:26.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"We decided to keep rollout ingest harness-agnostic."}]}}"#
+    let line_fail = r#"{"timestamp":"2027-01-02T01:27:26.500Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_3","output":"Chunk ID: abc\nWall time: 0.01 seconds\nProcess exited with code 1\nOutput:\nbash: missing.txt: No such file or directory"}}"#
+    let line_event = r#"{"timestamp":"2027-01-02T01:27:27.000Z","type":"event_msg","payload":{"type":"token_count","info":{}}}"#
+    let text = "$line_call\n$line_out\n$line_argv\n$line_msg\n$line_fail\n$line_event\n"
+    let items = Vec.new()
+    let (lines, malformed) = btk.memory.parse_jsonl_text(text, "codex", "sess", mut items)
+    assert lines == 6u64
+    assert malformed == 0u64
+    let joined = std.bytes.Bytes.new()
+    for i in 0..items.len() {
+        joined.push_str(items[i].text)
+        joined.push_str("\n")
+        joined.push_str(items[i].kind)
+        joined.push_str("\n")
+        joined.push_str(items[i].tags)
+        joined.push_str("\n")
+    }
+    let all = try { joined.to_str()? } catch { _ => "".clone() }
+    let fail_is_error = false
+    for i in 0..items.len() {
+        if items[i].text.contains("No such file or directory") && items[i].tags == "error" {
+            fail_is_error = true
+        }
+    }
+    assert all.contains("exec_command: git status --short")
+    assert all.contains("shell: git diff --stat") || all.contains("bash -lc git diff --stat")
+    assert all.contains("Error: failed to read src/main.blood")
+    assert all.contains("decision")
+    assert all.contains("We decided to keep rollout ingest harness-agnostic")
+    assert all.contains("/home/user/project")
+    assert fail_is_error
+    assert btk.memory.infer_harness("rollout-2027-01-02T01-27-22-01a2d402-2f2e-7411-9796-02b86e01f71e.jsonl") == "codex"
+    assert btk.memory.infer_harness("notes.jsonl") == "generic"
+    assert btk.memory.infer_harness("/home/u/.claude/projects/rollout-notes/session.jsonl") == "claude-code"
+    assert btk.memory.infer_harness("/tmp/rollout-builds/chats/gemini-chat.jsonl") == "gemini-cli"
+}
+
+test "codex rollout e2e: real redacted fixture ingests and searches" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-mem-codex")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let bin = match test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let fixture = "tests/fixtures/memory/rollout-2027-01-02T01-27-22-01a2d402-2f2e-7411-9796-02b86e01f71e.jsonl"
+    let (ic, iout, _) = run_shell("BTK_HOME=$home $bin memory ingest --path $fixture --harness codex")
+    assert ic == 0u8
+    assert iout.contains("1 file(s)")
+    assert iout.contains("24 line(s)")
+    assert iout.contains("0 malformed")
+    assert !iout.contains(" 0 item(s)")
+    assert !iout.contains(" 0 record(s)")
+
+    let (sc, sout, _) = run_shell("BTK_HOME=$home $bin memory search git --json")
+    assert sc == 0u8
+    assert sout.contains("\"query\":\"git\"")
+    assert sout.contains("git log -n 25 --stat")
+    assert sout.contains("01a2d402-2f2e-7411-9796-02b86e01f71e")
+    assert !sout.contains("environment_context")
+
+    // A rollout imported from a neutral path without --harness still keys by session UUID.
+    let copy = tmp.join("rollout-2027-01-02T01-27-22-01a2d402-2f2e-7411-9796-02b86e01f71e.jsonl")?
+    let _cp = run_shell("cp $fixture $copy")
+    let home2 = tmp.join("home2")?
+    let (ic2, _, _) = run_shell("BTK_HOME=$home2 $bin memory ingest --path $copy")
+    assert ic2 == 0u8
+    let (sc2, sout2, _) = run_shell("BTK_HOME=$home2 $bin memory search git --json")
+    assert sc2 == 0u8
+    assert sout2.contains("01a2d402-2f2e-7411-9796-02b86e01f71e")
+
+    let (lc, lout, _) = run_shell("BTK_HOME=$home $bin memory list --limit 50")
+    assert lc == 0u8
+    assert !lout.contains("sk-codexfixture123")
+    assert !lout.contains("alice@example.com")
+    assert lout.contains("[REDACTED]")
+    assert lout.contains("[email]")
+    }
+}
+
 test "checkpoint to resume round trip across invocations" {
     provide { std.sys.Host } {
     let tmp = std.r#test.TempDir.with_prefix("btk-mem-ckpt")?
