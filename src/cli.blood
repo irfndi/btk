@@ -19,7 +19,7 @@ commands:
   memory     local harness-agnostic memory store (add, search, ingest, merge, ...)
   context    assemble budgeted context; checkpoint, handoff and resume a session
   report     opt-in, redacted, deduped defect report
-  corpus     validate, generate and check the capability corpus
+  corpus     validate, coverage, generate and check the capability corpus and docs
   bench      replay the benchmark corpus and compare token savings
   hook       harness hook entry point (fail-open JSON on stdin/stdout)
   ledger     internal ledger utility (add, path)

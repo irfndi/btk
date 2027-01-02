@@ -48,6 +48,7 @@ jobs:
           ./btk corpus validate
           ./btk corpus coverage
           ./btk corpus gen --check
+          ./btk corpus docs --check
 
       - name: Smoke
         run: |

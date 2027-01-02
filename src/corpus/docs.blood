@@ -1,0 +1,61 @@
+namespace btk.corpus
+
+fn status_count(c: Corpus, status: str) -> u64 {
+    let n = 0u64
+    for cap in c.capabilities {
+        if cap.status == status {
+            n = n + 1u64
+        }
+    }
+    n
+}
+
+fn refs_cell(cap: Capability) -> str {
+    if cap.evidence_refs.len() == 0u64 {
+        return "—".clone()
+    }
+    let out = Vec.new()
+    for r in cap.evidence_refs {
+        out.push("`$r`")
+    }
+    std.text.join(out, ", ")
+}
+
+fn layer_table(c: Corpus, layer: str) -> str {
+    let lines = Vec.new()
+    lines.push("| Capability | Status | Promise | Evidence | Artefacts |")
+    lines.push("|---|---|---|---|---|")
+    for cap in c.capabilities {
+        if cap.layer == layer {
+            let evidence = std.text.join(cap.evidence, ", ")
+            lines.push("| `${cap.id}` | ${cap.status} | ${cap.promise} | $evidence | ${refs_cell(cap)} |")
+        }
+    }
+    std.text.join(lines, "\n")
+}
+
+/// Render `docs/capabilities.md` from the parsed corpus: one human table per layer, with the
+/// real evidence artefacts so a reader can trace every claim to code, tests or proofs. Pure and
+/// deterministic.
+pub fn capabilities_doc(c: Corpus) -> str {
+    let md = Vec.new()
+    md.push("# BTK capabilities (generated from corpus/capabilities.yaml)\n")
+    md.push("> Generated ${c.updated} from `corpus/capabilities.yaml` by `btk corpus docs`. Do not edit by hand.\n")
+    let total = c.capabilities.len()
+    md.push("Totals: $total capabilities — ${status_count(c, "implemented")} implemented, ${status_count(c, "in-progress")} in-progress, ${status_count(c, "planned")} planned.\n")
+    md.push("Every implemented capability must name at least one evidence artefact; `btk corpus coverage` and CI enforce it. The harness × capability matrix is in [`compatibility-matrix.md`](compatibility-matrix.md).\n")
+    for layer in c.layer_order {
+        let count = 0u64
+        for cap in c.capabilities {
+            if cap.layer == layer {
+                count = count + 1u64
+            }
+        }
+        if count > 0u64 {
+            md.push("## $layer\n")
+            md.push(layer_table(c, layer.clone()))
+            md.push("")
+        }
+    }
+    std.text.join(md, "\n")
+}

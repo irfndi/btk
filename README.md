@@ -70,7 +70,8 @@ The repository must allow GitHub Actions to create pull requests under **Setting
   env signals) and install BTK into them; `uninstall` removes only BTK's own entries.
 - **`ledger` + `gain`** record every shaping/compression event in an append-only SQLite ledger
   (`~/.local/share/btk/ledger.db`) and summarise tokens saved per command and session.
-- **`corpus`** validates the capability corpus and generates the compatibility matrix.
+- **`corpus`** validates the capability corpus, generates the compatibility matrix and
+  `docs/capabilities.md`, and gates implemented capabilities on named evidence artefacts.
 
 ### Per harness
 
@@ -86,11 +87,16 @@ The repository must allow GitHub Actions to create pull requests under **Setting
 
 | Harness | Wiring on `main` | Verified by |
 |---|---|---|
-| Claude Code | full adapter (`~/.claude/settings.json`, `CLAUDE.md`, skill) | `src/adapters_tests.blood` (init, idempotent rerun, uninstall, hooks) |
-| OpenAI Codex CLI | full adapter (`~/.codex/hooks.json`, `AGENTS.md`, skill); requires trusting BTK via `/hooks` | `src/adapters_tests.blood` |
-| Gemini CLI | full adapter (`~/.gemini/settings.json`, `GEMINI.md`, skill) | `src/adapters_tests.blood` |
-| opencode | plugin + instruction file + skill | `src/adapters_tests.blood` |
-| Grok Build, Devin Local, Cline, GitHub Copilot CLI | detection only (corpus registry; no adapter yet) | corpus registry + `adapters.registry_detect` mechanism |
+| Claude Code | hook adapter (`~/.claude/settings.json`, `CLAUDE.md`, skill): session, prompt, output and compaction events | `src/adapters_tests.blood` (init, idempotent rerun, uninstall, hooks) |
+| OpenAI Codex CLI | hook adapter (`~/.codex/hooks.json`, `AGENTS.md`, skill); requires trusting BTK via `/hooks` | `src/adapters_tests.blood` |
+| Gemini CLI | hook adapter (`~/.gemini/settings.json`, `GEMINI.md`, skill): `AfterTool`, `BeforeModel`, `AfterModel` | `src/adapters_tests.blood` |
+| opencode | V2 plugin (`~/.config/opencode/plugins/btk.ts`), `AGENTS.md`, skill | `src/adapters_tests.blood` |
+| GitHub Copilot CLI | hook adapter (`~/.copilot/hooks/btk.json`, instructions, skill) | `src/adapters_tests.blood` |
+| Qwen Code | Gemini-style hook adapter (`~/.qwen/settings.json`, `QWEN.md`, skill) | `src/adapters_tests.blood` |
+| Factory Droid, Devin Local, Auggie | hook adapter writes lifecycle hooks, instruction block and skill; no documented output-replace field, so tool-output shaping stays neutral and the block points at `btk exec --` | `src/adapters_tests.blood` |
+| Grok Build | Agents Window hooks (`~/.cursor/hooks.json`, flat camelCase), rules and skill; MCP tool-output rewrite only | `src/adapters_tests.blood` |
+| Kilo Code | TypeScript plugin (`~/.config/kilo/plugin/btk.ts`), `AGENTS.md`, skill | `src/adapters/spec.blood` (shape covered by adapter tests) |
+| Cline, Amp, goose, OpenHands, Zed, Continue, Crush, Aider, Trae | rules/skill-only fallback: instruction block tells the agent to prefer `btk exec --` and `btk memory` | `src/adapters_tests.blood` |
 | Remaining tier-2/tier-3 harnesses in the corpus | detection only; `btk init` notes "no adapter yet" | `corpus/capabilities.yaml`, `research/harnesses.md` |
 
 Live sessions were not exercised against each vendor product; the adapter tests drive the built
@@ -104,13 +110,13 @@ binary with temporary homes and realistic configs/hook payloads.
 | `btk doctor [--json]` | check version, config, ledger path and `BTK_HOME` | shipped |
 | `btk gain [--since <span\|ts>] [--harness <h>] [--json]` | tokens saved per command and per session | shipped |
 | `btk exec [--raw] [--tee <file>] [--budget <bytes>] [--kind <name>] [--recall <id>] [--timeout <ms>] -- <command...>` | run a command through transparent output shaping | shipped |
-| `btk proxy [--port <p>] [--upstream anthropic=<url>] [--upstream openai=<url>] [--budget <n>] [--profile <name>] [--status]` | loopback HTTP gateway for Anthropic/OpenAI traffic | shipped |
+| `btk proxy [--port <p>] [--upstream anthropic=<url>] [--upstream openai=<url>] [--budget <n>] [--profile <name>] [--status]` | loopback HTTP gateway for Anthropic/OpenAI traffic | shipped (loopback listener plain HTTP; HTTPS upstreams via `tls.awslc`) |
 | `btk memory <add\|search\|list\|export\|prune\|ingest\|merge>` | local harness-agnostic memory store | shipped |
 | `btk context [--budget <n>] [--harness <h>] [--session <s>] [--json]` / `context checkpoint\|handoff\|resume` | assemble budgeted context; checkpoint and resume sessions | shipped |
-| `btk init [--agent <id>]... [--all] [--dry-run] [--json]` / `btk uninstall ...` | detect installed harnesses and wire/remove BTK | shipped (4 adapters) |
+| `btk init [--agent <id>]... [--all] [--dry-run] [--json]` / `btk uninstall ...` | detect installed harnesses and wire/remove BTK | shipped (20 supported harness ids: hook, plugin and rules-only adapters) |
 | `btk hook <event> [--harness <h>]` | harness hook entry point (fail-open JSON on stdin/stdout) | shipped |
-| `btk report [--dry-run] [--json] [--yes] [--repo <owner/repo>] [--labels a,b]` | opt-in, redacted, deduped defect report | shipped (disabled by default; `--dry-run` never sends) |
-| `btk corpus validate\|coverage\|gen [--check] [--file <p>]` | validate corpus, check coverage, regenerate the compatibility matrix | shipped |
+| `btk report [--dry-run] [--json] [--yes] [--repo <owner/repo>] [--labels a,b]` | opt-in, redacted, deduped defect report filed through the GitHub API | shipped (disabled by default; `--dry-run` never sends) |
+| `btk corpus validate\|coverage\|gen\|docs [--check] [--file <p>]` | validate corpus, check coverage (implemented capabilities need named evidence artefacts), regenerate the compatibility matrix and `docs/capabilities.md` | shipped |
 | `btk ledger add\|path` | internal utility used by tests and layers | shipped |
 
 `btk help` prints the same surface. Exit codes: `0` success, `1` reported problem, `2` usage error.
@@ -154,26 +160,29 @@ Skill: `<harness skill path>`
 | Ledger and gain reporting | `src/ledger_tests.blood` (conservation property, real-binary integration, corrupt-ledger recovery) |
 | Exec shaping | `src/exec_tests.blood` (budget, idempotence, random bytes, classification properties) and `src/exec_e2e_tests.blood` (recorded fixtures through the built binary) |
 | Proxy cache safety and streaming | `src/proxy_tests.blood` (cache boundary, valid JSON, dedupe/prune markers, profiles) and `src/proxy_e2e_tests.blood` (SSE streaming, pass-through, suffix-only edits) |
-| Reporting | `src/report_tests.blood` (dry-run, redaction, dedupe, opt-in guard, rate limit) |
+| Reporting | `src/report_tests.blood` (local GitHub API stub: exact request shape, secret/home/email redaction, fingerprint dedupe, daily cap, opt-in gate, dry run) |
 | Memory and context | `src/memory_tests.blood` (merge laws, random ingest, redaction, budget cap, ingest/search/export/prune e2e, checkpoint/resume, cross-store merge) |
-| Adapters, init, hooks | `src/adapters_tests.blood` (claude-code, codex, gemini-cli, opencode init/idempotency/uninstall; hook rewriting; fail-open on garbage payloads; lifecycle memory injection) |
-| Corpus | `src/corpus_tests.blood` (validation, coverage, deterministic matrix, malformed-corpus reporting) |
+| Adapters, init, hooks | `src/adapters_tests.blood` (claude-code, codex, gemini-cli, opencode init/idempotency/uninstall; landscape adapter shapes; hook rewriting; fail-open on garbage payloads; lifecycle memory injection) |
+| Corpus | `src/corpus_tests.blood` (validation, coverage gate on evidence artefacts, deterministic matrix and `docs/capabilities.md`, malformed-corpus reporting) |
+| Replay corpus | `src/replay_e2e_tests.blood` (recorded hook payloads under `tests/fixtures/replay/` through `btk hook`, command output fixtures through `btk exec` and `--recall`) |
 | Formal invariants | `verify/lean` (accounting conservation, shaping budget/exit/subseq, cache prefix, memory merge; CI rejects `sorryAx`) and `verify/tla` (ledger crash recovery, proxy cache state machine, report at-most-once, concurrent store writers), run by `.github/workflows/verify.yml` |
 | Installer and release assets | `scripts/smoke-install.sh` (fake release in a temp HOME: `version`, `doctor`, `gain --json`, `init` corpus lookup, checksum-mismatch fail-closed, source fallback) and `.github/workflows/release.yml` (native builds, static check on Linux, SHA256SUMS verification, assembled-release smoke test) |
 
-Not yet proven: the four non-wired tier-1 adapters, Windows, and live end-to-end sessions inside
-each vendor harness.
+Not yet proven: live HTTPS calls to real model providers, live end-to-end sessions inside each
+vendor harness, Windows, and the still-planned parts of the corpus (PreToolUse command rewrites,
+MCP registration, proxy base-URL wiring, `btk doctor` live hook verification, ledger export).
 
 ## Caveats
 
 - **Blood is pre-alpha** (`0.0.30`, pinned). Language and package APIs can change; upgrade with
   `blood rewrite --to X.Y.Z` and expect churn in packages such as `http`.
 - **Unaudited crypto and TLS.** Blood's `std.crypto` (including SHA-256, used for fingerprints,
-  dedupe keys and checksums) is unaudited and is not a security boundary. The proxy binds loopback
-  only and its local listener is plain HTTP; upstreams support HTTPS through `tls.awslc` (FFI), which
-  is also early and unaudited.
-- **Harness support is uneven.** Only Claude Code, Codex CLI, Gemini CLI and opencode have
-  adapters and tests on `main`; the rest of the corpus is detection-only.
+  dedupe keys and checksums) is unaudited and is not a security boundary. The proxy listener is
+  plain HTTP on loopback; HTTPS upstreams use `tls.awslc` (FFI), which is early and unaudited and
+  is covered by loopback e2e tests against plain stubs rather than against live providers.
+- **Harness support is uneven.** Twenty harness ids have an adapter: eleven hook/plugin adapters
+  and nine rules/skill-only fallbacks. The rest of the corpus is detection-only, and the corpus
+  records the confidence of every per-harness mechanism claim.
 - **Cross-compilation needs a host linker.** Release builds therefore run natively on matching
   runners (`ubuntu-24.04`, `ubuntu-24.04-arm`, `macos-15`, `macos-15-intel`); Linux binaries are
   static musl (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`), macOS binaries are
@@ -197,6 +206,8 @@ Linux for dynamic builds.
 - [docs/architecture.md](docs/architecture.md) — layer contract, command surface, ledger schema,
   config, invariants, how to add a layer
 - [corpus/capabilities.yaml](corpus/capabilities.yaml) — capability corpus (source of truth)
+- [docs/capabilities.md](docs/capabilities.md) — generated capability tables per layer with
+  status, evidence types and real evidence artefacts
 - [corpus/compatibility-matrix.md](corpus/compatibility-matrix.md) — generated harness × capability
   matrix
 - [skills/btk/SKILL.md](skills/btk/SKILL.md) — agent skill

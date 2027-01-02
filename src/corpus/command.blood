@@ -2,7 +2,7 @@ namespace btk.corpus
 
 fn usage() -> btk.cli.Reply {
     btk.cli.Reply {
-        text: "usage: btk corpus <validate|gen|coverage> [--file <path>] [--check] [--stdout]\n",
+        text: "usage: btk corpus <validate|gen|docs|coverage> [--file <path>] [--check] [--stdout]\n",
         code: 2u8,
     }
 }
@@ -40,6 +40,14 @@ fn matrix_path(corpus_file: str) -> str {
     match dir {
         .Some(d) => std.path.join(d, "compatibility-matrix.md"),
         .None => "compatibility-matrix.md".clone(),
+    }
+}
+
+fn docs_path(corpus_file: str) -> str {
+    let dir: Option<str> = try std.path.parent(corpus_file)
+    match dir {
+        .Some(d) => std.path.normalize(std.path.join(d, "../docs/capabilities.md")),
+        .None => "docs/capabilities.md".clone(),
     }
 }
 
@@ -138,6 +146,44 @@ pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sy
             match wrote {
                 .Ok(_) => btk.cli.Reply { text: "wrote $out_path\n", code: 0u8 },
                 .Err(e) => btk.cli.Reply { text: "corpus: cannot write $out_path: $e\n", code: 1u8 },
+            }
+        },
+        "docs" => {
+            let corpus = match read_corpus(path) {
+                .Ok(c) => c,
+                .Err(msg) => return btk.cli.Reply { text: "corpus: $msg\n", code: 1u8 },
+            }
+            let errors = validate(corpus)
+            if errors.len() > 0u64 {
+                return reply_errors("corpus: ", errors)
+            }
+            let rendered_docs = capabilities_doc(corpus)
+            let rendered_matrix = matrix(corpus)
+            if has_flag(rest, "--stdout") {
+                return btk.cli.Reply { text: rendered_docs, code: 0u8 }
+            }
+            let out_docs = docs_path(path)
+            let out_matrix = matrix_path(path)
+            if has_flag(rest, "--check") {
+                let existing_docs = std.sys.Fs.read_text(out_docs) catch { _ => "".clone() }
+                let existing_matrix = std.sys.Fs.read_text(out_matrix) catch { _ => "".clone() }
+                if existing_docs == rendered_docs && existing_matrix == rendered_matrix {
+                    return btk.cli.Reply { text: "corpus: generated docs are up to date\n", code: 0u8 }
+                }
+                return btk.cli.Reply {
+                    text: "corpus: generated docs are stale; run `btk corpus docs`\n",
+                    code: 1u8,
+                }
+            }
+            let wrote_docs: Result<(), std.sys.IoError> = try { std.sys.Fs.write_atomic(out_docs, rendered_docs)? }
+            match wrote_docs {
+                .Ok(_) => (),
+                .Err(e) => return btk.cli.Reply { text: "corpus: cannot write $out_docs: $e\n", code: 1u8 },
+            }
+            let wrote_matrix: Result<(), std.sys.IoError> = try { std.sys.Fs.write_atomic(out_matrix, rendered_matrix)? }
+            match wrote_matrix {
+                .Ok(_) => btk.cli.Reply { text: "wrote $out_docs and $out_matrix\n", code: 0u8 },
+                .Err(e) => btk.cli.Reply { text: "corpus: cannot write $out_matrix: $e\n", code: 1u8 },
             }
         },
         other => btk.cli.Reply { text: "btk corpus: unknown subcommand '$other'\n", code: 2u8 },
