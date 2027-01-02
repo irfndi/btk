@@ -16,36 +16,38 @@ SPECS=(
   LedgerCrashRecovery
   ReportAtMostOnce
   StoreConcurrency
+  AdapterInstallUninstall
 )
 
-for spec in "${SPECS[@]}"; do
-  echo "=== $spec"
-  out="$("$BIN" "$DIR/$spec.tla" --cfg "$DIR/$spec.cfg" 2>&1)" || {
-    echo "$out" >&2
-    echo "FAIL: $spec invariant violation (or error)" >&2
-    exit 1
-  }
-  echo "$out"
-  echo "$out" | grep -q "No error has been found." || {
-    echo "FAIL: $spec did not report a clean proof" >&2
-    exit 1
-  }
-done
+check() {
+  local spec="$1" expected="$2" out
+  shift 2
+  out="$("$BIN" "$DIR/$spec.tla" --cfg "$DIR/$spec.cfg" -json "$@")" || true
+  python3 -c '
+import json
+import sys
 
-# Negative checks: each module has a deliberately-too-strong invariant that the
-# checker must find violated. This proves the model actually explores states and
-# the safety invariants above are not vacuously true.
+spec, expected = sys.argv[1:]
+raw = sys.stdin.read()
+try:
+    result = json.loads(raw)
+    status = result["status"]
+    distinct = result["distinct"]
+    generated = result["generated"]
+    if (status != expected or type(distinct) is not int or distinct <= 0
+            or type(generated) is not int
+            or (expected == "invariant" and result.get("name") != "SanityViolated")):
+        raise ValueError("unexpected model-check result")
+except (ValueError, TypeError, KeyError) as exc:
+    sys.exit(f"FAIL: {spec} (expected {expected}): {exc}\n{raw}")
+label = status if expected == "ok" else f"{status} ({result['"'"'name'"'"']})"
+print(f"{spec}: {label}, distinct={distinct}, generated={generated}")
+' "$spec" "$expected" <<< "$out"
+}
+
 for spec in "${SPECS[@]}"; do
-  echo "=== $spec negative check"
-  set +e
-  out="$("$BIN" "$DIR/$spec.tla" --cfg "$DIR/$spec.cfg" --invariant SanityViolated 2>&1)"
-  code=$?
-  set -e
-  echo "$out"
-  if [ "$code" -ne 12 ]; then
-    echo "FAIL: $spec expected exit 12 from SanityViolated, got $code" >&2
-    exit 1
-  fi
+  check "$spec" ok
+  check "$spec" invariant --invariant SanityViolated
 done
 
 echo "All TLA+ modules checked."

@@ -1,0 +1,217 @@
+namespace btk.tests
+
+const FUZZ_STEPS: u64 = 32u64
+
+fn fuzz_control_text(text: str, copies: u64) -> str {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_byte(0u8)
+    bytes.push_byte(27u8)
+    bytes.push_str("[31m")
+    for _i in 0..copies {
+        bytes.push_str(text)
+        bytes.push_str(" é\r\n")
+    }
+    bytes.push_byte(27u8)
+    bytes.push_str("[")
+    bytes.to_str() ?? ""
+}
+
+test "fuzz exec: byte budgets on empty, control-heavy and large output" (seed: u64, mut random: std.Tape) {
+    for i in 0..FUZZ_STEPS {
+        let text = match i % 4u64 {
+            0u64 => "".clone(),
+            1u64 => fuzz_control_text(random.utf8(64u64), 4u64),
+            2u64 => fuzz_control_text(random.utf8(256u64), 2u64),
+            _ => random.utf8(512u64),
+        }
+        let budget = match (i / 4u64) % 5u64 {
+            0u64 => 0u64,
+            1u64 => 1u64,
+            2u64 => 18446744073709551615u64,
+            3u64 => 18446744073709551614u64,
+            _ => random.uint_span(2u64, 4096u64),
+        }
+        let kind = draw_kind(mut random)
+        let shaped = btk.exec.shape.shape(kind, text, budget)
+        let safe = btk.exec.shape.fail_open(kind, text, budget)
+        assert shaped.len() <= budget
+        assert safe.len() <= text.len()
+        assert safe == text || safe == shaped
+        let decoded = std.bytes.of_str(shaped).to_str()?
+        assert decoded == shaped
+        if text.is_empty() || budget == 0u64 {
+            assert shaped.is_empty()
+        }
+    }
+    let large = fuzz_control_text("discard repeated noisy output from the child", 384u64)
+    assert large.len() > btk.exec.DEFAULT_BUDGET
+    assert btk.exec.shape.shape(.Generic, large, 1u64).len() <= 1u64
+}
+
+test "fuzz proxy: growing cache prefix and malformed requests" (seed: u64, mut random: std.Tape) {
+    let initial = "{\"model\":\"m\",\"messages\":[{\"role\":\"system\",\"content\":\"cache\"},"
+    let prefix = initial.clone()
+    for i in 0..FUZZ_STEPS {
+        if i % 8u64 == 0u64 { prefix = initial.clone() }
+        let noise = random.utf8(96u64)
+        let tool_text = std.json.encode("$noise abcdefghijklmnopqrstuvwxyz 0123456789 abcdefghijklmnopqrstuvwxyz 0123456789 abcdefghijklmnopqrstuvwxyz")
+        let message = "{\"role\":\"tool\",\"tool_call_id\":\"id$i\",\"content\":$tool_text}"
+        let body = "$prefix$message]}"
+        let cfg = btk.proxy.editor.EditConfig {
+            prune: false,
+            dedupe: false,
+            max_tool_result_bytes: random.uint_span(8u64, 32u64),
+            trim_head_bytes: 4u64,
+            trim_tail_bytes: 4u64,
+        }
+        let result = btk.proxy.editor.edit_request(body, "openai", cfg)
+        assert result.parsed && result.edited
+        assert result.boundary == prefix.len()
+        assert result.output.starts_with(prefix)
+        assert btk.proxy.json.parse(result.output).is_some()
+        let malformed = match i % 3u64 {
+            0u64 => "".clone(),
+            1u64 => body[0u64..body.len() - 1u64].clone(),
+            _ => "!$noise",
+        }
+        let bypass = btk.proxy.editor.edit_request(malformed, "openai", cfg)
+        assert !bypass.edited && bypass.output == malformed
+        if i % 3u64 != 2u64 { assert !bypass.parsed }
+        prefix.push(message)
+        prefix.push(",")
+    }
+}
+
+test "fuzz memory: malformed JSONL, sealed records and growing merges" (seed: u64, mut random: std.Tape) {
+    provide { std.sys.Host } {
+        let merged: Vec<btk.memory.Record> = Vec.new()
+        for i in 0..FUZZ_STEPS {
+            let slot = random.pick(5u64)
+            let secret = "sk-fake-case-$slot"
+            let encoded = std.json.encode("demo $slot token=$secret")
+            let valid = "{\"command\":$encoded}"
+            let bad = valid[0u64..valid.len() - 1u64]
+            let items: Vec<btk.memory.Item> = Vec.new()
+            let (lines, malformed) = btk.memory.parse_jsonl_text("\n$bad\n$valid\n", "claude-code", "fuzz", mut items)
+            assert lines == 2u64 && malformed == 1u64
+            assert items.len() == 1u64
+            assert items[0u64].text.contains(secret)
+            let item = items[0u64]
+            let r = btk.memory.sealed(random.pick(4u64).to_i64(), item.kind, item.text, item.tags, item.harness, item.session, 0i64)
+            let conflict = btk.memory.build(random.pick(4u64).to_i64(), r.kind, r.text, r.tags, r.source_harness, "other", 0i64)
+            assert r.text.contains("[REDACTED]") && !r.text.contains(secret)
+            assert r.fingerprint == conflict.fingerprint
+            let a: Vec<btk.memory.Record> = [r]
+            let b: Vec<btk.memory.Record> = [conflict]
+            let joined = btk.memory.merge_records(merged, a)
+            assert joined == btk.memory.merge_records(a, merged)
+            let next = btk.memory.merge_records(joined, b)
+            assert next == btk.memory.merge_records(merged, btk.memory.merge_records(a, b))
+            assert next == btk.memory.merge_records(next, next)
+            assert next.len() <= i + 1u64
+            merged = next
+        }
+    }
+}
+
+test "fuzz report: redacted payloads, normalized retries and daily claims" (seed: u64, mut random: std.Tape) {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-fuzz-report")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = tmp.join("report.db")?
+        let accepted: Vec<str> = Vec.new()
+        let today = 0u64
+        let positive_cap = random.uint_span(1u64, 3u64)
+        for i in 0..FUZZ_STEPS {
+            let day = i / 8u64
+            if i % 8u64 == 0u64 { today = 0u64 }
+            let now = day.to_i64() * 86400i64 + i.to_i64()
+            let cap = if day == 0u64 { 0u64 } else { positive_cap }
+            let slot = if i % 8u64 < 5u64 { i } else { random.uint_span(8u64, 12u64) }
+            let secret = "sk-fake-report-${random.pick(1000000u64)}"
+            let raw = "failure $slot token=$secret path=/home/fuzzer/project"
+            let cleaned = btk.core.redact.text_with(raw, "/home/fuzzer")
+            assert cleaned.contains("[REDACTED]") && !cleaned.contains(secret)
+            assert !cleaned.contains("/home/fuzzer")
+            assert btk.core.redact.text_with(cleaned, "/home/fuzzer") == cleaned
+            let f = btk.report.failure.Failure {
+                harness: "claude-code".clone(), route: "test".clone(), kind: "hook.error".clone(),
+                ts: now, excerpt: cleaned,
+            }
+            let retry = btk.report.failure.Failure {
+                harness: "claude-code ".clone(), route: "test\r\n".clone(), kind: "hook.error".clone(),
+                ts: now + 1i64, excerpt: "${f.excerpt}  \r\n\r\n",
+            }
+            let fp = btk.report.failure.fingerprint(f)
+            assert fp == btk.report.failure.fingerprint(retry)
+            let payload = btk.report.render.payload(f, fp, "0.0.1", Vec.new(), "/home/fuzzer")
+            assert !payload.title.contains(secret) && !payload.body.contains(secret)
+            let start = btk.report.ledger.day_start(now)
+            assert start == day.to_i64() * 86400i64
+            let count = btk.report.ledger.count_since(path, start)
+            let seen = btk.report.ledger.state_of(path, fp).is_some()
+            assert count == today && seen == accepted.contains(fp)
+            if seen {
+                let retry_claim = btk.report.ledger.claim(path, fp, now, "example/btk")
+                assert retry_claim == .Ok(false)
+            } else if count < cap {
+                let claim = btk.report.ledger.claim(path, fp, now, "example/btk")
+                assert claim == .Ok(true)
+                if random.bool() {
+                    btk.report.ledger.mark_sent(path, fp, "")
+                }
+                accepted.push(fp)
+                today += 1u64
+            }
+            assert btk.report.ledger.count_since(path, start) == today
+            assert today <= cap
+        }
+    }
+}
+
+fn fuzz_event_entries(config: str, event: str) -> Vec<std.json.Value> {
+    let Some(root) = btk.adapters.parse_text(config).ok() else { return Vec.new() }
+    let Some(hooks) = btk.adapters.get(root, "hooks") else { return Vec.new() }
+    let Some(entries) = btk.adapters.get(hooks, event) else { return Vec.new() }
+    btk.adapters.as_list(entries)
+}
+
+test "fuzz adapters: repeated hook rewrites preserve user order" (seed: u64, mut random: std.Tape) {
+    let event = "PostToolUse"
+    let spec = btk.adapters.AdapterSpec {
+        id: "claude-code".clone(), settings: "".clone(), instruction: "".clone(),
+        skill: "".clone(), plugin: "".clone(), style: .ClaudeLike,
+        events: [event.clone()], trust_note: "".clone(),
+    }
+    for i in 0..FUZZ_STEPS {
+        let first = std.json.encode("first ${random.utf8(24u64)}")
+        let second = std.json.encode("second ${random.utf8(24u64)}")
+        let users = "{\"command\":$first},{\"command\":$second}"
+        let old = ",{\"command\":\"btk hook PostToolUse --harness claude-code\"}"
+        let entries = if i % 4u64 == 0u64 { "" } else { users }
+        let clean = if entries.is_empty() { "".clone() } else { "{\"hooks\":{\"PostToolUse\":[$entries]}}" }
+        let cfg = if !entries.is_empty() && random.bool() {
+            "{\"hooks\":{\"PostToolUse\":[$entries$old$old]}}"
+        } else {
+            clean.clone()
+        }
+        let expected = fuzz_event_entries(clean, event)
+        let .Ok(installed) = btk.adapters.patch_hooks_text(cfg, spec) else { assert false; return }
+        assert btk.adapters.patch_hooks_text(installed, spec) == .Ok(installed.clone())
+        let actual = fuzz_event_entries(installed, event)
+        assert actual.len() == expected.len() + 1u64
+        for j in 0..expected.len() {
+            assert std.json.Value.encode(actual[j]) == std.json.Value.encode(expected[j])
+        }
+        let .Ok(removed) = btk.adapters.unpatch_hooks_text(installed, spec) else { assert false; return }
+        assert btk.adapters.unpatch_hooks_text(removed, spec) == .Ok(removed.clone())
+        let kept = fuzz_event_entries(removed, event)
+        assert kept.len() == expected.len()
+        for j in 0..expected.len() {
+            assert std.json.Value.encode(kept[j]) == std.json.Value.encode(expected[j])
+        }
+        let invalid = "!$first"
+        assert btk.adapters.patch_hooks_text(invalid, spec).is_err()
+        assert btk.adapters.unpatch_hooks_text(invalid, spec).is_err()
+    }
+}
