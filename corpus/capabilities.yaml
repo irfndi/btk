@@ -4313,7 +4313,7 @@ capabilities:
   promise: Adapter for Grok Build (Cursor) covering both .cursor and .grok hook surfaces and legacy cursor-agent.
   evidence:
   - e2e
-  status: planned
+  status: implemented
   harness_support:
     grok-build:
       support: full
@@ -4325,7 +4325,7 @@ capabilities:
   promise: Adapter for Devin Local/Desktop with legacy Windsurf/Cascade path detection and migration.
   evidence:
   - e2e
-  status: planned
+  status: implemented
   harness_support:
     devin-local:
       support: full
@@ -4337,7 +4337,7 @@ capabilities:
   promise: 'Adapter for Cline CLI/SDK: file hooks and TS plugin hooks, OpenAI-compatible base URL, rules, MCP, task history.'
   evidence:
   - e2e
-  status: planned
+  status: in-progress
   harness_support:
     cline:
       support: full
@@ -4349,7 +4349,7 @@ capabilities:
   promise: Adapter for GitHub Copilot CLI and VS Code Copilot Chat hooks (including .claude cross-tool hooks).
   evidence:
   - e2e
-  status: planned
+  status: implemented
   harness_support:
     copilot-cli:
       support: full
@@ -4366,7 +4366,7 @@ capabilities:
   promise: 'Adapter for Factory Droid: hooks.json, customModels baseUrl, AGENTS.md, MCP, sessions.'
   evidence:
   - e2e
-  status: planned
+  status: implemented
   harness_support:
     factory-droid:
       support: full
@@ -4422,7 +4422,7 @@ capabilities:
   evidence:
   - integration
   - e2e
-  status: in-progress
+  status: implemented
   harness_support:
     devin-local:
       support: partial
@@ -4612,13 +4612,13 @@ capabilities:
       source: https://docs.github.com/en/copilot/reference/hooks-reference
     amp:
       support: full
-      mechanism: amp.registerSkill via plugin
-      confidence: verified
+      mechanism: amp.registerSkill via plugin (installed skill path ~/.agents/skills is unverified)
+      confidence: unverified
       source: https://ampcode.com/docs/plugin-api
     goose:
       support: full
-      mechanism: AGENTS.md/.goosehints (skills via plugin)
-      confidence: likely
+      mechanism: AGENTS.md/.goosehints (skills via plugin) (installed skill path ~/.agents/skills is unverified)
+      confidence: unverified
       source: https://goose-docs.ai/docs/guides/context-engineering/hooks/
     openhands:
       support: full
@@ -4627,18 +4627,18 @@ capabilities:
       source: https://docs.openhands.dev/openhands/usage/customization/hooks
     factory-droid:
       support: full
-      mechanism: skills + AGENTS.md awareness
-      confidence: likely
+      mechanism: skills + AGENTS.md awareness (installed skill path ~/.factory/skills is unverified)
+      confidence: unverified
       source: https://docs.factory.com/harness/hooks
     zed:
       support: full
-      mechanism: 'skills (Zed docs: Instructions + Skills)'
-      confidence: verified
+      mechanism: 'skills (Zed docs: Instructions + Skills) (installed skill path ~/.config/zed/skills is unverified)'
+      confidence: unverified
       source: https://zed.dev/docs/ai/instructions + https://zed.dev/docs/ai/use-api-access
     kilo-code:
       support: full
-      mechanism: skills + .kilo/agent
-      confidence: likely
+      mechanism: skills + .kilo/agent (installed skill path ~/.config/kilo/skills is unverified)
+      confidence: unverified
       source: https://github.com/kilo-org/kilocode plugins docs
     kiro:
       support: full
@@ -4647,8 +4647,8 @@ capabilities:
       source: https://kiro.dev/docs/hooks/
     qwen-code:
       support: full
-      mechanism: extensions/skills
-      confidence: verified
+      mechanism: extensions/skills (installed skill path ~/.qwen/skills is unverified)
+      confidence: unverified
       source: https://qwenlm.github.io/qwen-code-docs/en/users/features/hooks/
     mistral-vibe:
       support: full

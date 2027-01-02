@@ -74,7 +74,7 @@ pub fn plan_install(spec: AdapterSpec, mut plan: Vec<PlannedWrite>) needs { std.
     }
     plan.push(planned(spec.id.clone(), spec.skill.clone(), "skill".clone(), SKILL_MD.clone(), "agent skill".clone()))
     if !spec.plugin.is_empty() {
-        plan.push(planned(spec.id.clone(), spec.plugin.clone(), "plugin".clone(), plugin_source(), "opencode execute.after/context plugin".clone()))
+        plan.push(planned(spec.id.clone(), spec.plugin.clone(), "plugin".clone(), plugin_source_for(spec.id.clone()), "harness tool-result plugin".clone()))
     }
 }
 
