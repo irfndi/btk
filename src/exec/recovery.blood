@@ -1,0 +1,45 @@
+namespace btk.exec.recovery
+
+/// The recovery line printed when BTK cuts a tool output: the original is stored in the local
+/// recall store under `<id>` and `btk exec --recall <id>` prints it again in full.
+pub fn pointer_line(id: str, bytes: u64) -> str {
+    let s = "[btk] full output: ".clone()
+    std.text.push_u64(mut s, bytes)
+    s.push(" bytes — btk exec --recall ")
+    s.push(id)
+    s
+}
+
+/// Shape `full` under `budget` for a harness-visible tool output (hooks, ACP relay).
+///
+/// Guarantees, checked by the property tests:
+/// * the result is never longer than `full` and never longer than `budget` (0 = uncapped);
+/// * whenever shaping changed anything (noise dropped, filtered or capped), the result carries
+///   a working `btk exec --recall <id>` pointer and the original was saved first;
+/// * if the pointer cannot fit or the save fails, the original comes back untouched
+///   (fail-open), so a lossy answer never escapes without a way back.
+pub fn shape_with_recovery(kind: btk.exec.classify.Kind, full: str, budget: u64) -> str
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if full.is_empty() { return full.clone() }
+    let effective = if budget == 0u64 { full.len() } else { budget }
+    let probe = pointer_line(btk.exec.store.id_of(full.clone()), full.len())
+    let reserve = if full.len() <= effective { 0u64 } else { probe.len() + 2u64 }
+    let inner = if effective > reserve { effective - reserve } else { 0u64 }
+    if inner < 8u64 { return full.clone() }
+    let shaped = btk.exec.shape.fail_open(kind, full.clone(), inner)
+    if shaped == full { return full.clone() }
+    if shaped.len() > effective || shaped.len() > full.len() { return full.clone() }
+    let saved: Result<str, std.sys.IoError> = try { btk.exec.store.save(full.clone())? }
+    match saved {
+        .Ok(id) => {
+            let pointer = pointer_line(id, full.len())
+            let combined = "$shaped\n$pointer\n"
+            if combined.len() <= effective && combined.len() <= full.len() {
+                combined
+            } else {
+                full.clone()
+            }
+        },
+        .Err(_) => full.clone(),
+    }
+}

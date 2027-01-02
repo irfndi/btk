@@ -103,6 +103,20 @@ test "replay corpora flow through btk hook for the primary harnesses" {
                 expect: "modifiedResult".clone(),
                 signal: "FAILED".clone(),
             },
+            ReplayHook {
+                fixture: "tests/fixtures/replay/claude_agent_sdk_pre_tool_use.json".clone(),
+                event: "PreToolUse".clone(),
+                harness: "claude-agent-sdk".clone(),
+                expect: "updatedInput".clone(),
+                signal: "btk exec --".clone(),
+            },
+            ReplayHook {
+                fixture: "tests/fixtures/replay/claude_agent_sdk_post_tool_use.json".clone(),
+                event: "PostToolUse".clone(),
+                harness: "claude-agent-sdk".clone(),
+                expect: "updatedToolOutput".clone(),
+                signal: "FAILED".clone(),
+            },
         ].to_vec()
 
         for c in cases {
@@ -125,7 +139,7 @@ test "replay corpora flow through btk hook for the primary harnesses" {
 
         let (gc, gout, _) = replay_run_shell("BTK_HOME=$bh $bin gain --json")
         assert gc == 0u8
-        assert gout.contains("\"events\":5")
+        assert gout.contains("\"events\":6")
     }
 }
 

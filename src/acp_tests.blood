@@ -1,0 +1,208 @@
+namespace btk.tests
+
+fn acp_run_shell(script: str) -> (u8, str, str) needs { std.sys.Process, std.sys.Env } {
+    let output = std.sys.Process.run_status(std.sys.shell_command(script)) catch {
+        _ => return (255u8, "".clone(), "spawn failed".clone())
+    }
+    let code = match output.status {
+        std.sys.Exit.Code { code } => code,
+        _ => 254u8,
+    }
+    (code, output.stdout.clone(), output.stderr.clone())
+}
+
+fn acp_binary(tmp_path: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match std.sys.Env.var("BTK_TEST_BIN") {
+        .Some(p) => return .Ok(p),
+        .None => (),
+    }
+    let local = "./btk"
+    let present = std.sys.Fs.exists(local) catch { _ => false }
+    if present {
+        return .Ok(local.clone())
+    }
+    let built = std.path.join(tmp_path, "btk-acp-test-bin")
+    let output = std.sys.Process.run_status(std.sys.shell_command("blood build -o $built")) catch {
+        _ => return .Err("blood build could not run".clone())
+    }
+    let ok = match output.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        _ => false,
+    }
+    if ok {
+        .Ok(built)
+    } else {
+        .Err("blood build failed".clone())
+    }
+}
+
+fn acp_obj(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let keys = Vec.new()
+    let vals = Vec.new()
+    for p in pairs {
+        keys.push(p.0.clone())
+        vals.push(p.1.clone())
+    }
+    btk.adapters.object_value(keys, vals)
+}
+
+fn acp_text(value: str) -> std.json.Value {
+    btk.adapters.str_value(value.clone())
+}
+
+fn acp_update_frame(text: str, command: str) -> std.json.Value {
+    let inner = acp_obj([
+        ("type".clone(), acp_text("text".clone())),
+        ("text".clone(), acp_text(text.clone())),
+    ])
+    let item = acp_obj([
+        ("type".clone(), acp_text("content".clone())),
+        ("content".clone(), inner),
+    ])
+    let items = Vec.new()
+    items.push(item)
+    let update = acp_obj([
+        ("sessionUpdate".clone(), acp_text("tool_call_update".clone())),
+        ("toolCallId".clone(), acp_text("call-1".clone())),
+        ("title".clone(), acp_text(command.clone())),
+        ("kind".clone(), acp_text("execute".clone())),
+        ("rawInput".clone(), acp_obj([("command".clone(), acp_text(command.clone()))])),
+        ("content".clone(), btk.adapters.list_value(items)),
+    ])
+    let params = acp_obj([
+        ("sessionId".clone(), acp_text("sess-acp-1".clone())),
+        ("update".clone(), update),
+    ])
+    acp_obj([
+        ("jsonrpc".clone(), acp_text("2.0".clone())),
+        ("method".clone(), acp_text("session/update".clone())),
+        ("params".clone(), params),
+    ])
+}
+
+fn acp_frame_text(line: str) -> str {
+    let root = std.json.Value.parse(line) catch { _ => return "".clone() }
+    let params = match btk.adapters.get(root, "params".clone()) {
+        .Some(v) => v,
+        .None => return "".clone(),
+    }
+    let update = match btk.adapters.get(params, "update".clone()) {
+        .Some(v) => v,
+        .None => return "".clone(),
+    }
+    let content = match btk.adapters.get(update, "content".clone()) {
+        .Some(v) => v,
+        .None => return "".clone(),
+    }
+    for item in btk.adapters.as_list(content) {
+        if btk.adapters.get_str(item.clone(), "type".clone()) != .Some("content".clone()) { continue }
+        let inner = match btk.adapters.get(item, "content".clone()) {
+            .Some(v) => v,
+            .None => continue,
+        }
+        match btk.adapters.get_str(inner, "text".clone()) {
+            .Some(t) => return t,
+            .None => continue,
+        }
+    }
+    "".clone()
+}
+
+/// property: every shaped ACP tool output stays parseable JSON, never grows past its input,
+/// stays within the configured budget, and any changed answer carries a recall pointer.
+test "acp relay shaping never expands a tool output past budget or input" (seed: u64, mut random: std.Tape) {
+    provide { std.sys.Host } {
+    let text = random.ascii(600u64)
+    let budget = random.uint_span(256u64, 900u64)
+    let frame = acp_update_frame(text.clone(), "pytest -q".clone())
+    let line = std.json.Value.encode(frame)
+    let out = btk.acp.handle_line(line.clone(), budget)
+    let parsed = std.json.Value.parse(out.clone()) catch { _ => std.json.Value.Null }
+    assert std.json.Value.is_object(parsed)
+    let shaped = acp_frame_text(out.clone())
+    assert shaped.len() <= budget
+    assert shaped.len() <= text.len()
+    if out != line {
+        assert shaped.contains("btk exec --recall ")
+    }
+    }
+}
+
+/// fail-open: malformed frames, unrelated notifications and non-text content blocks are passed
+/// through byte-for-byte.
+test "acp relay forwards malformed and non-tool frames untouched" {
+    provide { std.sys.Host } {
+    let payloads = [
+        "not json at all".clone(),
+        "{}".clone(),
+        "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"hello\"}}}}".clone(),
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"stopReason\":\"end_turn\"}}".clone(),
+        "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s\",\"update\":{\"sessionUpdate\":\"tool_call_update\",\"content\":[{\"type\":\"diff\",\"path\":\"a.txt\",\"oldText\":\"a\",\"newText\":\"b\"}]}}}".clone(),
+    ]
+    for p in payloads {
+        let out = btk.acp.handle_line(p.clone(), 300u64)
+        assert out == p
+    }
+    }
+}
+
+/// e2e: a real `btk acp` relay process streams JSON-RPC to a fixture agent, shapes the tool-call
+/// text in `session/update`, keeps the full original behind `btk exec --recall`, passes malformed
+/// lines and stderr through, records the ledger row and preserves the agent's exit code.
+test "btk acp relays a session, shapes tool output, recalls the original and preserves exit" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-acp-relay")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let bh = tmp.join("btkhome")?
+    let bin = match acp_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let setup = "mkdir -p $bh && printf '[exec]\\nmax_output_bytes = 500\\n' > $bh/config.toml"
+    let (sc, _, _) = acp_run_shell(setup)
+    assert sc == 0u8
+    let requests = "printf '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1}}\\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/new\",\"params\":{\"cwd\":\"/tmp\",\"mcpServers\":[]}}\\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"sess-acp-1\",\"prompt\":[{\"type\":\"text\",\"text\":\"hi\"}]}}\\n'"
+
+    let (rc, rout, rerr) = acp_run_shell("$requests | BTK_HOME=$bh $bin acp -- python3 tests/fixtures/acp/fake_agent.py")
+    assert rc == 0u8
+    assert rerr.trim().is_empty()
+    assert rout.contains("\"id\":1")
+    assert rout.contains("\"stopReason\":\"end_turn\"")
+    assert rout.contains("tool_call_update")
+    assert rout.contains("test_contract FAILED")
+    assert rout.contains("--recall ")
+    assert !rout.contains("test_case_00 PASSED")
+    assert !rout.contains("test_case_79 PASSED")
+
+    let at = rout.find("--recall ") ?? 0u64
+    let id = rout[at + 9u64..at + 21u64].clone()
+    let (lc, lout, _) = acp_run_shell("BTK_HOME=$bh $bin recall $id")
+    assert lc == 0u8
+    assert lout.contains("test_case_00 PASSED")
+    assert lout.contains("test_case_79 PASSED")
+    assert lout.contains("test_contract FAILED")
+
+    let (gc, gout, _) = acp_run_shell("BTK_HOME=$bh $bin gain --json")
+    assert gc == 0u8
+    assert gout.contains("\"route\":\"tool pytest -q\"")
+
+    let init_only = "printf '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1}}\\n'"
+    let (ec, eout, _) = acp_run_shell("$init_only | BTK_HOME=$bh $bin acp -- python3 tests/fixtures/acp/fake_agent.py --exit-code 7")
+    assert ec == 7u8
+    assert eout.contains("\"protocolVersion\":1")
+
+    let (pc, pout, perr) = acp_run_shell("$init_only | BTK_HOME=$bh $bin acp -- python3 tests/fixtures/acp/fake_agent.py --raw-line '{\"raw\":\"kept\"}' --stderr 'agent-err'")
+    assert pc == 0u8
+    assert pout.contains("{\"raw\":\"kept\"}")
+    assert perr.contains("agent-err")
+
+    let (mc, _, _) = acp_run_shell("BTK_HOME=$bh $bin acp")
+    assert mc == 2u8
+    let (nc, _, nerr) = acp_run_shell("BTK_HOME=$bh $bin acp -- definitely-not-a-real-agent-xyz")
+    assert nc == 127u8
+    assert nerr.contains("could not start")
+    }
+}

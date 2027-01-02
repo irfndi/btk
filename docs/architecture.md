@@ -18,6 +18,7 @@ and registered in `src/cli.blood`.
 | `src/memory/` | `btk.memory` | harness-agnostic memory store, context assembly | shipped |
 | `src/adapters/` | `btk.adapters` | harness detection, config installation, `init`, `uninstall` | shipped |
 | `src/hooks/` | `btk.hooks` | `btk hook` event entry point (shaping and memory context) | shipped |
+| `src/acp/` | `btk.acp` | `btk acp` Agent Client Protocol stdio relay (shapes tool-call text) | shipped |
 | `src/report/` | `btk.report` | opt-in, redacted, deduped defect reporting | shipped |
 | `src/mcp/` | `btk.mcp` | stdio MCP server (recall, memory, context, gain) | shipped |
 
@@ -46,7 +47,8 @@ Core files (`src/core/`):
 | `btk corpus coverage [--file <p>]` | `corpus` | shipped | fail when a capability has no evidence or harness mapping, or an implemented capability has no named evidence artefact |
 | `btk corpus docs [--file <p>] [--check] [--stdout]` | `corpus` | shipped | regenerate `docs/capabilities.md` and the compatibility matrix; `--check` fails when either is stale |
 | `btk init [--dry-run] ...` / `btk uninstall` | `adapters` | shipped | detect harnesses and install/remove wiring |
-| `btk hook <event> [--harness <h>]` | `hooks` | shipped | harness hook entry point |
+| `btk hook <event> [--harness <h>]` | `hooks` | shipped | harness hook entry point (CLI harnesses and `claude-agent-sdk`) |
+| `btk acp [--budget <n>] -- <agent> [args...]` | `acp` | shipped | Agent Client Protocol relay: shapes `session/update` tool-call text, prompts untouched |
 | `btk exec [--] <command> [args]` | `exec` | shipped | run a command through output shaping |
 | `btk bypass -- <command> [args]` | `exec` | shipped | run a command unfiltered, preserving stdout/stderr/exit and recording a zero-saved `exec.bypass` ledger row |
 | `btk recall <id>` / `--list` / `--prune` | `exec` | shipped | print a stored original, list entries, apply TTL and caps |

@@ -27,6 +27,7 @@ commands:
   bench      replay the benchmark corpus and compare token savings
   hook       harness hook entry point (fail-open JSON on stdin/stdout)
   mcp        stdio MCP server (recall, memory, context, gain)
+  acp        Agent Client Protocol relay (shapes tool-call text on a stdio session)
   ledger     internal ledger utility (add, path)
 
 """
@@ -69,6 +70,7 @@ pub fn route(args: [str]) -> Reply needs { std.sys.Env, std.sys.Fs, std.sys.Cloc
         "hook" => btk.hooks.run(args),
         "report" => btk.report.run(args),
         "mcp" => btk.mcp.run(args),
+        "acp" => btk.acp.run(args),
         other => Reply { text: "btk: unknown command '$other' (try `btk help`)\n", code: 2u8 },
     }
 }
