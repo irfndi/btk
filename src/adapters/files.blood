@@ -3,57 +3,332 @@ namespace btk.adapters
 pub const MARKER_BEGIN: str = "<!-- btk:begin -->"
 pub const MARKER_END: str = "<!-- btk:end -->"
 
-pub fn read_optional(path: str) -> Option<str> needs { std.sys.Fs } {
-    let present = std.sys.Fs.exists(path) catch { _ => false }
-    if !present {
-        return .None
+/// Read an existing regular file while preserving the difference between absence and an actual
+/// read/inspect failure. Uses `write_target` so dangling/unusable symlinks and non-regular files
+/// surface as errors during both planning (`--dry-run`) and apply.
+pub fn read_existing_text(path: str) -> Result<Option<str>, str> needs { std.sys.Fs } {
+    let resolved = match write_target(path.clone()) {
+        .Ok(target) => target,
+        .Err(msg) => return .Err(msg),
     }
-    .Some(std.sys.Fs.read_text(path) catch { _ => "" })
+    match resolved.stat {
+        .None => .Ok(.None),
+        .Some(_) => {
+            let text = std.sys.Fs.read_text(resolved.path) catch { _ => return .Err("could not read $path") }
+            .Ok(.Some(text))
+        },
+    }
 }
 
-pub fn ensure_parent(path: str) needs { std.sys.Fs } {
+pub fn is_symlink_path(path: str) -> bool needs { std.sys.Fs } {
+    match lstat_optional(path) {
+        .Some(info) => info.kind == std.sys.FileKind.Symlink,
+        .None => false,
+    }
+}
+
+/// Validate statically knowable write target constraints (dangling/unusable symlinks, non-regular
+/// files, and when `will_write` is true: hardlinked targets and non-regular `.btk.bak` paths) so
+/// `--dry-run` accurately predicts failures before apply.
+pub fn validate_write_target(path: str, will_write: bool) -> Result<(), str> needs { std.sys.Fs } {
+    let resolved = match write_target(path.clone()) {
+        .Ok(target) => target,
+        .Err(msg) => return .Err(msg),
+    }
+    if !will_write {
+        return .Ok(())
+    }
+    let target = resolved.path.clone()
+    let backup = "$target.btk.bak"
+    match lstat_optional(backup.clone()) {
+        .Some(info) => if info.kind != std.sys.FileKind.File {
+            return .Err("backup path $backup is not a regular file")
+        },
+        .None => (),
+    }
+    match resolved.stat {
+        .Some(info) => if info.nlink > 1u64 {
+            return .Err("$path is hardlinked; refusing atomic replacement because it would diverge linked copies")
+        },
+        .None => (),
+    }
+    .Ok(())
+}
+
+fn mkdir_exact(dir: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if std.os.windows() {
+        let made: Result<(), std.sys.IoError> = try { std.sys.Fs.create_dir_mode(dir, 0o755u32)? }
+        return match made {
+            .Ok(_) => true,
+            .Err(_) => false,
+        }
+    }
+    let program = if is_executable_file("/bin/mkdir".clone()) {
+        "/bin/mkdir".clone()
+    } else if is_executable_file("/usr/bin/mkdir".clone()) {
+        "/usr/bin/mkdir".clone()
+    } else {
+        "".clone()
+    }
+    if program.is_empty() {
+        return false
+    }
+    let cmd = std.sys.command(program)
+    cmd.env = .Some(Vec.new())
+    std.sys.arg(mut cmd, "-m")
+    std.sys.arg(mut cmd, "755")
+    std.sys.arg(mut cmd, "--")
+    std.sys.arg(mut cmd, dir)
+    std.sys.timeout(mut cmd, 2_000_000_000u64)
+    let output = std.sys.Process.run_status(cmd) catch { _ => return false }
+    match output.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        _ => false,
+    }
+}
+
+/// Create each missing parent component explicitly. `mkdir -m` is used one component at a time so
+/// a restrictive caller umask cannot create inaccessible `000` directories; pre-existing user
+/// directories are never chmodded or otherwise modified.
+fn ensure_dir_tree(dir: str) needs { std.sys.Fs, std.sys.Process } {
+    let present = std.sys.Fs.exists(dir) catch { _ => false }
+    if present {
+        return
+    }
+    let parent: Option<str> = try std.path.parent(dir)
+    match parent {
+        .Some(up) => if up != dir {
+            ensure_dir_tree(up)
+        },
+        .None => (),
+    }
+    let now_present = std.sys.Fs.exists(dir) catch { _ => false }
+    if now_present {
+        return
+    }
+    if mkdir_exact(dir.clone()) {
+        return
+    }
+    let raced = std.sys.Fs.exists(dir) catch { _ => false }
+    if raced {
+        return
+    }
+    std.sys.Fs.create_dir_mode(dir, 0o755u32) catch { _ => () }
+}
+
+pub fn ensure_parent(path: str) needs { std.sys.Fs, std.sys.Process } {
     let parent: Option<str> = try std.path.parent(path)
     match parent {
-        .Some(dir) => std.sys.Fs.make_dir_all(dir) catch { _ => () },
+        .Some(dir) => ensure_dir_tree(dir),
         .None => (),
     }
 }
 
-fn path_present(path: str) -> bool needs { std.sys.Fs } {
-    std.sys.Fs.exists(path) catch { _ => false }
+struct WriteTarget {
+    path: str,
+    stat: Option<std.sys.Stat>,
+}
+
+fn lstat_optional(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    let st: Result<std.sys.Stat, std.sys.IoError> = try { std.sys.Fs.lstat(path)? }
+    match st {
+        .Ok(info) => .Some(info),
+        .Err(_) => .None,
+    }
+}
+
+fn regular_mode(st: std.sys.Stat) -> u32 {
+    (st.mode & 0o7777u16).to_u32()
+}
+
+fn remove_os_quiet(path: std.path.OsPath) needs { std.sys.Fs } {
+    let removed: Result<(), std.sys.IoError> = try { std.sys.Fs.remove_os(path)? }
+    match removed {
+        .Ok(_) => (),
+        .Err(_) => (),
+    }
+}
+
+/// Resolve the file BTK is about to replace. A final symlink is kept intact and its regular-file
+/// target is replaced instead; dangling symlinks, symlink loops and non-regular files fail closed.
+fn write_target(path: str) -> Result<WriteTarget, str> needs { std.sys.Fs } {
+    let lst: Result<std.sys.Stat, std.sys.IoError> = try { std.sys.Fs.lstat(path)? }
+    match lst {
+        .Err(e) => {
+            let missing = match e.kind {
+                std.sys.IoKind.NotFound => true,
+                _ => false,
+            }
+            if missing {
+                .Ok(WriteTarget { path: path.clone(), stat: .None })
+            } else {
+                .Err("could not inspect $path")
+            }
+        },
+        .Ok(st) => {
+            if st.kind == std.sys.FileKind.Symlink {
+                let resolved_result: Result<str, std.sys.IoError> = try { std.sys.Fs.resolve(path)? }
+                let resolved = match resolved_result {
+                    .Ok(target) => target,
+                    .Err(_) => return .Err("could not resolve symlink $path"),
+                }
+                let target_stat_result: Result<std.sys.Stat, std.sys.IoError> = try { std.sys.Fs.stat(resolved)? }
+                match target_stat_result {
+                    .Ok(target_stat) => {
+                        if target_stat.kind != std.sys.FileKind.File {
+                            .Err("$path resolves to a non-regular file")
+                        } else {
+                            .Ok(WriteTarget { path: resolved, stat: .Some(target_stat) })
+                        }
+                    },
+                    .Err(_) => .Err("$path is a dangling or unusable symlink"),
+                }
+            } else if st.kind == std.sys.FileKind.File {
+                .Ok(WriteTarget { path: path.clone(), stat: .Some(st) })
+            } else {
+                .Err("$path is not a regular file")
+            }
+        },
+    }
+}
+
+/// Atomically replace `path` with a temporary file. When `exact_mode` is set, that mode is applied
+/// before publication; unlike a post-rename chmod, a chmod failure leaves the old file untouched.
+/// New files are also set to their requested mode before publication, making the mode explicit
+/// rather than dependent on the caller's umask.
+fn write_atomic_with_mode(path: str, content: str, create_mode: u32, exact_mode: Option<u32>) -> Result<(), str> needs { std.sys.Fs } {
+    let af = std.sys.AtomicFile.create(path, create_mode) catch { _ => return .Err("could not write $path") }
+    af.write_all(std.bytes.of_str(content)) catch {
+        _ => {
+            af.abort()
+            return .Err("could not write $path")
+        }
+    }
+    let (tmp, fd) = std.sys.AtomicFile.into_parts(move af)
+    match exact_mode {
+        .Some(mode) => {
+            let chmod: Result<(), std.sys.IoError> = try { std.sys.set_file_mode(fd, mode)? }
+            match chmod {
+                .Ok(_) => (),
+                .Err(_) => {
+                    std.sys.Fs.close_quiet(move fd)
+                    remove_os_quiet(tmp)
+                    return .Err("could not set permissions on $path")
+                },
+            }
+        },
+        .None => (),
+    }
+    let closed: Result<(), std.sys.IoError> = try { std.sys.Fs.close(move fd)? }
+    match closed {
+        .Ok(_) => (),
+        .Err(_) => {
+            remove_os_quiet(tmp)
+            return .Err("could not write $path")
+        },
+    }
+    let target = std.path.OsPath.from_str(path)
+    let renamed: Result<(), std.sys.IoError> = try { std.sys.Fs.rename_os(tmp, target)? }
+    match renamed {
+        .Ok(_) => .Ok(()),
+        .Err(_) => {
+            remove_os_quiet(tmp)
+            .Err("could not write $path")
+        },
+    }
 }
 
 /// Write `content` to `path` unless it already holds exactly that. The first modification of an
-/// existing file keeps a `.btk.bak` sibling (never overwritten on later runs).
-pub fn write_backup(path: str, content: str) -> Result<bool, str> needs { std.sys.Fs } {
-    let existing = read_optional(path)
-    let same = match existing.clone() {
-        .Some(e) => e == content,
+/// existing file keeps a regular `.btk.bak` sibling (never overwritten on later runs). Existing
+/// files always preserve their current live permission bits (special bits included) — `.btk.bak`
+/// is never treated as a permission authority, so user permission changes (such as tightening a
+/// settings file from 0644 to 0600) are never overridden. New files use `new_mode`. A final
+/// symlink is preserved and its target is written. Hardlinked files are refused when they would
+/// need to be replaced because atomic replacement would silently diverge the linked copies.
+pub fn write_backup_mode(path: str, content: str, new_mode: u32) -> Result<bool, str> needs { std.sys.Fs, std.sys.Process } {
+    let resolved = match write_target(path) {
+        .Ok(target) => target,
+        .Err(msg) => return .Err(msg),
+    }
+    let target = resolved.path.clone()
+    let target_stat = resolved.stat.clone()
+    let existing_text: Option<str> = match target_stat.clone() {
+        .Some(_) => {
+            let text = std.sys.Fs.read_text(target) catch { _ => return .Err("could not read $path") }
+            .Some(text)
+        },
+        .None => .None,
+    }
+    let same = match existing_text.clone() {
+        .Some(existing) => existing == content,
         .None => false,
     }
     if same {
         return .Ok(false)
     }
-    match existing {
-        .Some(_) => {
-            let backup = "$path.btk.bak"
-            if !path_present(backup) {
-                std.sys.Fs.copy_file(path, backup) catch { _ => 0u64 }
+
+    let backup = "$target.btk.bak"
+    let backup_stat = lstat_optional(backup)
+    let has_backup = match backup_stat {
+        .Some(info) => {
+            if info.kind != std.sys.FileKind.File {
+                return .Err("backup path $backup is not a regular file")
+            }
+            true
+        },
+        .None => false,
+    }
+
+    match target_stat.clone() {
+        .Some(info) => {
+            if info.nlink > 1u64 {
+                return .Err("$path is hardlinked; refusing atomic replacement because it would diverge linked copies")
+            }
+            if !has_backup {
+                let copy_opts = std.sys.CopyOptions { overwrite: std.sys.CopyOverwrite.FailIfExists, mode: std.sys.CopyMode.Preserve }
+                let copied: Result<u64, std.sys.IoError> = try { std.sys.Fs.copy_file_with(target, backup, copy_opts)? }
+                match copied {
+                    .Ok(_) => (),
+                    .Err(_) => return .Err("could not back up $path"),
+                }
             }
         },
         .None => (),
     }
-    ensure_parent(path)
-    let written: Result<(), std.sys.IoError> = try { std.sys.Fs.write_atomic(path, content)? }
-    match written {
+
+    ensure_parent(target)
+    let result = match target_stat {
+        .Some(info) => write_atomic_with_mode(target, content, 0o600u32, .Some(regular_mode(info))),
+        .None => write_atomic_with_mode(target, content, new_mode, .Some(new_mode & 0o7777u32)),
+    }
+    match result {
         .Ok(_) => .Ok(true),
-        .Err(_) => .Err("could not write $path"),
+        .Err(msg) => .Err(msg),
+    }
+}
+
+/// Write `content` to `path` unless it already holds exactly that, keeping a backup and preserving
+/// the existing file mode. New files default to 0644.
+pub fn write_backup(path: str, content: str) -> Result<bool, str> needs { std.sys.Fs, std.sys.Process } {
+    write_backup_mode(path, content, 0o644u32)
+}
+
+pub fn remove_file_checked(path: str) -> Result<bool, str> needs { std.sys.Fs } {
+    let present = std.sys.Fs.exists(path) catch { _ => return .Err("could not check $path") }
+    if !present {
+        return .Ok(false)
+    }
+    let removed: Result<(), std.sys.IoError> = try { std.sys.Fs.remove(path)? }
+    match removed {
+        .Ok(_) => .Ok(true),
+        .Err(_) => .Err("could not remove $path"),
     }
 }
 
 pub fn remove_file_quiet(path: str) needs { std.sys.Fs } {
-    if path_present(path) {
-        std.sys.Fs.remove(path) catch { _ => () }
+    match remove_file_checked(path) {
+        .Ok(_) => (),
+        .Err(_) => (),
     }
 }
 

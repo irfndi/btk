@@ -44,9 +44,56 @@ fn adp_exists(path: str) -> bool needs { std.sys.Fs } {
     std.sys.Fs.exists(path) catch { _ => false }
 }
 
+fn adp_mode(path: str) -> u32 needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { _ => return 0u32 }
+    (st.mode & 0o777u16).to_u32()
+}
+
 fn adp_is_valid_json(text: str) -> bool {
     let parsed = std.json.Value.parse(text) catch { _ => std.json.Value.Null }
     std.json.Value.is_object(parsed)
+}
+
+fn adp_hook_commands(text: str, event: str) -> Vec<str> {
+    let root = match btk.adapters.parse_text(text) {
+        .Ok(v) => v,
+        .Err(_) => return Vec.new(),
+    }
+    let hooks = match btk.adapters.get(root, "hooks".clone()) {
+        .Some(v) => v,
+        .None => return Vec.new(),
+    }
+    let entries = match btk.adapters.get(hooks, event) {
+        .Some(v) => btk.adapters.as_list(v),
+        .None => Vec.new(),
+    }
+    let out: Vec<str> = Vec.new()
+    for entry in entries {
+        match btk.adapters.get_str(entry.clone(), "command".clone()) {
+            .Some(cmd) => out.push(cmd),
+            .None => (),
+        }
+        match btk.adapters.get(entry.clone(), "hooks".clone()) {
+            .Some(list) => for handler in btk.adapters.as_list(list) {
+                match btk.adapters.get_str(handler.clone(), "command".clone()) {
+                    .Some(cmd) => out.push(cmd),
+                    .None => (),
+                }
+            },
+            .None => (),
+        }
+    }
+    out
+}
+
+fn adp_count_exact(items: Vec<str>, want: str) -> u64 {
+    let count = 0u64
+    for item in items {
+        if item == want {
+            count += 1u64
+        }
+    }
+    count
 }
 
 fn adp_repeat(ch: u8, n: u64) -> str {
@@ -128,6 +175,102 @@ test "init dry-run, install, idempotent rerun and uninstall for claude-code" {
     assert restored.contains("Bash(ls)")
     assert !adp_exists("$home/.claude/CLAUDE.md")
     assert !adp_exists("$home/.claude/skills/btk/SKILL.md")
+    assert adp_exists("$settings.btk.bak")
+    }
+}
+
+/// regression: hook ownership is the exact generated command shape. Lookalike user commands stay
+/// installed, exact harness names do not match longer names, mixed groups keep their user sibling
+/// handlers, reruns do not duplicate BTK, and uninstall removes only BTK-owned handlers.
+test "hook ownership matching preserves user commands and sibling handlers" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-hookown")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let fake_bin = tmp.join("bin")?
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let settings = "$home/.claude/settings.json"
+    let original = """
+{
+  "hooks": {
+    "PostToolUse": [
+      {"matcher":"*","hooks":[{"type":"command","command":"/home/me/bin/mybtk-wrapper hook PostToolUse --harness claude-code"}]},
+      {"matcher":"*","hooks":[{"type":"command","command":"echo btk hook PostToolUse --harness claude-code"}]},
+      {"matcher":"*","hooks":[{"type":"prompt","command":"/opt/user-owned/btk hook PostToolUse --harness claude-code"}]},
+      {"matcher":"*","hooks":[{"type":"command","command":"btk hook PostToolUse --harness claude-code-extra"}]},
+      {"matcher":"*","hooks":[{"type":"command","command":"btk hook PostToolUse --harness claude-code && echo user-suffix"}]},
+      {"matcher":"*","hooks":[{"type":"command","command":"user sibling"},{"type":"command","command":"btk hook PostToolUse --harness claude-code"}]},
+      {"matcher":"*","hooks":[{"type":"command","command":"btk hook PostToolUse --harness claude-code"}]},
+      {"matcher":"*","hooks":[{"type":"command","command":"./btk hook PostToolUse --harness claude-code"}]},
+      {"matcher":"*","hooks":[{"type":"command","command":"'/opt/btk bin/btk' hook PostToolUse --harness claude-code"}]},
+      {"matcher":"*","hooks":[{"type":"command","command":"'/opt/btk'\\\\''s/bin/btk' hook PostToolUse --harness claude-code"}]}
+    ]
+  }
+}
+"""
+    std.sys.Fs.make_dir_all("$home/.claude")?
+    std.sys.write_text(settings, original)?
+    let (sc, _, _) = adp_run_shell("mkdir -p $fake_bin && printf '#!/bin/sh' > $fake_bin/btk && chmod +x $fake_bin/btk")
+    assert sc == 0u8
+    let env = "HOME=$home XDG_CONFIG_HOME=$home/.config XDG_DATA_HOME=$home/.local/share CLAUDE_CONFIG_DIR=$home/.claude PATH=$fake_bin:/usr/bin:/bin BTK_HOME=$home/.btk"
+
+    let user_wrapper = "/home/me/bin/mybtk-wrapper hook PostToolUse --harness claude-code"
+    let user_echo = "echo btk hook PostToolUse --harness claude-code"
+    let user_typed = "/opt/user-owned/btk hook PostToolUse --harness claude-code"
+    let user_harness_suffix = "btk hook PostToolUse --harness claude-code-extra"
+    let user_trailing = "btk hook PostToolUse --harness claude-code && echo user-suffix"
+    let user_sibling = "user sibling"
+    let legacy_bare = "btk hook PostToolUse --harness claude-code"
+    let legacy_relative = "./btk hook PostToolUse --harness claude-code"
+    let legacy_quoted = "'/opt/btk bin/btk' hook PostToolUse --harness claude-code"
+    let legacy_apostrophe = "'/opt/btk'\\''s/bin/btk' hook PostToolUse --harness claude-code"
+    let generated = "$fake_bin/btk hook PostToolUse --harness claude-code"
+
+    let (ic, iout, _) = adp_run_shell("$env $bin init --agent claude-code --json")
+    assert ic == 0u8
+    assert adp_is_valid_json(iout)
+    let installed = adp_read_file(settings)
+    assert adp_is_valid_json(installed)
+    let after_install = adp_hook_commands(installed, "PostToolUse".clone())
+    assert adp_count_exact(after_install.clone(), generated.clone()) == 1u64
+    assert adp_count_exact(after_install.clone(), legacy_bare.clone()) == 0u64
+    assert adp_count_exact(after_install.clone(), legacy_relative.clone()) == 0u64
+    assert adp_count_exact(after_install.clone(), legacy_quoted.clone()) == 0u64
+    assert adp_count_exact(after_install.clone(), legacy_apostrophe.clone()) == 0u64
+    assert adp_count_exact(after_install.clone(), user_wrapper.clone()) == 1u64
+    assert adp_count_exact(after_install.clone(), user_echo.clone()) == 1u64
+    assert adp_count_exact(after_install.clone(), user_typed.clone()) == 1u64
+    assert adp_count_exact(after_install.clone(), user_harness_suffix.clone()) == 1u64
+    assert adp_count_exact(after_install.clone(), user_trailing.clone()) == 1u64
+    assert adp_count_exact(after_install.clone(), user_sibling.clone()) == 1u64
+
+    let (rc, rout, _) = adp_run_shell("$env $bin init --agent claude-code --json")
+    assert rc == 0u8
+    assert rout.contains("\"changed\":0")
+    let rerun = adp_hook_commands(adp_read_file(settings), "PostToolUse".clone())
+    assert adp_count_exact(rerun, generated.clone()) == 1u64
+
+    let (uc, uout, _) = adp_run_shell("$env $bin uninstall --agent claude-code --json")
+    assert uc == 0u8
+    assert adp_is_valid_json(uout)
+    let removed = adp_hook_commands(adp_read_file(settings), "PostToolUse".clone())
+    assert adp_count_exact(removed.clone(), generated.clone()) == 0u64
+    assert adp_count_exact(removed.clone(), legacy_bare.clone()) == 0u64
+    assert adp_count_exact(removed.clone(), legacy_relative.clone()) == 0u64
+    assert adp_count_exact(removed.clone(), legacy_quoted.clone()) == 0u64
+    assert adp_count_exact(removed.clone(), legacy_apostrophe.clone()) == 0u64
+    assert adp_count_exact(removed.clone(), user_wrapper.clone()) == 1u64
+    assert adp_count_exact(removed.clone(), user_echo.clone()) == 1u64
+    assert adp_count_exact(removed.clone(), user_typed.clone()) == 1u64
+    assert adp_count_exact(removed.clone(), user_harness_suffix.clone()) == 1u64
+    assert adp_count_exact(removed.clone(), user_trailing.clone()) == 1u64
+    assert adp_count_exact(removed.clone(), user_sibling.clone()) == 1u64
     }
 }
 
@@ -448,7 +591,7 @@ test "landscape adapters install their shapes, rerun clean and uninstall" {
 
     let (uc, _, _) = adp_run_shell("$env $bin uninstall --json")
     assert uc == 0u8
-    assert !adp_read_file("$home/.copilot/hooks/btk.json").contains("btk hook")
+    assert !adp_exists("$home/.copilot/hooks/btk.json")
     assert !adp_read_file("$home/.factory/hooks.json").contains("btk hook")
     assert !adp_read_file("$home/.cursor/hooks.json").contains("btk hook")
     assert !adp_read_file("$home/.config/devin/config.json").contains("btk hook")
@@ -577,5 +720,599 @@ test "plugin adapters bridge model requests through btk hook" {
     assert uc == 0u8
     assert !adp_exists("$home/.config/opencode/plugins/btk.ts")
     assert !adp_exists("$home/.cline/plugins/btk.ts")
+    }
+}
+
+/// regression: dry-run/JSON settings previews never expose settings-file secrets, and init
+/// preserves restrictive permission bits on existing settings files and defaults new ones to 0600.
+test "dry-run hides settings secrets and init preserves 0600 mode" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-secret")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let settings = "$home/.claude/settings.json"
+    let original = "{\"env\":{\"TEST_SECRET\":\"fake-secret-for-repro\"},\"hooks\":{}}"
+    let (sc, _, _) = adp_run_shell("mkdir -p $home/.claude && printf '%s' '$original' > $settings && chmod 600 $settings")
+    assert sc == 0u8
+    let env = "HOME=$home XDG_CONFIG_HOME=$home/.config XDG_DATA_HOME=$home/.local/share CLAUDE_CONFIG_DIR=$home/.claude CODEX_HOME=$home/.codex GEMINI_CLI_HOME=$home PATH=$home/bin:/usr/bin:/bin BTK_HOME=$home/.btk"
+
+    let (dc, dout, _) = adp_run_shell("$env $bin init --agent claude-code --dry-run --json")
+    assert dc == 0u8
+    assert adp_is_valid_json(dout)
+    assert !dout.contains("fake-secret-for-repro")
+    assert !dout.contains("TEST_SECRET")
+    assert adp_read_file(settings) == original
+    assert adp_mode(settings) == 0o600u32
+
+    let (ic, iout, _) = adp_run_shell("$env $bin init --agent claude-code --json")
+    assert ic == 0u8
+    assert adp_is_valid_json(iout)
+    assert !iout.contains("fake-secret-for-repro")
+    let installed = adp_read_file(settings)
+    assert adp_is_valid_json(installed)
+    assert installed.contains("fake-secret-for-repro")
+    assert installed.contains("btk hook PostToolUse --harness claude-code")
+    assert adp_mode(settings) == 0o600u32
+    assert adp_mode("$settings.btk.bak") == 0o600u32
+
+    // A brand-new settings file is credential-bearing and starts owner-only.
+    let (gc, _, _) = adp_run_shell("$env $bin init --agent gemini-cli --json")
+    assert gc == 0u8
+    assert adp_mode("$home/.gemini/settings.json") == 0o600u32
+    }
+}
+
+/// regression: the shared agent skill path stays inside HOME, repeated init/dry-run stay
+/// unchanged, and write failures surface in the init result instead of being swallowed.
+test "shared agent skill path stays under HOME and write failures are reported" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-skill")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let (sc, _, _) = adp_run_shell("mkdir -p $home")
+    assert sc == 0u8
+    let env = "HOME=$home XDG_CONFIG_HOME=$home/.config XDG_DATA_HOME=$home/.local/share PATH=$home/bin:/usr/bin:/bin BTK_HOME=$home/.btk"
+    let agents = "--agent amp --agent goose --agent openhands"
+    let (ic, iout, _) = adp_run_shell("$env $bin init $agents --json")
+    assert ic == 0u8
+    assert adp_is_valid_json(iout)
+    assert !iout.contains("/../")
+    let skill = "$home/.agents/skills/btk/SKILL.md"
+    assert adp_exists(skill)
+    assert adp_read_file(skill).contains("btk exec")
+    let (rc, rout, _) = adp_run_shell("$env $bin init $agents --json")
+    assert rc == 0u8
+    assert rout.contains("\"changed\":0")
+    assert !rout.contains("\"action\":\"create\"")
+    let (dc, dout, _) = adp_run_shell("$env $bin init $agents --dry-run --json")
+    assert dc == 0u8
+    assert !dout.contains("\"action\":\"create\"")
+    assert !dout.contains("/../")
+
+    // Make the shared skill target a directory so replacing it cannot succeed.
+    let home2 = tmp.join("home2")?
+    let (s2, _, _) = adp_run_shell("mkdir -p $home2/.agents/skills/btk/SKILL.md")
+    assert s2 == 0u8
+    let env2 = "HOME=$home2 XDG_CONFIG_HOME=$home2/.config XDG_DATA_HOME=$home2/.local/share PATH=$home2/bin:/usr/bin:/bin BTK_HOME=$home2/.btk"
+    let (fc, fout, ferr) = adp_run_shell("$env2 $bin init --agent openhands --json")
+    assert fc == 1u8
+    assert fout.trim().is_empty()
+    assert adp_is_valid_json(ferr)
+    assert ferr.contains("\"action\":\"error\"")
+    assert ferr.contains("$home2/.agents/skills/btk/SKILL.md")
+
+    // A non-regular backup path makes the first settings modification fail during apply on every
+    // platform; the report is still complete and the process exits nonzero.
+    let home3 = tmp.join("home3")?
+    let settings3 = "$home3/.claude/settings.json"
+    std.sys.Fs.make_dir_all("$home3/.claude")?
+    std.sys.write_text(settings3, "{\"hooks\":{}}
+")?
+    std.sys.Fs.make_dir_all("$settings3.btk.bak")?
+    let env3 = "HOME=$home3 XDG_CONFIG_HOME=$home3/.config XDG_DATA_HOME=$home3/.local/share CLAUDE_CONFIG_DIR=$home3/.claude PATH=$home3/bin:/usr/bin:/bin BTK_HOME=$home3/.btk"
+    let (ac, aout, aerr) = adp_run_shell("$env3 $bin init --agent claude-code --json")
+    assert ac == 1u8
+    assert aout.trim().is_empty()
+    assert adp_is_valid_json(aerr)
+    assert aerr.contains("backup path")
+    assert aerr.contains(settings3)
+    assert adp_read_file(settings3) == "{\"hooks\":{}}
+"
+    }
+}
+
+/// regression: generated hooks and plugins use an absolute resolved btk path, fall back to
+/// ~/.local/bin/btk, shell/TS-quote unusual paths, and warn when nothing resolves.
+test "generated hooks and plugins resolve an absolute btk path" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-path")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+
+    // 1. PATH-resolved btk.
+    let home1 = tmp.join("home1")?
+    let pbin = tmp.join("pathbin")?
+    let (s1, _, _) = adp_run_shell("mkdir -p $home1 $pbin && printf '#!/bin/sh' > $pbin/btk && chmod +x $pbin/btk")
+    assert s1 == 0u8
+    let env1 = "HOME=$home1 XDG_CONFIG_HOME=$home1/.config XDG_DATA_HOME=$home1/.local/share CLAUDE_CONFIG_DIR=$home1/.claude PATH=$pbin:/usr/bin:/bin BTK_HOME=$home1/.btk"
+    let (i1, o1, _) = adp_run_shell("$env1 $bin init --agent claude-code --agent opencode --agent kilo-code --agent cline --json")
+    assert i1 == 0u8
+    assert adp_is_valid_json(o1)
+    let settings1 = adp_read_file("$home1/.claude/settings.json")
+    assert settings1.contains("\"command\": \"$pbin/btk hook PostToolUse --harness claude-code\"")
+    let plugin1 = adp_read_file("$home1/.config/opencode/plugins/btk.ts")
+    assert plugin1.contains("const BTK_BIN = \"$pbin/btk\"")
+    assert !plugin1.contains("execFileSync(\"btk\"")
+    assert plugin1.contains("execFileSync(BTK_BIN,")
+    assert plugin1.contains("\"hook\", event")
+    let kilo_plugin1 = adp_read_file("$home1/.config/kilo/plugin/btk.ts")
+    assert kilo_plugin1.contains("const BTK_BIN = \"$pbin/btk\"")
+    assert !kilo_plugin1.contains("execFileSync(\"btk\"")
+    assert kilo_plugin1.contains("execFileSync(BTK_BIN,")
+    assert kilo_plugin1.contains("--harness\", \"kilo-code")
+    let cline_plugin1 = adp_read_file("$home1/.cline/plugins/btk.ts")
+    assert cline_plugin1.contains("const BTK_BIN = \"$pbin/btk\"")
+    assert !cline_plugin1.contains("execFileSync(\"btk\"")
+    assert cline_plugin1.contains("execFileSync(BTK_BIN,")
+    assert cline_plugin1.contains("--harness\", \"cline")
+    let (r1, ro1, _) = adp_run_shell("$env1 $bin init --agent claude-code --agent opencode --agent kilo-code --agent cline --json")
+    assert r1 == 0u8
+    assert ro1.contains("\"changed\":0")
+
+    // 2. ~/.local/bin/btk fallback when it is not on PATH.
+    let home2 = tmp.join("home2")?
+    let local2 = "$home2/.local/bin"
+    let nobin = tmp.join("nobin")?
+    let (s2, _, _) = adp_run_shell("mkdir -p $local2 $nobin && printf '#!/bin/sh' > $local2/btk && chmod +x $local2/btk")
+    assert s2 == 0u8
+    let env2 = "HOME=$home2 XDG_CONFIG_HOME=$home2/.config XDG_DATA_HOME=$home2/.local/share CLAUDE_CONFIG_DIR=$home2/.claude PATH=$nobin BTK_HOME=$home2/.btk"
+    let (i2, o2, _) = adp_run_shell("$env2 $bin init --agent claude-code --json")
+    assert i2 == 0u8
+    assert adp_is_valid_json(o2)
+    assert adp_read_file("$home2/.claude/settings.json").contains("\"command\": \"$local2/btk hook PostToolUse --harness claude-code\"")
+
+    // 3. A path containing spaces must stay valid JSON and TS and keep reruns idempotent.
+    let home3 = tmp.join("home3")?
+    let spaced = tmp.join("bin with space")?
+    let (s3, _, _) = adp_run_shell("mkdir -p $home3 '$spaced' && printf '#!/bin/sh' > '$spaced/btk' && chmod +x '$spaced/btk'")
+    assert s3 == 0u8
+    let env3 = "HOME=$home3 XDG_CONFIG_HOME=$home3/.config XDG_DATA_HOME=$home3/.local/share CLAUDE_CONFIG_DIR=$home3/.claude PATH='$spaced:/usr/bin:/bin' BTK_HOME=$home3/.btk"
+    let (i3, o3, _) = adp_run_shell("$env3 $bin init --agent claude-code --agent opencode --json")
+    assert i3 == 0u8
+    assert adp_is_valid_json(o3)
+    let settings3 = adp_read_file("$home3/.claude/settings.json")
+    assert adp_is_valid_json(settings3)
+    assert settings3.contains("'$spaced/btk' hook PostToolUse --harness claude-code")
+    let plugin3 = adp_read_file("$home3/.config/opencode/plugins/btk.ts")
+    assert plugin3.contains("const BTK_BIN = \"$spaced/btk\"")
+    let (r3, ro3, _) = adp_run_shell("$env3 $bin init --agent claude-code --agent opencode --json")
+    assert r3 == 0u8
+    assert ro3.contains("\"changed\":0")
+
+    // 3b. Apostrophes use the shell `'\''` form; reruns must still recognize the exact command.
+    let homeq = tmp.join("homeq")?
+    let qdir = tmp.join("bin with ' quote")?
+    std.sys.Fs.make_dir_all(qdir)?
+    std.sys.write_text("$qdir/btk", "#!/bin/sh\n")?
+    let (sq, _, _) = adp_run_shell("mkdir -p $homeq && chmod +x \"$qdir/btk\"")
+    assert sq == 0u8
+    let envq = "HOME=$homeq XDG_CONFIG_HOME=$homeq/.config XDG_DATA_HOME=$homeq/.local/share CLAUDE_CONFIG_DIR=$homeq/.claude PATH=\"$qdir:/usr/bin:/bin\" BTK_HOME=$homeq/.btk"
+    let (iq, oq, _) = adp_run_shell("$envq $bin init --agent claude-code --agent opencode --json")
+    assert iq == 0u8
+    assert adp_is_valid_json(oq)
+    assert adp_is_valid_json(adp_read_file("$homeq/.claude/settings.json"))
+    let qplugin = adp_read_file("$homeq/.config/opencode/plugins/btk.ts")
+    assert qplugin.contains("const BTK_BIN = \"$qdir/btk\"")
+    assert qplugin.contains("execFileSync(BTK_BIN,")
+    assert !qplugin.contains("execFileSync(\"btk\"")
+    let (rq, rqout, _) = adp_run_shell("$envq $bin init --agent claude-code --agent opencode --json")
+    assert rq == 0u8
+    assert rqout.contains("\"changed\":0")
+
+    // 4. No resolvable btk on PATH or at ~/.local/bin (invoked under another name) warns clearly.
+    let home4 = tmp.join("home4")?
+    let runner = tmp.join("runner")?
+    let (s4, _, _) = adp_run_shell("mkdir -p $home4 $nobin && cp $bin $runner && chmod +x $runner")
+    assert s4 == 0u8
+    let env4 = "HOME=$home4 XDG_CONFIG_HOME=$home4/.config XDG_DATA_HOME=$home4/.local/share CLAUDE_CONFIG_DIR=$home4/.claude PATH=$nobin BTK_HOME=$home4/.btk"
+    let (i4, o4, _) = adp_run_shell("$env4 $runner init --agent claude-code --dry-run --json")
+    assert i4 == 0u8
+    assert adp_is_valid_json(o4)
+    assert o4.contains("warning")
+    assert o4.contains("could not resolve")
+
+    // Rules-only adapters generate neither hooks nor plugins, so they do not need the binary warning.
+    let home5 = tmp.join("home5")?
+    let (s5, _, _) = adp_run_shell("mkdir -p $home5")
+    assert s5 == 0u8
+    let env5 = "HOME=$home5 XDG_CONFIG_HOME=$home5/.config XDG_DATA_HOME=$home5/.local/share PATH=$nobin BTK_HOME=$home5/.btk"
+    let (i5, o5, _) = adp_run_shell("$env5 $runner init --agent openhands --dry-run --json")
+    assert i5 == 0u8
+    assert adp_is_valid_json(o5)
+    assert !o5.contains("could not resolve a runnable btk")
+    }
+}
+
+/// regression: pre-existing instruction content is never echoed in install or uninstall dry-runs,
+/// in either JSON or human output, and malformed settings errors stay structural too.
+test "dry-run hides instruction secrets in install and uninstall output" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-instrsec")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let fake_bin = tmp.join("bin")?
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let secret = "INSTRUCTION_SECRET_XYZ123"
+    let instruction = "$home/.claude/CLAUDE.md"
+    let original = "# local notes\n$secret\n"
+    std.sys.Fs.make_dir_all("$home/.claude")?
+    std.sys.write_text(instruction, original)?
+    let (sc, _, _) = adp_run_shell("mkdir -p $fake_bin && printf '#!/bin/sh' > $fake_bin/btk && chmod +x $fake_bin/btk")
+    assert sc == 0u8
+    let env = "HOME=$home XDG_CONFIG_HOME=$home/.config XDG_DATA_HOME=$home/.local/share CLAUDE_CONFIG_DIR=$home/.claude PATH=$fake_bin:/usr/bin:/bin BTK_HOME=$home/.btk"
+
+    let (dc, dout, _) = adp_run_shell("$env $bin init --agent claude-code --dry-run --json")
+    assert dc == 0u8
+    assert adp_is_valid_json(dout)
+    assert !dout.contains(secret)
+    assert dout.contains("instruction file: marker-fenced BTK section (content omitted)")
+    assert adp_read_file(instruction) == original
+
+    let (hc, hout, _) = adp_run_shell("$env $bin init --agent claude-code --dry-run")
+    assert hc == 0u8
+    assert !hout.contains(secret)
+    assert hout.contains("content omitted")
+
+    let (ic, iout, _) = adp_run_shell("$env $bin init --agent claude-code --json")
+    assert ic == 0u8
+    assert !iout.contains(secret)
+    assert adp_read_file(instruction).contains(secret)
+
+    let (uc, uout, _) = adp_run_shell("$env $bin uninstall --agent claude-code --dry-run --json")
+    assert uc == 0u8
+    assert adp_is_valid_json(uout)
+    assert !uout.contains(secret)
+    assert uout.contains("instruction file: strip BTK block (content omitted)")
+
+    let (uhc, uhout, _) = adp_run_shell("$env $bin uninstall --agent claude-code --dry-run")
+    assert uhc == 0u8
+    assert !uhout.contains(secret)
+    assert uhout.contains("content omitted")
+
+    // Invalid JSON errors are reported without quoting the offending settings document.
+    let bad_home = tmp.join("badhome")?
+    let bad_settings = "$bad_home/.claude/settings.json"
+    std.sys.Fs.make_dir_all("$bad_home/.claude")?
+    std.sys.write_text(bad_settings, "{\"env\":{\"TEST_SECRET\":\"$secret\"},")?
+    let bad_env = "HOME=$bad_home XDG_CONFIG_HOME=$bad_home/.config CLAUDE_CONFIG_DIR=$bad_home/.claude PATH=$fake_bin:/usr/bin:/bin BTK_HOME=$bad_home/.btk"
+    let (bjc, bjout, bjerr) = adp_run_shell("$bad_env $bin init --agent claude-code --dry-run --json")
+    assert bjc == 1u8
+    assert !bjout.contains(secret)
+    assert !bjerr.contains(secret)
+    let (bhc, bhout, bherr) = adp_run_shell("$bad_env $bin init --agent claude-code --dry-run")
+    assert bhc == 1u8
+    assert !bhout.contains(secret)
+    assert !bherr.contains(secret)
+    let (buc, buout, buerr) = adp_run_shell("$bad_env $bin uninstall --agent claude-code --dry-run --json")
+    assert buc == 1u8
+    assert !buout.contains(secret)
+    assert !buerr.contains(secret)
+    }
+}
+
+/// regression: chmod happens before atomic publication, existing 0600/0644 modes are preserved,
+/// and a readable mode drift is repaired even when the file content is already up to date.
+test "permissions survive restrictive umask and mode drift is repaired" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-modes")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let fake_bin = tmp.join("bin")?
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let settings = "$home/.claude/settings.json"
+    let instructions = "$home/.claude/CLAUDE.md"
+    std.sys.Fs.make_dir_all("$home/.claude")?
+    std.sys.write_text(settings, "{\"hooks\":{}}\n")?
+    std.sys.write_text(instructions, "# user notes\n")?
+    let (sc, _, _) = adp_run_shell("mkdir -p $fake_bin && printf '#!/bin/sh' > $fake_bin/btk && chmod +x $fake_bin/btk && chmod 600 $settings && chmod 644 $instructions")
+    assert sc == 0u8
+    let env = "HOME=$home XDG_CONFIG_HOME=$home/.config XDG_DATA_HOME=$home/.local/share CLAUDE_CONFIG_DIR=$home/.claude PATH=$fake_bin:/usr/bin:/bin BTK_HOME=$home/.btk"
+
+    let (ic, iout, _) = adp_run_shell("umask 0777; $env $bin init --agent claude-code --json")
+    assert ic == 0u8
+    assert adp_is_valid_json(iout)
+    assert !iout.contains("\"action\":\"error\"")
+    assert adp_mode(settings) == 0o600u32
+    assert adp_mode("$settings.btk.bak") == 0o600u32
+    assert adp_mode(instructions) == 0o644u32
+    assert adp_mode("$home/.claude/skills/btk/SKILL.md") == 0o644u32
+    assert adp_mode("$home/.claude/skills") == 0o755u32
+    assert adp_mode("$home/.claude/skills/btk") == 0o755u32
+
+    // Tightening a 0644 file to 0600 after first init must NEVER be re-broadened back to 0644
+    // from `.btk.bak`, and a 000 backup must NEVER brick live config permissions.
+    let home644 = tmp.join("home644")?
+    let settings644 = "$home644/.claude/settings.json"
+    std.sys.Fs.make_dir_all("$home644/.claude")?
+    std.sys.write_text(settings644, "{\"hooks\":{}}\n")?
+    let (c644, _, _) = adp_run_shell("chmod 644 $settings644")
+    assert c644 == 0u8
+    let env644 = "HOME=$home644 XDG_CONFIG_HOME=$home644/.config XDG_DATA_HOME=$home644/.local/share CLAUDE_CONFIG_DIR=$home644/.claude PATH=$fake_bin:/usr/bin:/bin BTK_HOME=$home644/.btk"
+    let (ic644, _, _) = adp_run_shell("$env644 $bin init --agent claude-code --json")
+    assert ic644 == 0u8
+    assert adp_mode(settings644) == 0o644u32
+    assert adp_mode("$settings644.btk.bak") == 0o644u32
+
+    let (tight, _, _) = adp_run_shell("chmod 600 $settings644")
+    assert tight == 0u8
+    let (rt, rtout, _) = adp_run_shell("$env644 $bin init --agent claude-code --json")
+    assert rt == 0u8
+    assert rtout.contains("\"changed\":0")
+    assert adp_mode(settings644) == 0o600u32
+    assert adp_mode("$settings644.btk.bak") == 0o644u32
+
+    // Even when content changes (e.g. uninstall/re-init), the live 0600 mode wins over 0644 backup,
+    // and a 000 backup cannot alter the live file's mode.
+    let (zero_bak, _, _) = adp_run_shell("chmod 000 $settings644.btk.bak")
+    assert zero_bak == 0u8
+    let (ut, _, _) = adp_run_shell("$env644 $bin uninstall --agent claude-code --json")
+    assert ut == 0u8
+    assert adp_mode(settings644) == 0o600u32
+    let (it2, _, _) = adp_run_shell("$env644 $bin init --agent claude-code --json")
+    assert it2 == 0u8
+    assert adp_mode(settings644) == 0o600u32
+    let (_, _, _) = adp_run_shell("chmod 600 $settings644.btk.bak")
+    }
+}
+
+/// regression: a final settings symlink stays a symlink while its regular target is backed up and
+/// updated; hardlinked files fail closed instead of silently diverging their shared inode.
+test "symlinked settings write their target and hardlinked settings fail closed" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-links")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let fake_bin = tmp.join("bin")?
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let (bc, _, _) = adp_run_shell("mkdir -p $fake_bin && printf '#!/bin/sh' > $fake_bin/btk && chmod +x $fake_bin/btk")
+    assert bc == 0u8
+
+    let home = tmp.join("home")?
+    let dir = "$home/.claude"
+    let target = "$dir/real-settings.json"
+    let link = "$dir/settings.json"
+    let original = "{\"hooks\":{},\"user\":true}"
+    let (sc, _, _) = adp_run_shell("mkdir -p $dir && printf '%s' '$original' > $target && ln -s real-settings.json $link")
+    assert sc == 0u8
+    let env = "HOME=$home XDG_CONFIG_HOME=$home/.config XDG_DATA_HOME=$home/.local/share CLAUDE_CONFIG_DIR=$dir PATH=$fake_bin:/usr/bin:/bin BTK_HOME=$home/.btk"
+    let (ic, iout, _) = adp_run_shell("$env $bin init --agent claude-code --json")
+    assert ic == 0u8
+    assert adp_is_valid_json(iout)
+    assert !iout.contains("\"action\":\"error\"")
+    let (lc, _, _) = adp_run_shell("test -L $link")
+    assert lc == 0u8
+    assert adp_read_file(target).contains("btk hook PostToolUse --harness claude-code")
+    assert adp_exists("$target.btk.bak")
+    assert adp_read_file("$target.btk.bak") == original
+
+    let (uc, uout, _) = adp_run_shell("$env $bin uninstall --agent claude-code --json")
+    assert uc == 0u8
+    assert adp_is_valid_json(uout)
+    let (ulc, _, _) = adp_run_shell("test -L $link")
+    assert ulc == 0u8
+    assert !adp_read_file(target).contains("btk hook")
+
+    let home2 = tmp.join("home2")?
+    let dir2 = "$home2/.claude"
+    let hard = "$dir2/settings.json"
+    let sibling = "$dir2/settings-copy.json"
+    let (hc, _, _) = adp_run_shell("mkdir -p $dir2 && printf '%s' '$original' > $hard && ln $hard $sibling")
+    assert hc == 0u8
+    let env2 = "HOME=$home2 XDG_CONFIG_HOME=$home2/.config XDG_DATA_HOME=$home2/.local/share CLAUDE_CONFIG_DIR=$dir2 PATH=$fake_bin:/usr/bin:/bin BTK_HOME=$home2/.btk"
+    let (fc, fout, ferr) = adp_run_shell("$env2 $bin init --agent claude-code --json")
+    assert fc == 1u8
+    assert fout.trim().is_empty()
+    assert ferr.contains("hardlinked")
+    assert adp_read_file(hard) == original
+    let (samec, _, _) = adp_run_shell("test $hard -ef $sibling")
+    assert samec == 0u8
+
+    // Dry-run must also report hardlinks and dangling symlinks as errors with rc=1.
+    let (hdc, hdout, hderr) = adp_run_shell("$env2 $bin init --agent claude-code --dry-run --json")
+    assert hdc == 1u8
+    assert hdout.trim().is_empty()
+    assert adp_is_valid_json(hderr)
+    assert hderr.contains("hardlinked")
+
+    let home3 = tmp.join("home3")?
+    let dir3 = "$home3/.claude"
+    let (dc3, _, _) = adp_run_shell("mkdir -p $dir3 && ln -s nonexistent-target.json $dir3/settings.json")
+    assert dc3 == 0u8
+    let env3 = "HOME=$home3 XDG_CONFIG_HOME=$home3/.config XDG_DATA_HOME=$home3/.local/share CLAUDE_CONFIG_DIR=$dir3 PATH=$fake_bin:/usr/bin:/bin BTK_HOME=$home3/.btk"
+    let (drc, drout, drerr) = adp_run_shell("$env3 $bin init --agent claude-code --dry-run --json")
+    assert drc == 1u8
+    assert drout.trim().is_empty()
+    assert adp_is_valid_json(drerr)
+    assert drerr.contains("dangling")
+
+    // Symlinked instruction and skill files keep their symlinks on uninstall and clear BTK
+    // content from the resolved targets rather than unlinking the symlink.
+    let home4 = tmp.join("home4")?
+    let dir4 = "$home4/.claude"
+    let instr_target = "$dir4/real-claude.md"
+    let instr_link = "$dir4/CLAUDE.md"
+    let skill_target = "$dir4/real-skill.md"
+    let skill_link = "$dir4/skills/btk/SKILL.md"
+    let (s4, _, _) = adp_run_shell("mkdir -p $dir4/skills/btk && : > $instr_target && ln -s real-claude.md $instr_link && : > $skill_target && ln -s ../../real-skill.md $skill_link")
+    assert s4 == 0u8
+    let env4 = "HOME=$home4 XDG_CONFIG_HOME=$home4/.config XDG_DATA_HOME=$home4/.local/share CLAUDE_CONFIG_DIR=$dir4 PATH=$fake_bin:/usr/bin:/bin BTK_HOME=$home4/.btk"
+    let (i4, _, _) = adp_run_shell("$env4 $bin init --agent claude-code --json")
+    assert i4 == 0u8
+    assert adp_read_file(instr_target).contains("<!-- btk:begin -->")
+    assert adp_read_file(skill_target).contains("btk exec")
+
+    let (u4, _, _) = adp_run_shell("$env4 $bin uninstall --agent claude-code --json")
+    assert u4 == 0u8
+    let (il4, _, _) = adp_run_shell("test -L $instr_link")
+    assert il4 == 0u8
+    assert !adp_read_file(instr_target).contains("<!-- btk:begin -->")
+    let (sl4, _, _) = adp_run_shell("test -L $skill_link")
+    assert sl4 == 0u8
+    assert !adp_read_file(skill_target).contains("btk exec")
+    let (u4_again, u4_out, _) = adp_run_shell("$env4 $bin uninstall --agent claude-code --json")
+    assert u4_again == 0u8
+    assert u4_out.contains("\"changed\":0")
+
+    // Shared skill file (~/.agents/skills/btk/SKILL.md) survives uninstalling one harness while
+    // another sharing harness stays wired, and is removed once the last sharing harness leaves.
+    let home5 = tmp.join("home5")?
+    let (s5, _, _) = adp_run_shell("mkdir -p $home5")
+    assert s5 == 0u8
+    let env5 = "HOME=$home5 XDG_CONFIG_HOME=$home5/.config XDG_DATA_HOME=$home5/.local/share PATH=$fake_bin:/usr/bin:/bin BTK_HOME=$home5/.btk"
+    let (i5, _, _) = adp_run_shell("$env5 $bin init --agent amp --agent goose --agent openhands --json")
+    assert i5 == 0u8
+    let shared_skill = "$home5/.agents/skills/btk/SKILL.md"
+    assert adp_exists(shared_skill)
+    let (u5a, u5a_out, _) = adp_run_shell("$env5 $bin uninstall --agent amp --json")
+    assert u5a == 0u8
+    assert adp_exists(shared_skill)
+    assert u5a_out.contains("shared skill still used by")
+    let (u5b, _, _) = adp_run_shell("$env5 $bin uninstall --agent goose --agent openhands --json")
+    assert u5b == 0u8
+    assert !adp_exists(shared_skill)
+
+    // Copilot's BTK-owned `.copilot/hooks/btk.json` is deleted when only BTK hooks were in it,
+    // and preserved when user-defined hooks remain.
+    let home6 = tmp.join("home6")?
+    let copilot_file = "$home6/.copilot/hooks/btk.json"
+    let (s6, _, _) = adp_run_shell("mkdir -p $home6")
+    assert s6 == 0u8
+    let env6 = "HOME=$home6 XDG_CONFIG_HOME=$home6/.config XDG_DATA_HOME=$home6/.local/share COPILOT_HOME=$home6/.copilot PATH=$fake_bin:/usr/bin:/bin BTK_HOME=$home6/.btk"
+    let (ic6, _, _) = adp_run_shell("$env6 $bin init --agent copilot-cli --json")
+    assert ic6 == 0u8
+    assert adp_exists(copilot_file)
+    let (uc6, _, _) = adp_run_shell("$env6 $bin uninstall --agent copilot-cli --json")
+    assert uc6 == 0u8
+    assert !adp_exists(copilot_file)
+
+    std.sys.Fs.make_dir_all("$home6/.copilot/hooks")?
+    std.sys.write_text(copilot_file, "{\"version\":1,\"hooks\":{\"postToolUse\":[{\"type\":\"command\",\"bash\":\"echo user\"}]}}\n")?
+    let (ic6b, _, _) = adp_run_shell("$env6 $bin init --agent copilot-cli --json")
+    assert ic6b == 0u8
+    let (uc6b, _, _) = adp_run_shell("$env6 $bin uninstall --agent copilot-cli --json")
+    assert uc6b == 0u8
+    assert adp_exists(copilot_file)
+    assert adp_read_file(copilot_file).contains("echo user")
+    assert !adp_read_file(copilot_file).contains("btk hook")
+    }
+}
+
+/// regression: a relative PATH entry is resolved against init's cwd before being embedded, and a
+/// symlinked `./btk` invocation keeps the invoked `btk` path instead of canonicalizing it to a
+/// target basename such as `token-killer`.
+test "relative PATH entries and symlinked argv zero resolve to a btk path" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-relpath")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let root = std.path.resolve(".")?
+    let bin_abs = if std.path.is_abs(bin.clone()) { bin.clone() } else { std.path.normalize(std.path.join(root, bin)) }
+    let tmp_path = tmp.path()
+    let corpus = "$root/corpus/capabilities.yaml"
+
+    let home = tmp.join("home")?
+    let relbin = tmp.join("relbin")?
+    let (sc, _, _) = adp_run_shell("mkdir -p $home $relbin && printf '#!/bin/sh' > $relbin/btk && chmod +x $relbin/btk")
+    assert sc == 0u8
+    let rel_env = "HOME=$home XDG_CONFIG_HOME=$home/.config CLAUDE_CONFIG_DIR=$home/.claude PATH=relbin:/usr/bin:/bin BTK_HOME=$home/.btk BTK_CORPUS=$corpus"
+    let (rc, rout, _) = adp_run_shell("(cd $tmp_path && $rel_env $bin_abs init --agent claude-code --json)")
+    assert rc == 0u8
+    assert adp_is_valid_json(rout)
+    assert adp_read_file("$home/.claude/settings.json").contains("$relbin/btk hook PostToolUse --harness claude-code")
+
+    let home2 = tmp.join("home2")?
+    let run_dir = tmp.join("run")?
+    let target_dir = tmp.join("target")?
+    let (sc2, _, _) = adp_run_shell("mkdir -p $home2 $run_dir $target_dir && cp $bin_abs $target_dir/token-killer && chmod +x $target_dir/token-killer && ln -s ../target/token-killer $run_dir/btk")
+    assert sc2 == 0u8
+    let env2 = "HOME=$home2 XDG_CONFIG_HOME=$home2/.config CLAUDE_CONFIG_DIR=$home2/.claude PATH=/usr/bin:/bin BTK_HOME=$home2/.btk BTK_CORPUS=$corpus"
+    let (ic, iout, _) = adp_run_shell("(cd $run_dir && $env2 ./btk init --agent claude-code --json)")
+    assert ic == 0u8
+    assert adp_is_valid_json(iout)
+    let settings2 = adp_read_file("$home2/.claude/settings.json")
+    assert settings2.contains("$run_dir/btk hook PostToolUse --harness claude-code")
+    assert !settings2.contains("token-killer hook")
+    let (rrc, rrout, _) = adp_run_shell("(cd $run_dir && $env2 ./btk init --agent claude-code --json)")
+    assert rrc == 0u8
+    assert rrout.contains("\"changed\":0")
+    }
+}
+
+/// unit: plugin injection proves both template anchors before replacing the single bare `btk` call;
+/// if either anchor drifts, generation fails closed instead of emitting an unsafe plugin.
+test "plugin injection fails closed when template anchors drift" {
+    let missing_import = "function x() {\n  execFileSync(\"btk\", [\"hook\"])\n}\n"
+    match btk.adapters.plugin_with_btk(missing_import, "/opt/btk".clone()) {
+        .Ok(_) => assert false,
+        .Err(msg) => assert msg.contains("import anchor"),
+    }
+
+    let missing_call = "import { execFileSync } from \"node:child_process\"\nfunction x() {}\n"
+    match btk.adapters.plugin_with_btk(missing_call, "/opt/btk".clone()) {
+        .Ok(_) => assert false,
+        .Err(msg) => assert msg.contains("invocation anchor"),
+    }
+
+    let valid = "import { execFileSync } from \"node:child_process\"\nfunction x() {\n  execFileSync(\"btk\", [\"hook\"])\n}\n"
+    match btk.adapters.plugin_with_btk(valid, "/opt/btk bin/btk".clone()) {
+        .Ok(injected) => {
+            assert injected.contains("const BTK_BIN = \"/opt/btk bin/btk\"")
+            assert !injected.contains("execFileSync(\"btk\"")
+            assert injected.contains("execFileSync(BTK_BIN,")
+        },
+        .Err(_) => assert false,
     }
 }

@@ -271,7 +271,7 @@ fn render_human(detections: Vec<Detection>, ops: Vec<FileOp>, notes: Vec<str>, c
 }
 
 /// The adapters entry point: `btk init` and `btk uninstall`.
-pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     let command = if args.len() > 0u64 { args[0u64].clone() } else { "init".clone() }
     let rest: [str] = if args.len() > 1u64 { args[1u64..] } else { [] }
     let opts = match parse_options(rest) {
@@ -292,6 +292,7 @@ pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sy
         ids_known.push(d.id.clone())
     }
 
+    let resolved_btk = resolve_btk_binary()
     let notes: Vec<str> = Vec.new()
     let selected: Vec<str> = Vec.new()
     if opts.agent.len() > 0u64 {
@@ -348,14 +349,30 @@ pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sy
         }
     }
 
+    let binary_needed = false
+    for id in unique.clone() {
+        match spec_for(id.clone()) {
+            .Some(spec) => if !spec.settings.is_empty() || !spec.plugin.is_empty() {
+                binary_needed = true
+            },
+            .None => (),
+        }
+    }
+    if command == "init" && binary_needed {
+        match resolved_btk.clone() {
+            .None => notes.push("warning: could not resolve a runnable btk binary on PATH or at ~/.local/bin/btk; generated hooks use bare `btk` and may fail until btk is on PATH".clone()),
+            .Some(_) => (),
+        }
+    }
+
     let plans: Vec<PlannedWrite> = Vec.new()
-    for id in unique {
+    for id in unique.clone() {
         match spec_for(id.clone()) {
             .Some(spec) => {
                 if command == "uninstall" {
-                    plan_uninstall(spec.clone(), mut plans)
+                    plan_uninstall_with_context(spec.clone(), unique.clone(), mut plans)
                 } else {
-                    plan_install(spec.clone(), mut plans)
+                    plan_install_with(spec.clone(), resolved_btk.clone(), mut plans)
                 }
                 if !spec.trust_note.is_empty() {
                     notes.push(spec.trust_note.clone())
@@ -366,36 +383,64 @@ pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sy
     }
 
     let mut_changed = 0u64
+    let failures: Vec<ApplyFailure> = Vec.new()
     let ops_json: Vec<FileOp> = Vec.new()
     let previews: Vec<str> = Vec.new()
+    let plan_failed = false
     for i in 0..plans.len() {
-        let item = plans[i]
+        let item = plans[i].clone()
         ops_json.push(item.op.clone())
         previews.push(item.op.preview.clone())
-        if !opts.dry_run {
-            let action = item.op.action.clone()
-            if action == "error" {
+        if item.op.action == "error" {
+            plan_failed = true
+            if !opts.dry_run {
                 notes.push("${item.op.path}: ${item.op.detail}")
             }
         }
     }
 
     if !opts.dry_run {
-        mut_changed = apply_plan(plans)
+        let report = apply_plan_report(plans)
+        mut_changed = report.changed
+        failures = report.failures
     }
 
+    let final_ops: Vec<FileOp> = Vec.new()
+    for i in 0..ops_json.len() {
+        let op = ops_json[i].clone()
+        let action = op.action.clone()
+        let detail = op.detail.clone()
+        let preview_text = op.preview.clone()
+        for f in failures.clone() {
+            if f.index == i {
+                action = "error".clone()
+                detail = f.message.clone()
+                preview_text = "".clone()
+                notes.push("${f.path}: ${f.message}")
+            }
+        }
+        final_ops.push(FileOp {
+            harness: op.harness.clone(),
+            path: op.path.clone(),
+            action: action,
+            detail: detail,
+            preview: preview_text,
+        })
+    }
+
+    let exit_code = if plan_failed || failures.len() > 0u64 { 1u8 } else { 0u8 }
     if opts.json {
         let report = InitReport {
             command: command.clone(),
             dry_run: opts.dry_run,
             corpus: corpus_path.clone(),
             detected: json_detections(detections.clone()),
-            ops: ops_json.clone(),
+            ops: final_ops.clone(),
             notes: notes.clone(),
             changed: mut_changed,
         }
-        return btk.cli.Reply { text: "${std.json.encode(report)}\n", code: 0u8 }
+        return btk.cli.Reply { text: "${std.json.encode(report)}\n", code: exit_code }
     }
-    let text = render_human(detections, ops_json, notes, command, opts.dry_run, previews, mut_changed)
-    btk.cli.Reply { text: text, code: 0u8 }
+    let text = render_human(detections, final_ops, notes, command, opts.dry_run, previews, mut_changed)
+    btk.cli.Reply { text: text, code: exit_code }
 }

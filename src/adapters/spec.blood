@@ -91,7 +91,85 @@ fn opencode_config_dir() -> str needs { std.sys.Env } {
 }
 
 fn agents_skill() -> str needs { std.sys.Env } {
-    under(home_dir(), ["..".clone(), ".agents".clone(), "btk".clone(), "SKILL.md".clone()])
+    under(home_dir(), [".agents".clone(), "skills".clone(), "btk".clone(), "SKILL.md".clone()])
+}
+
+fn is_executable_file(path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { _ => return false }
+    let final_stat = if st.kind == std.sys.FileKind.Symlink {
+        let resolved = std.sys.Fs.resolve(path) catch { _ => return false }
+        std.sys.Fs.stat(resolved) catch { _ => return false }
+    } else {
+        st
+    }
+    final_stat.kind == std.sys.FileKind.File && (final_stat.mode & 0o111u16) != 0u16
+}
+
+fn lexical_absolute(path: str) -> Option<str> needs { std.sys.Fs } {
+    if path.is_empty() {
+        return .None
+    }
+    if std.path.is_abs(path.clone()) {
+        return .Some(std.path.normalize(path))
+    }
+    let cwd = std.path.resolve(".".clone()) catch { _ => return .None }
+    .Some(std.path.normalize(std.path.join(cwd, path)))
+}
+
+fn usable_btk_path(path: str) -> Option<str> needs { std.sys.Fs } {
+    match lexical_absolute(path) {
+        .Some(candidate) => if is_executable_file(candidate.clone()) { .Some(candidate) } else { .None },
+        .None => .None,
+    }
+}
+
+fn btk_on_path() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let raw = std.sys.Env.var("PATH") ?? "".clone()
+    for dir in std.path.split_paths(raw) {
+        if !dir.trim().is_empty() {
+            match usable_btk_path(std.path.join(dir.clone(), "btk".clone())) {
+                .Some(path) => return .Some(path),
+                .None => (),
+            }
+            match usable_btk_path(std.path.join(dir.clone(), "btk.exe".clone())) {
+                .Some(path) => return .Some(path),
+                .None => (),
+            }
+        }
+    }
+    .None
+}
+
+/// Resolve a runnable btk executable for generated hooks and plugins. Prefers `btk` on PATH, then
+/// the installer's `~/.local/bin/btk`, then the currently running binary when invoked as `btk`.
+/// Relative PATH entries are resolved against init's current working directory and embedded as
+/// absolute paths; empty PATH entries are deliberately not searched.
+pub fn resolve_btk_binary() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    match btk_on_path() {
+        .Some(path) => return .Some(path),
+        .None => (),
+    }
+    let local = under(home_dir(), [".local".clone(), "bin".clone(), "btk".clone()])
+    match usable_btk_path(local) {
+        .Some(path) => return .Some(path),
+        .None => (),
+    }
+    match std.os.argv0_bytes() {
+        .Some(raw) => {
+            let raw_path = raw.to_str() catch { _ => "".clone() }
+            if raw_path.contains("/") {
+                let name = std.path.file_name(raw_path.clone()) catch { _ => "".clone() }
+                if name == "btk" || name == "btk.exe" {
+                    match usable_btk_path(raw_path) {
+                        .Some(path) => return .Some(path),
+                        .None => (),
+                    }
+                }
+            }
+        },
+        .None => (),
+    }
+    .None
 }
 
 fn events_of(names: Vec<str>) -> Vec<str> {
@@ -353,8 +431,37 @@ pub fn spec_for(id: str) -> Option<AdapterSpec> needs { std.sys.Env } {
     }
 }
 
-fn handler(event_name: str, harness: str, style: HookStyle) -> std.json.Value {
-    let command = "btk hook $event_name --harness $harness"
+fn shell_safe_byte(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8)
+        || b == 47u8 || b == 46u8 || b == 95u8 || b == 45u8 || b == 43u8 || b == 58u8
+        || b == 64u8 || b == 44u8 || b == 61u8
+}
+
+fn shell_quote_path(path: str) -> str {
+    if path.is_empty() {
+        return "''".clone()
+    }
+    let bytes: [u8] = path
+    let safe = true
+    for i in 0..bytes.len() {
+        if !shell_safe_byte(bytes[i]) {
+            safe = false
+        }
+    }
+    if safe {
+        path.clone()
+    } else {
+        let escaped = path.replace("'", "'\\''")
+        "'$escaped'".clone()
+    }
+}
+
+fn hook_command(event_name: str, harness: str, btk_bin: str) -> str {
+    "${shell_quote_path(btk_bin)} hook $event_name --harness $harness"
+}
+
+fn handler(event_name: str, harness: str, style: HookStyle, btk_bin: str) -> std.json.Value {
+    let command = hook_command(event_name, harness, btk_bin)
     if style == HookStyle.Gemini {
         let keys = Vec.new()
         let vals = Vec.new()
@@ -380,7 +487,7 @@ fn handler(event_name: str, harness: str, style: HookStyle) -> std.json.Value {
     }
 }
 
-fn hook_group(event_name: str, harness: str, style: HookStyle) -> std.json.Value {
+fn hook_group(event_name: str, harness: str, style: HookStyle, btk_bin: str) -> std.json.Value {
     let keys = Vec.new()
     let vals = Vec.new()
     keys.push("matcher".clone())
@@ -390,43 +497,157 @@ fn hook_group(event_name: str, harness: str, style: HookStyle) -> std.json.Value
         vals.push(bool_value(false))
     }
     let handlers = Vec.new()
-    handlers.push(handler(event_name, harness, style))
+    handlers.push(handler(event_name, harness, style, btk_bin))
     keys.push("hooks".clone())
     vals.push(list_value(handlers))
     object_value(keys, vals)
 }
 
-fn flat_entry(event_name: str, harness: str) -> std.json.Value {
+fn flat_entry(event_name: str, harness: str, btk_bin: str) -> std.json.Value {
     let keys = Vec.new()
     let vals = Vec.new()
     keys.push("matcher".clone())
     vals.push(str_value("*".clone()))
     keys.push("command".clone())
-    vals.push(str_value("btk hook $event_name --harness $harness"))
+    vals.push(str_value(hook_command(event_name, harness, btk_bin)))
     object_value(keys, vals)
 }
 
+fn shell_space_byte(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+fn push_shell_token(mut tokens: Vec<str>, mut current: std.bytes.Bytes, has_current: bool) {
+    if has_current {
+        let text = current.to_str() catch { _ => "".clone() }
+        tokens.push(text)
+        current.clear()
+    }
+}
+
+/// Split the shell command lines harnesses store in hook config just far enough to identify the
+/// generated command exactly. This understands the single-quote form `shell_quote_path` emits,
+/// including the `'\''` representation of an apostrophe, plus backslash escaping outside single
+/// quotes. It deliberately does not expand variables, commands or globs: those are not the plain
+/// executable invocation BTK generates, so they can never identify a BTK-owned hook.
+fn shell_words(command: str) -> Option<Vec<str>> {
+    let tokens: Vec<str> = Vec.new()
+    let current = std.bytes.Bytes.with_capacity(command.len())
+    let has_current = false
+    let in_single = false
+    let i = 0u64
+    while i < command.len() {
+        let b = command.byte(i)
+        if in_single {
+            if b == 39u8 {
+                in_single = false
+            } else {
+                current.push_byte(b)
+                has_current = true
+            }
+        } else if shell_space_byte(b) {
+            push_shell_token(mut tokens, mut current, has_current)
+            has_current = false
+        } else if b == 39u8 {
+            in_single = true
+            has_current = true
+        } else if b == 92u8 {
+            if i + 1u64 >= command.len() {
+                return .None
+            }
+            i += 1u64
+            current.push_byte(command.byte(i))
+            has_current = true
+        } else {
+            current.push_byte(b)
+            has_current = true
+        }
+        i += 1u64
+    }
+    if in_single {
+        return .None
+    }
+    push_shell_token(mut tokens, mut current, has_current)
+    .Some(tokens)
+}
+
+fn path_leaf_posix(path: str) -> str {
+    let start = 0u64
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if b == 47u8 || (std.os.windows() && b == 92u8) {
+            start = i + 1u64
+        }
+    }
+    path[start..path.len()].clone()
+}
+
+fn executable_is_btk(word: str) -> bool {
+    let leaf = path_leaf_posix(word)
+    leaf == "btk" || leaf == "btk.exe"
+}
+
+/// True only for the exact command shape BTK writes: an executable whose final path component is
+/// `btk`/`btk.exe` (bare, relative, absolute, or shell-single-quoted), then exactly
+/// `hook <event> --harness <harness>`. Prefixes such as `echo`, lookalike binary names such as
+/// `mybtk-wrapper`, harness suffixes such as `claude-code-extra`, and trailing shell text are all
+/// user-owned text and never match.
+fn command_is_btk_hook(command: str, harness: str) -> bool {
+    let words = match shell_words(command) {
+        .Some(ws) => ws,
+        .None => return false,
+    }
+    if words.len() != 5u64 {
+        return false
+    }
+    executable_is_btk(words[0u64].clone())
+        && words[1u64] == "hook"
+        && !words[2u64].is_empty()
+        && words[3u64] == "--harness"
+        && words[4u64] == harness
+}
+
 fn handler_is_btk(handler: std.json.Value, harness: str) -> bool {
+    match get_str(handler.clone(), "type") {
+        .Some(kind) => if kind != "command" {
+            return false
+        },
+        // Cursor-flat and older generated entries carry only the command shape.
+        .None => (),
+    }
     match get_str(handler, "command") {
-        .Some(cmd) => cmd.contains("btk hook") && cmd.contains("--harness $harness"),
+        .Some(cmd) => command_is_btk_hook(cmd, harness),
         .None => false,
     }
 }
 
-fn entry_is_btk(entry: std.json.Value, harness: str) -> bool {
+/// Remove BTK-owned handlers from one hook entry. A group containing user sibling handlers is
+/// kept with only those siblings; a group becomes empty (or is itself a flat BTK command) is
+/// dropped. Anything else is returned byte-for-byte as a user-owned entry.
+fn without_btk_handlers(entry: std.json.Value, harness: str) -> Option<std.json.Value> {
     if handler_is_btk(entry.clone(), harness) {
-        return true
+        return .None
     }
     match get(entry.clone(), "hooks") {
         .Some(list) => {
+            let kept = Vec.new()
+            let removed = false
             for item in as_list(list) {
                 if handler_is_btk(item.clone(), harness) {
-                    return true
+                    removed = true
+                } else {
+                    kept.push(item.clone())
                 }
             }
-            false
+            if !removed {
+                .Some(entry.clone())
+            } else if kept.len() == 0u64 {
+                .None
+            } else {
+                .Some(put(entry, "hooks".clone(), list_value(kept)))
+            }
         },
-        .None => false,
+        .None => .Some(entry.clone()),
     }
 }
 
@@ -464,6 +685,10 @@ fn with_version(root: std.json.Value, style: HookStyle) -> std.json.Value {
 /// Merge BTK's hook entries into an existing config document. Existing user hooks are preserved;
 /// re-running replaces BTK's own entries instead of duplicating them.
 pub fn patch_hooks_text(existing: str, spec: AdapterSpec) -> Result<str, str> {
+    patch_hooks_text_with(existing, spec, "btk".clone())
+}
+
+pub fn patch_hooks_text_with(existing: str, spec: AdapterSpec, btk_bin: str) -> Result<str, str> {
     let parsed = parse_text(existing)
     let root = match parsed {
         .Ok(v) => v,
@@ -477,14 +702,15 @@ pub fn patch_hooks_text(existing: str, spec: AdapterSpec) -> Result<str, str> {
     for ev in spec.events {
         let kept = Vec.new()
         for item in hook_entry_list(updated_hooks.clone(), ev.clone()) {
-            if !entry_is_btk(item.clone(), spec.id.clone()) {
-                kept.push(item.clone())
+            match without_btk_handlers(item.clone(), spec.id.clone()) {
+                .Some(kept_entry) => kept.push(kept_entry),
+                .None => (),
             }
         }
         if spec.style == HookStyle.CursorFlat {
-            kept.push(flat_entry(ev.clone(), spec.id.clone()))
+            kept.push(flat_entry(ev.clone(), spec.id.clone(), btk_bin.clone()))
         } else {
-            kept.push(hook_group(ev.clone(), spec.id.clone(), spec.style))
+            kept.push(hook_group(ev.clone(), spec.id.clone(), spec.style, btk_bin.clone()))
         }
         updated_hooks = put(updated_hooks, ev.clone(), list_value(kept))
     }
@@ -531,8 +757,9 @@ pub fn unpatch_hooks_text(existing: str, spec: AdapterSpec) -> Result<str, str> 
         let ev = events[i].clone()
         let kept = Vec.new()
         for item in as_list(values[i].clone()) {
-            if !entry_is_btk(item.clone(), spec.id.clone()) {
-                kept.push(item.clone())
+            match without_btk_handlers(item.clone(), spec.id.clone()) {
+                .Some(kept_entry) => kept.push(kept_entry),
+                .None => (),
             }
         }
         if kept.len() > 0u64 {
@@ -584,11 +811,71 @@ fn raw_empty_object() -> std.json.Value {
     empty_object()
 }
 
+/// True when Copilot's BTK-owned hook file (`.copilot/hooks/btk.json`) has no remaining hooks
+/// or user keys after BTK entries are stripped (only empty or `{"version": ...}`).
+pub fn is_empty_copilot_hooks(text: str) -> bool {
+    match parse_text(text) {
+        .Ok(std.json.Value.Object { keys, .. }) => {
+            if keys.len() == 0u64 {
+                true
+            } else if keys.len() == 1u64 && keys[0u64] == "version" {
+                true
+            } else {
+                false
+            }
+        },
+        _ => false,
+    }
+}
+
+fn count_substring(text: str, needle: str) -> u64 {
+    if needle.is_empty() {
+        return 0u64
+    }
+    let count = 0u64
+    let from = 0u64
+    while from <= text.len() {
+        let at: u64 = std.text.find_from(text, needle, from) catch { _ => text.len() }
+        if at >= text.len() {
+            break
+        }
+        count += 1u64
+        from = at + needle.len()
+    }
+    count
+}
+
+fn plugin_with_btk(template: str, btk_bin: str) -> Result<str, str> {
+    let import_anchor = "import { execFileSync } from \"node:child_process\"\n"
+    let call_anchor = "execFileSync(\"btk\","
+    if count_substring(template.clone(), import_anchor.clone()) != 1u64 {
+        return .Err("plugin template import anchor changed; refusing unsafe plugin generation")
+    }
+    if count_substring(template.clone(), call_anchor.clone()) != 1u64 {
+        return .Err("plugin template btk invocation anchor changed; refusing unsafe plugin generation")
+    }
+    let literal = std.json.encode(btk_bin)
+    let with_const = template.replace(
+        import_anchor,
+        "import { execFileSync } from \"node:child_process\"\n\nconst BTK_BIN = $literal\n",
+    )
+    let injected = with_const.replace(call_anchor.clone(), "execFileSync(BTK_BIN,")
+    if count_substring(injected.clone(), call_anchor) != 0u64 || count_substring(injected.clone(), "execFileSync(BTK_BIN,".clone()) != 1u64 {
+        return .Err("plugin template injection did not replace the btk invocation exactly once")
+    }
+    .Ok(injected)
+}
+
 /// The TypeScript plugin opencode loads from its plugins directory. It shapes tool output,
 /// injects memory context, and bridges model requests through the BTK request-hook bridge.
 /// Every BTK call is wrapped and fail-open: a missing binary or malformed reply leaves the
 /// harness's own behaviour untouched.
-pub fn plugin_source() -> str {
+pub fn plugin_source() -> Result<str, str> {
+    plugin_source_with("btk".clone())
+}
+
+pub fn plugin_source_with(btk_bin: str) -> Result<str, str> {
+    plugin_with_btk(
     """
 // btk:begin — managed by `btk init`, removed by `btk uninstall`
 import { execFileSync } from "node:child_process"
@@ -710,12 +997,19 @@ export default async function Btk() {
   }
 }
 // btk:end
-"""
+""",
+        btk_bin,
+    )
 }
 
 /// Kilo Code plugin (TS, `@kilocode/plugin` hook names per research/harnesses.md). Path and
 /// plugin API are marked unverified in the corpus.
-pub fn kilo_plugin_source() -> str {
+pub fn kilo_plugin_source() -> Result<str, str> {
+    kilo_plugin_source_with("btk".clone())
+}
+
+pub fn kilo_plugin_source_with(btk_bin: str) -> Result<str, str> {
+    plugin_with_btk(
     """
 // btk:begin — managed by `btk init`, removed by `btk uninstall`
 import { Plugin } from "@kilocode/plugin"
@@ -750,14 +1044,21 @@ export default Plugin.define({
   },
 })
 // btk:end
-"""
+""",
+        btk_bin,
+    )
 }
 
 /// The Cline SDK plugin installed at ~/.cline/plugins/btk.ts. Cline's beforeModel hook can
 /// replace request messages; BTK normalizes the message list into a cache-safe request, runs it
 /// through the hook bridge, and maps edited tool results back. Missing BTK or any error returns
 /// undefined so Cline sends the original request unchanged.
-pub fn cline_plugin_source() -> str {
+pub fn cline_plugin_source() -> Result<str, str> {
+    cline_plugin_source_with("btk".clone())
+}
+
+pub fn cline_plugin_source_with(btk_bin: str) -> Result<str, str> {
+    plugin_with_btk(
     """
 // btk:begin — managed by `btk init`, removed by `btk uninstall`
 import { execFileSync } from "node:child_process"
@@ -870,16 +1171,22 @@ const plugin: AgentPlugin = {
 export { plugin }
 export default plugin
 // btk:end
-"""
+""",
+        btk_bin,
+    )
 }
 
-pub fn plugin_source_for(id: str) -> str {
+pub fn plugin_source_for(id: str) -> Result<str, str> {
+    plugin_source_for_with(id, "btk".clone())
+}
+
+pub fn plugin_source_for_with(id: str, btk_bin: str) -> Result<str, str> {
     if id == "kilo-code" {
-        kilo_plugin_source()
+        kilo_plugin_source_with(btk_bin)
     } else if id == "cline" {
-        cline_plugin_source()
+        cline_plugin_source_with(btk_bin)
     } else {
-        plugin_source()
+        plugin_source_with(btk_bin)
     }
 }
 
