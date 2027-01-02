@@ -10,9 +10,47 @@ Package {
         Dep { name: "yaml", source: .Blood }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "crypto.awslc", source: .Blood, caps: [.Random], allow_ffi: true }
+        Dep { name: "tls.awslc", source: .Blood, caps: [.Fs, .Random], allow_ffi: true }
     ]
     grants: [
         Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
         Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
     ]
+    ffi: Ffi {
+        symbols: [
+            "blood_tls_ctx_new",
+            "blood_tls_ctx_free",
+            "blood_tls_conn_new",
+            "blood_tls_conn_add_anchor",
+            "blood_tls_conn_step",
+            "blood_tls_conn_chain_cert",
+            "blood_tls_conn_open_record",
+            "blood_tls_conn_seal_pair",
+            "blood_tls_conn_update_keys",
+            "blood_tls_conn_take_tx",
+            "blood_tls_conn_shutdown",
+            "blood_tls_conn_free",
+            "blood_tls_server_new",
+            "blood_tls_server_add_identity",
+            "blood_tls_server_add_chain_cert",
+            "blood_tls_server_add_name",
+            "blood_tls_server_accept",
+            "blood_tls_server_free",
+            "blood_crypto_hmac",
+            "blood_crypto_pbkdf2_sha256",
+            "blood_crypto_argon2",
+            "blood_crypto_ed25519_public_key",
+            "blood_crypto_ed25519_sign",
+            "blood_crypto_ed25519_verify",
+            "blood_crypto_aes_gcm_seal",
+            "blood_crypto_aes_gcm_open",
+            "blood_crypto_rsa_verify",
+            "blood_crypto_rsa_sign",
+            "blood_crypto_rsa_public_key",
+            "blood_crypto_ecdsa_public_key",
+            "blood_crypto_ecdsa_sign",
+            "blood_crypto_ecdsa_verify",
+        ]
+    }
 }
