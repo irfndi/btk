@@ -541,6 +541,10 @@ pub fn run_ledger(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs,
         }
     }
     match args[0u64] {
+        "help" | "--help" | "-h" => btk.cli.Reply {
+            text: "usage: btk ledger <add|path> [flags]\n  path  print the ledger file path\n  add --before <tokens> --after <tokens> --route <cmd> [--kind k] [--harness h] [--session s] [--ts <unix>] [--json]\n",
+            code: 0u8,
+        },
         "path" => {
             let paths = btk.core.paths.resolve()
             btk.cli.Reply { text: "${paths.ledger_file}\n", code: 0u8 }

@@ -88,6 +88,10 @@ pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sy
     let rest = args[2u64..]
     let path = corpus_path(rest)
     match sub {
+        "help" | "--help" | "-h" => btk.cli.Reply {
+            text: "usage: btk corpus <validate|gen|docs|coverage> [--file <path>] [--check] [--stdout]\n",
+            code: 0u8,
+        },
         "validate" => {
             let corpus = match read_corpus(path) {
                 .Ok(c) => c,

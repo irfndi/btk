@@ -10,7 +10,7 @@ btk — Blood Token Killer: one binary, any harness.
 commands:
   version    print the version
   help       print this message
-  doctor     check config, paths and ledger health
+  doctor     check config, paths and ledger health (--verify checks wired harnesses)
   init       detect installed harnesses and wire BTK into them
   uninstall  remove BTK's hook entries, instruction block and skill files
   gain       summarise tokens saved per command and per session

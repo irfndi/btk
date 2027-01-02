@@ -20,6 +20,9 @@ and registered in `src/cli.blood`.
 | `src/hooks/` | `btk.hooks` | `btk hook` event entry point (shaping and memory context) | shipped |
 | `src/report/` | `btk.report` | opt-in, redacted, deduped defect reporting | shipped |
 | `src/mcp/` | `btk.mcp` | stdio MCP server (recall, memory, context, gain) | shipped |
+| `src/bench/` | `btk.bench` | benchmark corpus replay and savings report | shipped |
+| `src/dedupe/` | `btk.dedupe` | session-scoped output deduplication | shipped |
+| `src/launch.blood` | `btk.launch` | run a harness with the loopback proxy base URL for that child | shipped |
 
 Core files (`src/core/`):
 
@@ -38,14 +41,15 @@ Core files (`src/core/`):
 |---|---|---|---|
 | `btk version` | `cli` | shipped | print `btk <version>` |
 | `btk help` | `cli` | shipped | print usage |
-| `btk doctor [--json]` | `core` | shipped | report version, config state, ledger path, `BTK_HOME` |
+| `btk doctor [--json] [--verify]` | `core` (+ `adapters`) | shipped | report version, config state, ledger path, `BTK_HOME`; `--verify` checks every wired harness |
 | `btk gain [--since <N\|30s\|15m\|24h\|7d\|2w>] [--harness <name>] [--json]` | `ledger` | shipped | tokens saved per command and per session |
 | `btk ledger <add\|path>` | `ledger` | shipped | write one event / print ledger path (used by layers and integration tests) |
 | `btk corpus validate [--file <p>]` | `corpus` | shipped | schema + enum checks over `corpus/capabilities.yaml` |
 | `btk corpus gen [--file <p>] [--stdout] [--check]` | `corpus` | shipped | regenerate `corpus/compatibility-matrix.md` deterministically (`--check` fails when stale) |
 | `btk corpus coverage [--file <p>]` | `corpus` | shipped | fail when a capability has no evidence or harness mapping, or an implemented capability has no named evidence artefact |
 | `btk corpus docs [--file <p>] [--check] [--stdout]` | `corpus` | shipped | regenerate `docs/capabilities.md` and the compatibility matrix; `--check` fails when either is stale |
-| `btk init [--dry-run] ...` / `btk uninstall` | `adapters` | shipped | detect harnesses and install/remove wiring |
+| `btk bench [--corpus <dir>] [--json]` | `bench` | shipped | replay the benchmark corpus, compare savings and invariants |
+| `btk init [--dry-run] [--mcp] [--proxy] ...` / `btk uninstall` | `adapters` | shipped | detect harnesses and install/remove wiring (23 adapter ids) |
 | `btk hook <event> [--harness <h>]` | `hooks` | shipped | harness hook entry point |
 | `btk exec [--] <command> [args]` | `exec` | shipped | run a command through output shaping |
 | `btk bypass -- <command> [args]` | `exec` | shipped | run a command unfiltered, preserving stdout/stderr/exit and recording a zero-saved `exec.bypass` ledger row |
@@ -106,7 +110,7 @@ home = true
 enabled = true
 
 [exec]
-max_output_bytes = 65536
+max_output_bytes = 16000   # unused default 65536 behaves as unset; see below
 
 [hooks]
 rewrite_enabled = true          # PreToolUse/BeforeTool command rewriting
@@ -116,14 +120,22 @@ exclude_commands = ["git push"] # program names or argv prefixes that stay as ty
 retention_days = 30              # entries older than this are pruned on save/--prune
 max_entries = 200                # keep at most this many entries (0 = unlimited)
 max_bytes = 67108864             # keep the store under this many bytes (0 = unlimited)
+
+[report]
+enabled = false                  # opt-in defect reporting; disabled unless true
+repo = "irfndi/btk"
+labels = ["btk-report"]
+max_per_day = 5
+api_base = "https://api.github.com"
 ```
 
 `[hooks] rewrite_enabled` defaults to `true`; a malformed config disables rewriting (fail-open) so
 the harness runs the original command. `exclude_commands` matches a program name or an argv prefix.
 
 `[exec] max_output_bytes` is the default stdout budget for `btk exec` (16000 when the key is not
-set); `--budget` overrides it, `0` disables the cap, and values below 256 are raised to 256 so
-the truncation marker and recall pointer always fit.
+set — the config default `65536` is treated as unset); `--budget` overrides it, `0` disables the
+cap, and values below 256 are raised to 256 so the truncation marker and recall pointer always
+fit.
 
 `[proxy]` configures the local gateway. Unknown keys and malformed TOML fall back to defaults, so
 the gateway always starts:
@@ -283,8 +295,9 @@ so run corpus commands from the repository root.
 
 ## 10. Verification
 
-- Property tests (`src/core_tests.blood`, `src/ledger_tests.blood`): budget bounds, token
-  estimator determinism/monotonicity, conservation, fingerprint normalization idempotence.
+- Property tests (`src/core_tests.blood`, `src/ledger_tests.blood`, `src/exec_tests.blood`,
+  `src/fuzz_tests.blood`): budget bounds, token estimator determinism/monotonicity, conservation,
+  fingerprint normalization idempotence, shaping never-expand and fail-open on random bytes.
 - Integration tests (`src/ledger_tests.blood`): build/run the real binary against a temporary
   `BTK_HOME`, write ledger rows, check `btk gain` / `btk gain --json` / `--harness` / `--since`,
   `btk doctor`, and recovery from a corrupt ledger file.
@@ -293,5 +306,12 @@ so run corpus commands from the repository root.
   require an evidence artefact, and malformed corpora report every problem.
 - Replay tests (`src/replay_e2e_tests.blood`): recorded hook payloads and command outputs under
   `tests/fixtures/replay/` are replayed through the built binary (`btk hook`, `btk exec`).
+- Rewrite, filter-pack, MCP, proxy and recall e2e tests: `src/rewrite_tests.blood`,
+  `src/exec_filters_tests.blood`, `src/exec_packs_tests.blood`, `src/mcp_tests.blood`,
+  `src/proxy_e2e_tests.blood`, `src/proxy_retrieve_e2e_tests.blood`,
+  `src/recall_proxy_ux_e2e_tests.blood`.
+- Formal verification: `verify/lean` (sorry-free Lean proofs checked in CI) and `verify/tla`
+  (TLA+ model checks with `irfndi/tla-blood`) in `.github/workflows/verify.yml`.
 - CI runs `blood check`, `blood build`, `blood test`, plus `btk corpus validate`, `btk corpus
-  coverage`, `btk corpus gen --check`, `btk corpus docs --check` and a smoke run.
+  coverage`, `btk corpus gen --check`, `btk corpus docs --check`, `btk bench --corpus bench/corpus`
+  and a smoke run.

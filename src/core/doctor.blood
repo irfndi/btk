@@ -12,6 +12,12 @@ fn flag(args: [str], wanted: str) -> bool {
 /// `btk doctor`: report where BTK keeps its files and whether its config and ledger are usable.
 /// Exit 0 when healthy (a missing config or ledger is normal), 1 when the config is malformed.
 pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    if flag(args, "--help") || flag(args, "-h") {
+        return btk.cli.Reply {
+            text: "usage: btk doctor [--json] [--verify]\n",
+            code: 0u8,
+        }
+    }
     let paths = btk.core.paths.resolve()
     let json = flag(args, "--json")
     let verify_flag = flag(args, "--verify")
