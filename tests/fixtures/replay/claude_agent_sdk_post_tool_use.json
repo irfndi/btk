@@ -1,0 +1,19 @@
+{
+  "session_id": "sdk-sess-7",
+  "transcript_path": "/home/dev/.claude/projects/-workspace-btk/claude-sess-42.jsonl",
+  "cwd": "/workspace/btk",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "pytest -q"
+  },
+  "tool_response": {
+    "stdout": "============================= test session starts ==============================\nplatform linux -- Python 3.12.3, pytest-8.3.4\ncollected 42 items\n\ntests/test_pipeline.py::test_case_00 PASSED\ntests/test_pipeline.py::test_case_01 PASSED\ntests/test_pipeline.py::test_case_02 PASSED\ntests/test_pipeline.py::test_case_03 PASSED\ntests/test_pipeline.py::test_case_04 PASSED\ntests/test_pipeline.py::test_case_05 PASSED\ntests/test_pipeline.py::test_case_06 PASSED\ntests/test_pipeline.py::test_case_07 PASSED\ntests/test_pipeline.py::test_case_08 PASSED\ntests/test_pipeline.py::test_case_09 PASSED\ntests/test_pipeline.py::test_case_10 PASSED\ntests/test_pipeline.py::test_case_11 PASSED\ntests/test_pipeline.py::test_case_12 PASSED\ntests/test_pipeline.py::test_case_13 PASSED\ntests/test_pipeline.py::test_case_14 PASSED\ntests/test_pipeline.py::test_case_15 PASSED\ntests/test_pipeline.py::test_case_16 PASSED\ntests/test_pipeline.py::test_case_17 PASSED\ntests/test_pipeline.py::test_case_18 PASSED\ntests/test_pipeline.py::test_case_19 PASSED\ntests/test_pipeline.py::test_case_20 PASSED\ntests/test_pipeline.py::test_case_21 PASSED\ntests/test_pipeline.py::test_case_22 PASSED\ntests/test_pipeline.py::test_case_23 PASSED\ntests/test_pipeline.py::test_case_24 PASSED\ntests/test_pipeline.py::test_case_25 PASSED\ntests/test_pipeline.py::test_case_26 PASSED\ntests/test_pipeline.py::test_case_27 PASSED\ntests/test_pipeline.py::test_case_28 PASSED\ntests/test_pipeline.py::test_case_29 PASSED\ntests/test_pipeline.py::test_contract FAILED\n\n=================================== FAILURES ===================================\n______________________________ test_contract ___________________________________\nassert shaper.fit(budget) == budget\nE   AssertionError: shaped output exceeded budget\ntests/test_pipeline.py:118: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_pipeline.py::test_contract - AssertionError: shaped output exceeded budget\n30 passed, 1 failed in 0.42s\n",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false
+  },
+  "duration_ms": 431,
+  "permission_mode": "default",
+  "model": "claude-sonnet-4-5"
+}

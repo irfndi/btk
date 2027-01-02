@@ -1,0 +1,349 @@
+namespace btk.acp
+
+// `btk acp`: an Agent Client Protocol v1 relay (JSON-RPC 2.0 over stdio).
+//
+// ACP has no hook event of its own: a client sends `session/prompt`, the agent streams
+// `session/update` notifications carrying tool calls and their results, and the client renders
+// them. BTK sits between the two as a transparent relay: the client's stdin is handed to the
+// agent unchanged (prompts are never touched, so the provider cache prefix is untouched), and
+// the agent's stdout frames are inspected one line at a time. `session/update` `tool_call` /
+// `tool_call_update` text content is shaped with the same engine and budget as `btk exec`, and
+// any lossy cut carries a working `btk exec --recall <id>` pointer to the original text.
+//
+// Fail-open is absolute: a frame that is not UTF-8, not JSON, not a session update, or that
+// cannot be shaped is forwarded byte-for-byte. The agent's stderr and exit status (including
+// signal convention 128+N) pass through unchanged.
+
+pub const USAGE: str = """
+usage: btk acp [--budget <bytes>] -- <agent command> [args...]
+
+Runs an ACP-speaking agent behind BTK's stdio relay. JSON-RPC frames pass through
+untouched; tool-call text in session/update notifications is shaped to the budget,
+and a lossy cut points at `btk exec --recall <id>`.
+
+flags:
+  --budget <bytes>    cap for each shaped tool output (default [exec] max_output_bytes)
+  -h, --help          print this message
+"""
+
+fn field_str(v: std.json.Value, key: str) -> Option<str> {
+    btk.adapters.get_str(v, key)
+}
+
+fn configured_budget() -> u64 needs { std.sys.Env, std.sys.Fs } {
+    let loaded: Result<btk.core.config.Config, btk.core.config.ConfigError> = try {
+        .Ok(btk.core.config.load()?)
+    } catch {
+        e => .Err(e),
+    }
+    match loaded {
+        .Ok(cfg) => cfg.max_output_bytes,
+        .Err(_) => btk.core.config.defaults().max_output_bytes,
+    }
+}
+
+fn usage_error(msg: str) -> btk.cli.Reply {
+    btk.cli.Reply { text: "btk acp: $msg\n$USAGE", code: 2u8 }
+}
+
+/// Which shaping kind applies to this tool call. ACP tool kinds are read/edit/delete/move/
+/// search/execute/think/fetch/switch_mode/other; `rawInput.command` gives the exact argv for
+/// execute tools so the same classifier `btk exec` uses picks git/test/build rules.
+fn shape_kind(update: std.json.Value) -> btk.exec.classify.Kind {
+    let kind = match field_str(update.clone(), "kind") {
+        .Some(k) => k,
+        .None => "".clone(),
+    }
+    if kind == "search" { return .Search }
+    if kind == "fetch" { return .Net }
+    let input = match btk.adapters.get(update.clone(), "rawInput") {
+        .Some(v) => v,
+        .None => return .Generic,
+    }
+    match field_str(input, "command") {
+        .Some(cmd) => {
+            let argv: Vec<str> = Vec.new()
+            for token in cmd.split(" ") {
+                let t = token.trim().clone()
+                if !t.is_empty() { argv.push(t) }
+            }
+            btk.exec.classify.classify(argv)
+        },
+        .None => .Generic,
+    }
+}
+
+fn item_text(item: std.json.Value) -> str {
+    let is_content = match field_str(item.clone(), "type") {
+        .Some(t) => t == "content",
+        .None => false,
+    }
+    if !is_content { return "".clone() }
+    let inner = match btk.adapters.get(item.clone(), "content") {
+        .Some(v) => v,
+        .None => return "".clone(),
+    }
+    let is_text = match field_str(inner.clone(), "type") {
+        .Some(t) => t == "text",
+        .None => false,
+    }
+    if !is_text { return "".clone() }
+    match field_str(inner, "text") {
+        .Some(t) => t,
+        .None => "".clone(),
+    }
+}
+
+/// Shape one ToolCallContent block when it wraps a text content block. Returns the item
+/// unchanged and `false` for diffs, terminals, sessions, images or anything unrecognized.
+fn shape_item(item: std.json.Value, kind: btk.exec.classify.Kind, budget: u64) -> (std.json.Value, bool)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let is_content = match field_str(item.clone(), "type") {
+        .Some(t) => t == "content",
+        .None => false,
+    }
+    if !is_content { return (item.clone(), false) }
+    let inner = match btk.adapters.get(item.clone(), "content") {
+        .Some(v) => v,
+        .None => return (item.clone(), false),
+    }
+    let is_text = match field_str(inner.clone(), "type") {
+        .Some(t) => t == "text",
+        .None => false,
+    }
+    if !is_text { return (item.clone(), false) }
+    let text = match field_str(inner.clone(), "text") {
+        .Some(t) => t,
+        .None => return (item.clone(), false),
+    }
+    let shaped = btk.exec.recovery.shape_with_recovery(kind, text.clone(), budget)
+    if shaped == text { return (item.clone(), false) }
+    let inner2 = btk.adapters.put(inner.clone(), "text".clone(), btk.adapters.str_value(shaped))
+    (btk.adapters.put(item.clone(), "content".clone(), inner2), true)
+}
+
+/// Rewrite one agent->client JSON-RPC line when it is a `session/update` carrying tool-call
+/// text. Every non-matching or malformed line comes back exactly as it arrived.
+fn handle_line(raw: str, budget: u64) -> str
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let parsed = std.json.Value.parse(raw.clone()) catch { _ => return raw.clone() }
+    let method = match field_str(parsed.clone(), "method") {
+        .Some(m) => m,
+        .None => return raw.clone(),
+    }
+    if method != "session/update" { return raw.clone() }
+    let params = match btk.adapters.get(parsed.clone(), "params") {
+        .Some(v) => v,
+        .None => return raw.clone(),
+    }
+    let update = match btk.adapters.get(params.clone(), "update") {
+        .Some(v) => v,
+        .None => return raw.clone(),
+    }
+    let update_kind = match field_str(update.clone(), "sessionUpdate") {
+        .Some(k) => k,
+        .None => return raw.clone(),
+    }
+    if update_kind != "tool_call_update" && update_kind != "tool_call" { return raw.clone() }
+    let content = match btk.adapters.get(update.clone(), "content") {
+        .Some(v) => v,
+        .None => return raw.clone(),
+    }
+    let items = btk.adapters.as_list(content)
+    if items.len() == 0u64 { return raw.clone() }
+    let kind = shape_kind(update.clone())
+    let new_items: Vec<std.json.Value> = Vec.new()
+    let changed = false
+    let before_text = "".clone()
+    let after_text = "".clone()
+    for item in items {
+        let before = item_text(item.clone())
+        let (item2, did) = shape_item(item.clone(), kind, budget)
+        if did {
+            changed = true
+            before_text = "$before_text$before"
+            after_text = "$after_text${item_text(item2.clone())}"
+        }
+        new_items.push(item2)
+    }
+    if !changed { return raw.clone() }
+    let update2 = btk.adapters.put(update.clone(), "content".clone(), btk.adapters.list_value(new_items))
+    let params2 = btk.adapters.put(params.clone(), "update".clone(), update2.clone())
+    let root2 = btk.adapters.put(parsed.clone(), "params".clone(), params2.clone())
+    let session = match field_str(params2.clone(), "sessionId") {
+        .Some(s) => s,
+        .None => "acp".clone(),
+    }
+    let route = match field_str(update2.clone(), "title") {
+        .Some(t) => "tool $t",
+        .None => "acp tool".clone(),
+    }
+    let before_tokens = btk.core.tokens.estimate(before_text)
+    let after_tokens = btk.core.tokens.estimate(after_text)
+    let _ = btk.ledger.record("acp", session, route, "acp.shape", before_tokens, after_tokens)
+    std.json.Value.encode(root2)
+}
+
+fn write_line(bytes: [u8]) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(bytes) catch { _ => () }
+    let nl = [10u8]
+    std.sys.Stdio.write_out(nl) catch { _ => () }
+}
+
+/// Forward one agent stdout line (without its newline) to the client, shaping tool-call text
+/// when possible and otherwise copying the original bytes verbatim.
+fn decode_line(raw: [u8]) -> Option<str> {
+    let text = std.bytes.to_str(raw) catch { _ => return .None }
+    .Some(text)
+}
+
+fn forward_line(raw: [u8], budget: u64) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    match decode_line(raw) {
+        .Some(line) => {
+            let shaped = handle_line(line.clone(), budget)
+            if shaped == line {
+                write_line(raw)
+            } else {
+                std.sys.Stdio.write_out(std.bytes.of_str(shaped)) catch { _ => () }
+                let nl = [10u8]
+                std.sys.Stdio.write_out(nl) catch { _ => () }
+            }
+        },
+        .None => write_line(raw),
+    }
+}
+
+fn exit_code(status: std.sys.Exit) -> u8 {
+    match status {
+        .Code { code } => code,
+        .Signal { number } => {
+            let sum = 128u64 + number.to_u64()
+            if sum > 255u64 { 255u8 } else { sum.to_u8() }
+        },
+        .Unknown => 1u8,
+    }
+}
+
+struct Opts {
+    child: Vec<str>,
+    budget: Option<u64>,
+    help: bool,
+    error: Option<str>,
+}
+
+fn nth(args: [str], i: u64) -> Option<str> {
+    if i < args.len() { .Some(args[i].clone()) } else { .None }
+}
+
+fn parse(args: [str]) -> Opts {
+    let o = Opts {
+        child: Vec.new(),
+        budget: .None,
+        help: false,
+        error: .None,
+    }
+    let start = if args.len() > 1u64 && args[1u64] == "relay" { 2u64 } else { 1u64 }
+    let i = start
+    let done = false
+    while i < args.len() && !done {
+        let t = args[i]
+        if t == "--" {
+            for j in i + 1u64..args.len() { o.child.push(args[j].clone()) }
+            done = true
+        } else if t == "-h" || t == "--help" {
+            o.help = true
+            i = i + 1u64
+        } else if t == "--budget" {
+            match nth(args, i + 1u64) {
+                .Some(v) => {
+                    let parsed: Option<u64> = try { .Some(std.num.parse_u64(v)?) } catch { _ => .None }
+                    match parsed {
+                        .Some(b) => o.budget = .Some(b),
+                        .None => o.error = .Some("--budget expects a non-negative integer, got '$v'".clone()),
+                    }
+                },
+                .None => o.error = .Some("--budget expects a value".clone()),
+            }
+            i = i + 2u64
+        } else if t.starts_with("-") {
+            o.error = .Some("unknown flag '$t'".clone())
+            i = i + 1u64
+        } else {
+            for j in i..args.len() { o.child.push(args[j].clone()) }
+            done = true
+        }
+    }
+    o
+}
+
+/// The ACP relay entry point: `btk acp [flags] -- <agent command> [args...]`.
+pub fn run(args: [str]) -> btk.cli.Reply
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
+    let o = parse(args)
+    if o.help {
+        return btk.cli.Reply { text: USAGE, code: 0u8 }
+    }
+    if o.error is .Some(msg) {
+        return usage_error(msg)
+    }
+    if o.child.is_empty() {
+        return usage_error("missing agent command")
+    }
+    let requested = match o.budget {
+        .Some(b) => b,
+        .None => configured_budget(),
+    }
+    let budget = if requested == 0u64 { 0u64 } else if requested < btk.exec.MIN_BUDGET { btk.exec.MIN_BUDGET } else { requested }
+
+    let cmd = std.sys.command(o.child[0u64].clone())
+    for i in 1..o.child.len() {
+        std.sys.arg(mut cmd, o.child[i].clone())
+    }
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stdin = std.sys.StdinMode.Inherit
+    opts.stderr = std.sys.Stream.Inherit
+    let spawned: Result<std.sys.IoChild, std.sys.IoError> = try { .Ok(std.sys.spawn_io(cmd, opts)?) } catch { e => .Err(e) }
+    let child = match spawned {
+        .Ok(c) => c,
+        .Err(_) => return btk.cli.Reply { text: "btk acp: could not start '${o.child[0u64]}'\n", code: 127u8 },
+    }
+
+    let pending = std.bytes.Bytes.new()
+    let eof = false
+    while !eof {
+        let chunk = std.bytes.Bytes.new()
+        let n = child.read_stdout_some(mut chunk) catch { _ => 0u64 }
+        if n == 0u64 {
+            eof = true
+        } else {
+            pending.push_bytes(chunk.view_of())
+        }
+        let start = 0u64
+        let i = 0u64
+        while i < pending.len() {
+            if pending.byte(i) == 10u8 {
+                forward_line(pending.view_range(start, i), budget)
+                start = i + 1u64
+            }
+            i = i + 1u64
+        }
+        if start > 0u64 {
+            let keep = std.bytes.Bytes.new()
+            if start < pending.len() {
+                keep.push_bytes(pending.view_range(start, pending.len()))
+            }
+            pending.clear()
+            pending.push_bytes(keep.view_of())
+        }
+        if eof && pending.len() > 0u64 {
+            forward_line(pending.view_of(), budget)
+            pending.clear()
+        }
+    }
+    let exited: Result<std.sys.Exit, std.sys.IoError> = try { .Ok(child.wait()?) } catch { _ => .Err(std.sys.io(.Other { code: 0i32 }, "")) }
+    let code = match exited {
+        .Ok(status) => exit_code(status),
+        .Err(_) => 1u8,
+    }
+    btk.cli.Reply { text: "".clone(), code: code }
+}

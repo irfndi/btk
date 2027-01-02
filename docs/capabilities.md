@@ -2,7 +2,7 @@
 
 > Generated 2027-01-02 from `corpus/capabilities.yaml` by `btk corpus docs`. Do not edit by hand.
 
-Totals: 81 capabilities — 68 implemented, 11 in-progress, 2 planned.
+Totals: 81 capabilities — 70 implemented, 11 in-progress, 0 planned.
 
 Every implemented capability must name at least one evidence artefact; `btk corpus coverage` and CI enforce it. The harness × capability matrix is in [`compatibility-matrix.md`](compatibility-matrix.md).
 
@@ -76,8 +76,8 @@ Every implemented capability must name at least one evidence artefact; `btk corp
 | `adapters.mcp_register` | implemented | Register the BTK MCP server/skill in each harness's MCP config without clobbering existing servers. | integration, e2e | `src/mcp/mcp.blood`, `src/adapters/mcp.blood`, `src/adapters/files.blood`, `src/mcp_tests.blood`, `src/adapters_tests.blood` |
 | `adapters.proxy_base_url` | implemented | `btk init --proxy` wires Claude Code (ANTHROPIC_BASE_URL), Codex (model_providers base_url) and OpenCode (provider baseURL) to the loopback proxy, preserving secrets and file permissions, and uninstall removes it. | integration, e2e | `src/adapters/proxycfg.blood`, `src/adapters/install.blood`, `src/adapters/files.blood`, `src/recall_proxy_ux_e2e_tests.blood` |
 | `adapters.skill_file` | implemented | Install the BTK skill/instruction file so the agent knows the btk commands and recall tool. | integration, e2e | `skills/btk/SKILL.md`, `src/adapters/skill.blood`, `src/adapters_tests.blood` |
-| `adapters.acp_relay` | planned | Optional ACP relay that observes/rewrites prompts and tool updates for any ACP-speaking agent. | e2e | — |
-| `adapters.agent_sdk_hooks` | planned | Hook adapters for embedded agents (Claude Agent SDK, Cline SDK) using their programmatic hook APIs. | integration, e2e | — |
+| `adapters.acp_relay` | implemented | ACP relay that shapes tool-call output for any ACP-speaking agent while forwarding prompts untouched. | integration, e2e | `src/acp/acp.blood`, `src/acp_tests.blood`, `src/exec/recovery.blood`, `tests/fixtures/acp/fake_agent.py` |
+| `adapters.agent_sdk_hooks` | implemented | Hook adapters for embedded agents (Claude Agent SDK, Cline SDK) using their programmatic hook APIs. | integration, e2e | `src/adapters/spec.blood`, `src/hooks/hooks.blood`, `src/adapters_tests.blood`, `src/replay_e2e_tests.blood`, `tests/fixtures/replay/claude_agent_sdk_pre_tool_use.json`, `tests/fixtures/replay/claude_agent_sdk_post_tool_use.json` |
 
 ## corpus
 

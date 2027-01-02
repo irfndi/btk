@@ -179,6 +179,83 @@ test "init dry-run, install, idempotent rerun and uninstall for claude-code" {
     }
 }
 
+/// e2e: the Claude Agent SDK adapter installs a settings file the SDK consumes through
+/// `ClaudeAgentOptions(settings=...)` (or `settingSources`), and executing the installed hook
+/// commands reproduces the Claude fail-open rewrite/shape contract against SDK fixture payloads.
+test "claude agent sdk settings file wires rewrite and shaping hooks, then uninstalls clean" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-agentsdk")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let bh = tmp.join("btkhome")?
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let (sc, _, _) = adp_run_shell("mkdir -p $home $bh && printf '[exec]\\nmax_output_bytes = 500\\n' > $bh/config.toml")
+    assert sc == 0u8
+    let env = "HOME=$home XDG_CONFIG_HOME=$home/.config XDG_DATA_HOME=$home/.local/share PATH=$$PATH BTK_HOME=$bh"
+    let settings = "$home/.config/btk/agent-sdk/settings.json"
+
+    let (ic, iout, _) = adp_run_shell("$env $bin init --agent claude-agent-sdk --json")
+    assert ic == 0u8
+    assert iout.contains("\"command\":\"init\"")
+    let installed = adp_read_file(settings)
+    assert adp_is_valid_json(installed)
+    assert installed.contains("btk hook PreToolUse --harness claude-agent-sdk")
+    assert installed.contains("btk hook PostToolUse --harness claude-agent-sdk")
+    assert installed.contains("btk hook SessionStart --harness claude-agent-sdk")
+    assert installed.contains("btk hook UserPromptSubmit --harness claude-agent-sdk")
+    assert installed.contains("btk hook PreCompact --harness claude-agent-sdk")
+    assert adp_read_file("$home/.config/btk/agent-sdk/README.md").contains("<!-- btk:begin -->")
+
+    let (rc, rout, _) = adp_run_shell("$env $bin init --agent claude-agent-sdk --json")
+    assert rc == 0u8
+    assert rout.contains("\"changed\":0")
+
+    let pre_cmds = adp_hook_commands(installed.clone(), "PreToolUse")
+    assert pre_cmds.len() == 1u64
+    let (pc, pout, perr) = adp_run_shell("BTK_HOME=$bh ${pre_cmds[0u64]} < tests/fixtures/replay/claude_agent_sdk_pre_tool_use.json")
+    assert pc == 0u8
+    assert perr.trim().is_empty()
+    assert adp_is_valid_json(pout)
+    assert pout.contains("updatedInput")
+    assert pout.contains("btk exec --")
+
+    let post_cmds = adp_hook_commands(installed.clone(), "PostToolUse")
+    assert post_cmds.len() == 1u64
+    let (qc, qout, qerr) = adp_run_shell("BTK_HOME=$bh ${post_cmds[0u64]} < tests/fixtures/replay/claude_agent_sdk_post_tool_use.json")
+    assert qc == 0u8
+    assert qerr.trim().is_empty()
+    assert adp_is_valid_json(qout)
+    assert qout.contains("updatedToolOutput")
+    assert qout.contains("FAILED")
+    assert qout.contains("--recall ")
+    assert qout.len() < 2000u64
+
+    let at = qout.find("--recall ") ?? 0u64
+    let id = qout[at + 9u64..at + 21u64].clone()
+    let (lc, lout, _) = adp_run_shell("BTK_HOME=$bh $bin recall $id")
+    assert lc == 0u8
+    assert lout.contains("test_contract FAILED")
+
+    let (bc, bout, berr) = adp_run_shell("printf 'not json' | BTK_HOME=$bh ${pre_cmds[0u64]}")
+    assert bc == 0u8
+    assert berr.trim().is_empty()
+    assert bout.trim() == "{}"
+
+    let (uc, _, _) = adp_run_shell("$env $bin uninstall --agent claude-agent-sdk --json")
+    assert uc == 0u8
+    let restored = adp_read_file(settings)
+    assert adp_is_valid_json(restored)
+    assert !restored.contains("btk hook")
+    assert !adp_exists("$home/.config/btk/agent-sdk/README.md")
+    }
+}
+
 /// regression: hook ownership is the exact generated command shape. Lookalike user commands stay
 /// installed, exact harness names do not match longer names, mixed groups keep their user sibling
 /// handlers, reruns do not duplicate BTK, and uninstall removes only BTK-owned handlers.

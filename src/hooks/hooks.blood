@@ -80,7 +80,7 @@ fn tool_key(payload: std.json.Value) -> str {
 fn shape_output(text: str, budget: u64, payload: std.json.Value, session: str) -> str
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     if requests_raw_output(payload.clone()) { return text.clone() }
-    let shaped = btk.exec.shape.fail_open(command_kind(payload.clone()), text, budget)
+    let shaped = btk.exec.recovery.shape_with_recovery(command_kind(payload.clone()), text, budget)
     let effective = if session != "hook" && !session.is_empty() {
         session
     } else {
@@ -289,7 +289,7 @@ fn precompact(harness: str, session: str) -> btk.cli.Reply needs { std.sys.Env, 
     let single = Vec.new()
     single.push(rec)
     let _saved: Result<u64, str> = btk.memory.save_at(btk.memory.default_path(), single)
-    if harness == "claude-code" || harness == "codex" || harness.is_empty() {
+    if harness == "claude-code" || harness == "claude-agent-sdk" || harness == "codex" || harness.is_empty() {
         // Claude/Codex treat PreCompact stdout as instructions for the compaction summary.
         return btk.cli.Reply { text: "$doc\n", code: 0u8 }
     }
@@ -364,7 +364,7 @@ fn grok_post_tool_use(payload: std.json.Value, harness: str, session: str) -> bt
 }
 
 fn supports_memory_hooks(harness: str) -> bool {
-    harness == "claude-code" || harness == "codex" || harness == "gemini-cli" || harness == "devin-local" || harness.is_empty()
+    harness == "claude-code" || harness == "claude-agent-sdk" || harness == "codex" || harness == "gemini-cli" || harness == "devin-local" || harness.is_empty()
 }
 
 
@@ -462,7 +462,7 @@ fn envelope_for(harness: str, event: str, payload: std.json.Value) -> u64 {
     if harness == "gemini-cli" { return 2u64 }
     if harness == "grok-build" || harness == "cursor" { return 3u64 }
     if harness == "copilot-cli" { return 4u64 }
-    if harness == "claude-code" || harness == "codex" { return 1u64 }
+    if harness == "claude-code" || harness == "codex" || harness == "claude-agent-sdk" { return 1u64 }
     if !harness.is_empty() { return 1u64 }
     if event == "BeforeTool" || event == "beforeTool" { return 2u64 }
     match payload_tool_name(payload.clone()) {
@@ -554,7 +554,7 @@ fn handle(event: str, harness: str, payload: std.json.Value) -> btk.cli.Reply ne
         if harness == "grok-build" {
             return grok_post_tool_use(payload, harness, session)
         }
-        if harness == "claude-code" || harness.is_empty() {
+        if harness == "claude-code" || harness == "claude-agent-sdk" || harness.is_empty() {
             return claude_post_tool_use(payload, harness, session)
         }
         // Newer harnesses with no documented output-replace field (devin-local, factory-droid,

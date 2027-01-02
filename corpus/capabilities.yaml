@@ -5151,16 +5151,21 @@ capabilities:
       source: https://code.claude.com/docs/en/agent-sdk/hooks.md
 - id: adapters.acp_relay
   layer: adapters
-  promise: Optional ACP relay that observes/rewrites prompts and tool updates for any ACP-speaking agent.
+  promise: ACP relay that shapes tool-call output for any ACP-speaking agent while forwarding prompts untouched.
   evidence:
+  - integration
   - e2e
   evidence_refs:
-  notes: 'No ACP relay is implemented.'
-  status: planned
+  - src/acp/acp.blood
+  - src/acp_tests.blood
+  - src/exec/recovery.blood
+  - tests/fixtures/acp/fake_agent.py
+  notes: '`btk acp [--budget N] -- <agent> [args...]` relays JSON-RPC 2.0 over stdio: client stdin is shared with the agent unchanged (prompts are never edited, so the provider cache prefix is untouched), and agent `session/update` tool_call/tool_call_update text content is shaped with the exec engine; every changed output carries a `btk exec --recall <id>` pointer, malformed frames pass through untouched, and the agent exit code and stderr survive. ACP has no native hook events; the relay handles the documented v1 schema surface (initialize, session/new, session/prompt, session/update) without modifying client->agent requests.'
+  status: implemented
   harness_support:
     goose:
       support: full
-      mechanism: goose ACP providers (claude-acp, codex-acp, cursor-agent acp, amp-acp, pi-acp)
+      mechanism: goose ACP providers (claude-acp, codex-acp, cursor-agent acp, amp-acp, pi-acp) run behind `btk acp`
       confidence: verified
       source: https://goose-docs.ai/docs/guides/context-engineering/hooks/
     zed:
@@ -5170,10 +5175,10 @@ capabilities:
       source: https://zed.dev/docs/ai/external-agents
     acp:
       support: full
-      mechanism: 'JSON-RPC relay between ACP client and agent: session/prompt, session/update, fs/*, terminal/* (no native hook events; relay can rewrite prompts
-        and tool updates)'
+      mechanism: 'JSON-RPC relay between ACP client and agent: session/prompt, session/update, fs/*, terminal/* (no native hook events; relay rewrites tool-call updates)'
       confidence: verified
       source: https://agentclientprotocol.com/protocol/v1/schema
+
 - id: adapters.agent_sdk_hooks
   layer: adapters
   promise: Hook adapters for embedded agents (Claude Agent SDK, Cline SDK) using their programmatic hook APIs.
@@ -5181,19 +5186,26 @@ capabilities:
   - integration
   - e2e
   evidence_refs:
-  notes: 'Embedded agent SDK hook adapters are not implemented.'
-  status: planned
+  - src/adapters/spec.blood
+  - src/hooks/hooks.blood
+  - src/adapters_tests.blood
+  - src/replay_e2e_tests.blood
+  - tests/fixtures/replay/claude_agent_sdk_pre_tool_use.json
+  - tests/fixtures/replay/claude_agent_sdk_post_tool_use.json
+  notes: '`btk init --agent claude-agent-sdk` installs ~/.config/btk/agent-sdk/settings.json with Claude-style PreToolUse/SessionStart/UserPromptSubmit/PostToolUse/PreCompact command hooks consumed via ClaudeAgentOptions(settings=...) or options.settings; the same fail-open rewrite and shaping contract as Claude Code runs under --harness claude-agent-sdk. The Cline adapter installs the @cline/core AgentPlugin at ~/.cline/plugins/btk.ts.'
+  status: implemented
   harness_support:
     cline:
       support: full
-      mechanism: '@cline/sdk AgentPlugin beforeTool/afterTool'
+      mechanism: '@cline/sdk AgentPlugin beforeModel plugin at ~/.cline/plugins/btk.ts'
       confidence: verified
       source: https://docs.cline.bot/sdk/plugins.md + .clinerules/hooks/README.md
     claude-agent-sdk:
       support: full
-      mechanism: SDK hooks PreToolUse/PostToolUse/SessionStart callbacks
+      mechanism: SDK settings file hooks with PreToolUse updatedInput and PostToolUse updatedToolOutput command handlers
       confidence: verified
       source: https://code.claude.com/docs/en/agent-sdk/hooks.md
+
 - id: corpus.schema
   layer: corpus
   promise: Capabilities YAML schema is the single source of truth for promises, support, evidence and status.

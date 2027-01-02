@@ -443,8 +443,8 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `adapters.mcp_register` | adapters | Register the BTK MCP server/skill in each harness's MCP config without clobbering existing servers. | integration, e2e | implemented | 21 |
 | `adapters.proxy_base_url` | adapters | `btk init --proxy` wires Claude Code (ANTHROPIC_BASE_URL), Codex (model_providers base_url) and OpenCode (provider baseURL) to the loopback proxy, preserving secrets and file permissions, and uninstall removes it. | integration, e2e | implemented | 3 |
 | `adapters.skill_file` | adapters | Install the BTK skill/instruction file so the agent knows the btk commands and recall tool. | integration, e2e | implemented | 23 |
-| `adapters.acp_relay` | adapters | Optional ACP relay that observes/rewrites prompts and tool updates for any ACP-speaking agent. | e2e | planned | 3 |
-| `adapters.agent_sdk_hooks` | adapters | Hook adapters for embedded agents (Claude Agent SDK, Cline SDK) using their programmatic hook APIs. | integration, e2e | planned | 2 |
+| `adapters.acp_relay` | adapters | ACP relay that shapes tool-call output for any ACP-speaking agent while forwarding prompts untouched. | integration, e2e | implemented | 3 |
+| `adapters.agent_sdk_hooks` | adapters | Hook adapters for embedded agents (Claude Agent SDK, Cline SDK) using their programmatic hook APIs. | integration, e2e | implemented | 2 |
 | `corpus.schema` | corpus | Capabilities YAML schema is the single source of truth for promises, support, evidence and status. | integration | implemented | all |
 | `corpus.generated_docs` | corpus | Compatibility matrix and capability docs are generated from the YAML and never hand-edited. | integration | implemented | all |
 | `corpus.coverage_gate` | corpus | CI fails when an implemented capability lacks a named evidence artefact or a capability lacks a harness mechanism. | integration | implemented | all |

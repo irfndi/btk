@@ -218,6 +218,7 @@ pub fn supported_ids() -> Vec<str> {
     out.push("pi".clone())
     out.push("hermes".clone())
     out.push("openclaw".clone())
+    out.push("claude-agent-sdk".clone())
     out
 }
 
@@ -472,6 +473,19 @@ pub fn spec_for(id: str) -> Option<AdapterSpec> needs { std.sys.Env } {
             under(home_dir(), [".trae".clone(), "rules".clone(), "btk.md".clone()]),
             agents_skill(),
         )),
+        "claude-agent-sdk" => {
+            let dir = under(config_home(), ["btk".clone(), "agent-sdk".clone()])
+            .Some(AdapterSpec {
+                id: "claude-agent-sdk".clone(),
+                settings: std.path.join(dir.clone(), "settings.json"),
+                instruction: std.path.join(dir.clone(), "README.md"),
+                skill: agents_skill(),
+                plugin: "".clone(),
+                style: HookStyle.ClaudeLike,
+                events: events_of(["PreToolUse".clone(), "SessionStart".clone(), "UserPromptSubmit".clone(), "PostToolUse".clone(), "PreCompact".clone()]),
+                trust_note: "Claude Agent SDK: pass this settings file to ClaudeAgentOptions(settings=\"~/.config/btk/agent-sdk/settings.json\") (Python) or options.settings (TypeScript); user/project settings already load with settingSources/setting_sources.".clone(),
+            })
+        },
         _ => .None,
     }
 }
@@ -507,7 +521,7 @@ fn hook_command(event_name: str, harness: str, btk_bin: str) -> str {
 
 fn event_matcher(harness: str, event_name: str) -> str {
     match event_name {
-        "PreToolUse" => if harness == "claude-code" || harness == "codex" { "Bash".clone() } else { "*".clone() },
+        "PreToolUse" => if harness == "claude-code" || harness == "claude-agent-sdk" || harness == "codex" { "Bash".clone() } else { "*".clone() },
         "BeforeTool" => if harness == "gemini-cli" { "run_shell_command".clone() } else { "*".clone() },
         "preToolUse" => if harness == "grok-build" {
             "Shell".clone()
