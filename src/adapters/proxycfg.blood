@@ -1,0 +1,187 @@
+namespace btk.adapters
+
+// Opt-in loopback proxy wiring for `btk init --proxy`: Claude Code gets
+// `env.ANTHROPIC_BASE_URL`, Codex gets a `[model_providers.btk]` block (plus
+// `model_provider = "btk"` when the user has not chosen one), OpenCode gets
+// `providers.btk.settings.baseURL`. Every patch preserves the user's other keys and secrets,
+// and every removal only strips what BTK added.
+pub fn base_url(port: u64) -> str {
+    "http://127.0.0.1:$port"
+}
+
+fn is_loopback_btk_url(value: str, base: str) -> bool {
+    value == base || value == "$base/v1"
+}
+
+pub fn patch_claude_proxy(existing: str, base: str) -> Result<str, str> {
+    let root = match parse_text(existing) {
+        .Ok(v) => v,
+        .Err(msg) => return .Err("settings is not valid JSON: $msg"),
+    }
+    let env_value = match get(root.clone(), "env".clone()) {
+        .Some(v) => match v {
+            std.json.Value.Object { .. } => v,
+            _ => empty_object(),
+        },
+        .None => empty_object(),
+    }
+    let with_env = put(env_value, "ANTHROPIC_BASE_URL".clone(), str_value(base))
+    let updated = put(root, "env".clone(), with_env)
+    .Ok(render_pretty(updated))
+}
+
+pub fn unpatch_claude_proxy(existing: str, base: str) -> Result<str, str> {
+    let root = match parse_text(existing) {
+        .Ok(v) => v,
+        .Err(msg) => return .Err("settings is not valid JSON: $msg"),
+    }
+    let env_value = match get(root.clone(), "env".clone()) {
+        .Some(v) => match v {
+            std.json.Value.Object { .. } => v,
+            _ => return .Ok(existing.clone()),
+        },
+        .None => return .Ok(existing.clone()),
+    }
+    let current = match get_str(env_value.clone(), "ANTHROPIC_BASE_URL".clone()) {
+        .Some(v) => v,
+        .None => return .Ok(existing.clone()),
+    }
+    if !is_loopback_btk_url(current, base) {
+        return .Ok(existing.clone())
+    }
+    let stripped_env = remove(env_value, "ANTHROPIC_BASE_URL".clone())
+    let updated = if is_empty_object(stripped_env.clone()) {
+        remove(root, "env".clone())
+    } else {
+        put(root, "env".clone(), stripped_env)
+    }
+    .Ok(render_pretty(updated))
+}
+
+const CODEX_SCALAR_BEGIN: str = "# btk:proxy:scalar:begin"
+const CODEX_SCALAR_END: str = "# btk:proxy:scalar:end"
+const CODEX_PROVIDER_BEGIN: str = "# btk:proxy:provider:begin"
+const CODEX_PROVIDER_END: str = "# btk:proxy:provider:end"
+
+fn codex_scalar_block() -> str {
+    "$CODEX_SCALAR_BEGIN\nmodel_provider = \"btk\"\n$CODEX_SCALAR_END\n"
+}
+
+fn codex_provider_block(base: str) -> str {
+    "$CODEX_PROVIDER_BEGIN\n[model_providers.btk]\nname = \"BTK proxy\"\nbase_url = \"$base/v1\"\nwire_api = \"responses\"\n$CODEX_PROVIDER_END\n"
+}
+
+fn strip_marked_block(existing: str, begin: str, end: str) -> Result<str, str> {
+    let b = std.text.find(existing.clone(), begin.clone()) catch { _ => return .Ok(existing.clone()) }
+    let e = std.text.find(existing.clone(), end.clone()) catch { _ => return .Err("BTK proxy markers are half-present; fix them by hand") }
+    if e < b {
+        return .Err("BTK proxy markers are out of order; fix them by hand")
+    }
+    let prefix = existing[0u64..b].trim_end().clone()
+    let suffix = existing[e + end.len()..].trim_start().clone()
+    let joined = if prefix.is_empty() {
+        suffix
+    } else if suffix.is_empty() {
+        prefix
+    } else {
+        "$prefix\n$suffix"
+    }
+    let out = if joined.is_empty() { joined } else { "$joined\n" }
+    .Ok(out)
+}
+
+fn has_model_provider_key(existing: str) -> bool {
+    for line in existing.lines() {
+        let t = line.trim()
+        if t.starts_with("model_provider") && !t.starts_with("#") && t.contains("=") {
+            return true
+        }
+    }
+    false
+}
+
+pub fn patch_codex_proxy(existing: str, base: str) -> Result<str, str> {
+    let scalar_existing = match strip_marked_block(existing.clone(), CODEX_SCALAR_BEGIN, CODEX_SCALAR_END) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    let base_text = match strip_marked_block(scalar_existing.clone(), CODEX_PROVIDER_BEGIN, CODEX_PROVIDER_END) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    let scalar = if has_model_provider_key(base_text.clone()) {
+        "".clone()
+    } else {
+        codex_scalar_block()
+    }
+    let provider = codex_provider_block(base)
+    let trimmed = base_text.trim_end().clone()
+    let middle = if trimmed.is_empty() { "".clone() } else { "$trimmed\n\n" }
+    .Ok("$scalar$middle$provider")
+}
+
+pub fn unpatch_codex_proxy(existing: str) -> Result<str, str> {
+    let first = match strip_marked_block(existing, CODEX_SCALAR_BEGIN, CODEX_SCALAR_END) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    strip_marked_block(first, CODEX_PROVIDER_BEGIN, CODEX_PROVIDER_END)
+}
+
+pub fn patch_opencode_proxy(existing: str, base: str) -> Result<str, str> {
+    let root = match parse_text(existing) {
+        .Ok(v) => v,
+        .Err(msg) => return .Err("opencode config is not valid JSON: $msg"),
+    }
+    let providers = match get(root.clone(), "providers".clone()) {
+        .Some(v) => match v {
+            std.json.Value.Object { .. } => v,
+            _ => empty_object(),
+        },
+        .None => empty_object(),
+    }
+    let btk_entry = match get(providers.clone(), "btk".clone()) {
+        .Some(v) => match v {
+            std.json.Value.Object { .. } => v,
+            _ => empty_object(),
+        },
+        .None => empty_object(),
+    }
+    let settings = match get(btk_entry.clone(), "settings".clone()) {
+        .Some(v) => match v {
+            std.json.Value.Object { .. } => v,
+            _ => empty_object(),
+        },
+        .None => empty_object(),
+    }
+    let settings2 = put(settings, "baseURL".clone(), str_value("$base/v1"))
+    let btk2 = put(btk_entry, "settings".clone(), settings2)
+    let btk3 = put(btk2, "name".clone(), str_value("BTK proxy"))
+    let providers2 = put(providers, "btk".clone(), btk3)
+    let updated = put(root, "providers".clone(), providers2)
+    .Ok(render_pretty(updated))
+}
+
+pub fn unpatch_opencode_proxy(existing: str) -> Result<str, str> {
+    let root = match parse_text(existing) {
+        .Ok(v) => v,
+        .Err(msg) => return .Err("opencode config is not valid JSON: $msg"),
+    }
+    let providers = match get(root.clone(), "providers".clone()) {
+        .Some(v) => match v {
+            std.json.Value.Object { .. } => v,
+            _ => return .Ok(existing.clone()),
+        },
+        .None => return .Ok(existing.clone()),
+    }
+    if get(providers.clone(), "btk".clone()) is .None {
+        return .Ok(existing.clone())
+    }
+    let stripped = remove(providers, "btk".clone())
+    let updated = if is_empty_object(stripped.clone()) {
+        remove(root, "providers".clone())
+    } else {
+        put(root, "providers".clone(), stripped)
+    }
+    .Ok(render_pretty(updated))
+}

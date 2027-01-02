@@ -1,0 +1,137 @@
+namespace btk.launch
+
+/// `btk launch <claude|codex|opencode> [args...]`: make sure the loopback proxy is healthy,
+/// export its base URL into the child environment only, then replace this process with the
+/// harness. Fail-open: when the proxy cannot be reached, the harness still runs untouched.
+pub const USAGE: str = """
+usage: btk launch <claude|codex|opencode> [args...]
+
+Ensures the loopback btk proxy is running on 127.0.0.1:<[proxy] port>, then runs
+the harness with its base-URL environment variable set for that child only:
+  claude    ANTHROPIC_BASE_URL
+  codex     OPENAI_BASE_URL
+  opencode  OPENCODE_BASE_URL
+If the proxy is not healthy the harness is still launched, with a note on stderr
+and no environment override.
+"""
+
+fn out(text: str) -> btk.cli.Reply {
+    btk.cli.Reply { text: text.clone(), code: 0u8 }
+}
+
+fn err_reply(text: str, code: u8) -> btk.cli.Reply {
+    btk.cli.Reply { text: text.clone(), code: code }
+}
+
+fn proxy_port() -> u16 needs { std.sys.Env, std.sys.Fs } {
+    let paths = btk.core.paths.resolve()
+    let cfg = btk.proxy.config.load(paths.config_file, "".clone())
+    cfg.port
+}
+
+fn port_open(port: u16) -> bool needs { std.os.Libc, std.sys.Net } {
+    let addr = std.sys.SocketAddr.localhost(port)
+    let fd = std.os.tcp_connect_addr(addr, Option.None) catch { _ => return false }
+    std.sys.Net.close_quiet(fd)
+    true
+}
+
+fn wait_open(port: u16) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Clock } {
+    if port_open(port) {
+        return true
+    }
+    let timer = std.time.Timer.start()
+    while timer.elapsed_ms() < 800u64 {
+        if port_open(port) {
+            return true
+        }
+    }
+    false
+}
+
+fn try_spawn_proxy(port: u16) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Stdio, std.os.Libc } {
+    let exe = std.os.self_path() catch { _ => return false }
+    let script = "'${exe}' proxy --port ${port} >/dev/null 2>&1 &"
+    let run = std.sys.Process.run_status(std.sys.shell_command(script)) catch { _ => return false }
+    match run.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        _ => false,
+    }
+}
+
+fn env_var_for(harness: str, base: str) -> (str, str) {
+    if harness == "claude" {
+        ("ANTHROPIC_BASE_URL".clone(), base.clone())
+    } else if harness == "codex" {
+        ("OPENAI_BASE_URL".clone(), "$base/v1")
+    } else {
+        ("OPENCODE_BASE_URL".clone(), "$base/v1")
+    }
+}
+
+fn find_on_path(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let path_var = std.sys.Env.var("PATH") ?? "".clone()
+    for dir in path_var.split(":") {
+        if dir.is_empty() {
+            continue
+        }
+        let candidate = std.path.join(dir.trim().clone(), name.clone())
+        let st = std.sys.Fs.lstat(candidate.clone()) catch { _ => continue }
+        if st.kind == std.sys.FileKind.File && (st.mode.to_u64() & 0o111u64) != 0u64 {
+            return .Some(candidate)
+        }
+    }
+    .None
+}
+
+/// `btk launch` — args[0] is `launch`.
+pub fn run(args: [str]) -> btk.cli.Reply
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Net, std.os.Libc, std.sys.ProcSys, std.sys.Clock } {
+    if args.len() < 2u64 {
+        return err_reply(USAGE, 2u8)
+    }
+    let harness = args[1u64].clone()
+    if harness == "--help" || harness == "-h" {
+        return out(USAGE)
+    }
+    if harness != "claude" && harness != "codex" && harness != "opencode" {
+        return err_reply("btk launch: unknown harness '$harness' (expected claude, codex or opencode)\n", 2u8)
+    }
+    let child_args: Vec<str> = Vec.new()
+    if args.len() > 2u64 {
+        for i in 2..args.len() {
+            child_args.push(args[i].clone())
+        }
+    }
+    let Some(exe) = find_on_path(harness.clone()) else {
+        return err_reply("btk launch: '$harness' was not found on PATH\n", 127u8)
+    }
+    let port = proxy_port()
+    let mut_base = "".clone()
+    let mut_healthy = port_open(port)
+    if !mut_healthy {
+        if try_spawn_proxy(port) {
+            mut_healthy = wait_open(port)
+        }
+    }
+    let mut_env = std.sys.Env.snapshot()
+    if mut_healthy {
+        let base = "http://127.0.0.1:$port".clone()
+        mut_base = base.clone()
+        let pair = env_var_for(harness.clone(), base)
+        let updated = std.sys.EnvMap.set(mut_env.clone(), pair.0.clone(), pair.1.clone()) catch { _ => mut_env.clone() }
+        mut_env = updated
+        std.sys.Stdio.eprintln("btk launch: proxy healthy at $mut_base; ${pair.0}=${pair.1}\n")
+    } else {
+        std.sys.Stdio.eprintln("btk launch: proxy is not healthy on 127.0.0.1:$port; launching $harness without it\n")
+    }
+    let argv: Vec<str> = Vec.new()
+    argv.push(exe.clone())
+    for a in child_args {
+        argv.push(a.clone())
+    }
+    std.sys.exec_replace(exe.clone(), argv, mut_env) catch {
+        _ => return err_reply("btk launch: could not run '$harness'\n", 127u8),
+    }
+    out("")
+}

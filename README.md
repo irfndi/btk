@@ -120,10 +120,13 @@ binary with temporary homes and realistic configs/hook payloads.
 | `btk doctor [--json]` | check version, config, ledger path and `BTK_HOME` | shipped |
 | `btk gain [--since <span\|ts>] [--harness <h>] [--json]` | tokens saved per command and per session | shipped |
 | `btk exec [--raw] [--tee <file>] [--budget <bytes>] [--kind <name>] [--recall <id>] [--timeout <ms>] -- <command...>` | run a command through transparent output shaping | shipped |
+| `btk recall <id>` / `btk recall --list` / `btk recall --prune` | print a stored full output, list entries, or apply the TTL/caps | shipped |
 | `btk proxy [--port <p>] [--upstream anthropic=<url>] [--upstream openai=<url>] [--budget <n>] [--profile <name>] [--status]` | loopback HTTP gateway for Anthropic/OpenAI traffic | shipped (loopback listener plain HTTP; HTTPS upstreams via `tls.awslc`) |
+| `btk proxy service install\|uninstall\|status\|start\|stop` | user-level systemd --user unit or launchd plist for the loopback proxy | shipped |
+| `btk launch <claude\|codex\|opencode> [args...]` | ensure the loopback proxy is healthy, export its base URL to that child only, then exec the harness | shipped |
 | `btk memory <add\|search\|list\|export\|prune\|ingest\|merge>` | local harness-agnostic memory store | shipped |
 | `btk context [--budget <n>] [--harness <h>] [--session <s>] [--json]` / `context checkpoint\|handoff\|resume` | assemble budgeted context; checkpoint and resume sessions | shipped |
-| `btk init [--agent <id>]... [--all] [--dry-run] [--json]` / `btk uninstall ...` | detect installed harnesses and wire/remove BTK | shipped (20 supported harness ids: hook, plugin and rules-only adapters) |
+| `btk init [--agent <id>]... [--all] [--dry-run] [--json] [--proxy]` / `btk uninstall ...` | detect installed harnesses and wire/remove BTK (`--proxy` adds loopback base URLs) | shipped (20 supported harness ids: hook, plugin and rules-only adapters) |
 | `btk hook <event> [--harness <h>]` | harness hook entry point (fail-open JSON on stdin/stdout) | shipped |
 | `btk report [--dry-run] [--json] [--yes] [--repo <owner/repo>] [--labels a,b]` | opt-in, redacted, deduped defect report filed through the GitHub API | shipped (disabled by default; `--dry-run` never sends) |
 | `btk corpus validate\|coverage\|gen\|docs [--check] [--file <p>]` | validate corpus, check coverage (implemented capabilities need named evidence artefacts), regenerate the compatibility matrix and `docs/capabilities.md` | shipped |

@@ -232,7 +232,7 @@ fn write_stderr(s: str) -> bool needs { std.sys.Stdio } fails { std.sys.IoError 
 /// unrecoverable explanation is not a win. Without `--tee`, the content-addressed save must
 /// succeed before the pointer may be printed; a failed save fails open to a recoverable shape.
 fn recovery_pointer(body: str, full: str, budget: u64, tee: Option<str>) -> Option<str>
-    needs { std.sys.Fs, std.sys.Env } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let id = btk.exec.store.id_of(full)
     let (pointer, external) = match tee {
         .Some(path) => (tee_line(path.clone(), full.len()), true),

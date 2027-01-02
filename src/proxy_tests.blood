@@ -512,3 +512,30 @@ test "request hook bridge applies the same cache-safe editor and fails open" {
     let no_request = btk.proxy.bridge.bridge("BeforeModel", "gemini-cli", "{\"session_id\":\"x\"}", cfg)
     assert !no_request.edited
 }
+
+test "pruned tool results carry a btk_retrieve id and declare the tool when no cache boundary exists" {
+    let large = proxy_repeat(77u8, 6000u64)
+    let body = "{\"model\":\"m\",\"tools\":[{\"name\":\"shell\"}],\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"a\",\"content\":\"$large\"}]}]}"
+    let cfg = btk.proxy.editor.EditConfig { max_tool_result_bytes: 512u64, trim_head_bytes: 128u64, trim_tail_bytes: 64u64 }
+    let result = btk.proxy.editor.edit_request(body, "anthropic", cfg)
+    assert result.edited
+    assert result.boundary == 0u64
+    assert result.output.contains("[btk trimmed tool result:")
+    assert result.output.contains("btk_retrieve id=")
+    assert result.output.contains("\"name\":\"btk_retrieve\"")
+    assert result.recall.len() == 1u64
+    assert proxy_json_valid(result.output)
+}
+
+test "a cached prefix keeps its exact bytes and still gets a retrieve id without a tool declaration" {
+    let large = proxy_repeat(78u8, 6000u64)
+    let body = "{\"model\":\"m\",\"system\":[{\"type\":\"text\",\"text\":\"sys\",\"cache_control\":{\"type\":\"ephemeral\"}}],\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"a\",\"content\":\"$large\"}]}]}"
+    let cfg = btk.proxy.editor.EditConfig { max_tool_result_bytes: 512u64, trim_head_bytes: 128u64, trim_tail_bytes: 64u64 }
+    let result = btk.proxy.editor.edit_request(body, "anthropic", cfg)
+    assert result.edited
+    assert result.boundary > 0u64
+    assert result.output[0u64..result.boundary] == body[0u64..result.boundary]
+    assert result.output.contains("btk_retrieve id=")
+    assert !result.output.contains("\"name\":\"btk_retrieve\"")
+    assert proxy_json_valid(result.output)
+}

@@ -18,6 +18,7 @@ pub struct EditConfig {
     pub cache_breakpoints: bool = true,
     pub max_cache_breakpoints: u64 = 4u64,
     pub shape_tool_results: bool = true,
+    pub retrieve_tool: bool = true,
 }
 
 pub fn default_config() -> EditConfig {
@@ -199,7 +200,15 @@ fn utf8_tail_start(s: str, want_tail: u64) -> u64 {
     p
 }
 
-fn capped_text(text: str, cfg: EditConfig) -> Option<str> {
+fn trimmed_marker(omitted: u64, id: str) -> str {
+    "\n[btk trimmed tool result: $omitted bytes omitted — btk_retrieve id=$id]\n"
+}
+
+fn shaped_marker(omitted: u64, id: str) -> str {
+    "\n[btk shaped tool result: $omitted bytes omitted — btk_retrieve id=$id]"
+}
+
+fn capped_text(text: str, cfg: EditConfig, id: str) -> Option<str> {
     let original_len = text.len()
     let head_n = utf8_head(text, cfg.trim_head_bytes)
     let tail_start = utf8_tail_start(text, cfg.trim_tail_bytes)
@@ -209,7 +218,7 @@ fn capped_text(text: str, cfg: EditConfig) -> Option<str> {
     let head = text[0u64..head_n]
     let tail = text[tail_start..original_len]
     let omitted = original_len - head.len() - tail.len()
-    let marker = "\n[btk trimmed tool result: $omitted bytes omitted]\n"
+    let marker = trimmed_marker(omitted, id)
     if head.len() + marker.len() + tail.len() >= original_len {
         return .None
     }
@@ -221,19 +230,31 @@ fn capped_text(text: str, cfg: EditConfig) -> Option<str> {
     .Some(text)
 }
 
-fn reduced_text(text: str, cfg: EditConfig) -> Option<str> {
+fn reduced_text(text: str, cfg: EditConfig, id: str) -> Option<str> {
     if cfg.shape_tool_results && text.contains("\n") {
-        let shaped = btk.exec.shape.fail_open(btk.exec.classify.Kind.Generic, text, cfg.max_tool_result_bytes)
-        if shaped.len() < text.len() && shaped.len() <= cfg.max_tool_result_bytes {
-            for line in shaped.lines() {
-                let trimmed = line.trim()
-                if !trimmed.is_empty() && !btk.exec.shape.is_marker(trimmed) {
-                    return .Some(shaped)
+        let marker = shaped_marker(text.len(), id)
+        let budget = if cfg.max_tool_result_bytes > marker.len() + 1u64 {
+            cfg.max_tool_result_bytes - marker.len()
+        } else {
+            0u64
+        }
+        if budget > 0u64 {
+            let shaped = btk.exec.shape.fail_open(btk.exec.classify.Kind.Generic, text, budget)
+            if shaped.len() + marker.len() < text.len() && shaped.len() + marker.len() <= cfg.max_tool_result_bytes {
+                let substantial = false
+                for line in shaped.lines() {
+                    let trimmed = line.trim()
+                    if !trimmed.is_empty() && !btk.exec.shape.is_marker(trimmed) {
+                        substantial = true
+                    }
+                }
+                if substantial {
+                    return .Some("$shaped$marker")
                 }
             }
         }
     }
-    capped_text(text, cfg)
+    capped_text(text, cfg, id)
 }
 
 fn last_field_item(body: str, doc: btk.proxy.json.Doc, parent: u32, field: str) -> u32 {
@@ -309,8 +330,16 @@ fn add_breakpoints(body: str, doc: btk.proxy.json.Doc, root: u32, boundary: u64,
     added
 }
 
-fn prune_marker(len: u64) -> str {
-    "[btk pruned tool result: $len bytes]"
+fn prune_marker(len: u64, id: str) -> str {
+    "[btk pruned tool result: $len bytes — btk_retrieve id=$id]"
+}
+
+fn retrieve_tool_json(api: str) -> str {
+    if api == "anthropic" {
+        "{\"name\":\"btk_retrieve\",\"description\":\"Retrieve the full text of a tool result BTK pruned, trimmed or deduplicated. Pass the id from the marker.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"]}}"
+    } else {
+        "{\"type\":\"function\",\"function\":{\"name\":\"btk_retrieve\",\"description\":\"Retrieve the full text of a tool result BTK pruned, trimmed or deduplicated. Pass the id from the marker.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"]}}}"
+    }
 }
 
 fn session_of(src: str, doc: btk.proxy.json.Doc, root: u32) -> str {
@@ -352,6 +381,254 @@ fn fallback_result(body: str, api: str, maybe_session: str) -> EditResult {
         parsed: false,
         recall: Vec.new(),
     }
+}
+
+struct RetrieveCall {
+    pub tool_id: str,
+    pub recall_id: str,
+}
+
+fn call_recall_id(calls: Vec<RetrieveCall>, tool_id: str) -> Option<str> {
+    for c in calls {
+        if c.tool_id == tool_id {
+            return .Some(c.recall_id.clone())
+        }
+    }
+    .None
+}
+
+fn overlaps_repl(repls: Vec<Repl>, start: u64, end: u64) -> bool {
+    for r in repls {
+        if start < r.end && r.start < end {
+            return true
+        }
+    }
+    false
+}
+
+fn retrieve_id_from_args(args_json: str) -> Option<str> {
+    let key = "\"id\""
+    let at: u64 = std.text.find(args_json, key) catch { _ => return .None }
+    let i = at + key.len()
+    let n = args_json.len()
+    while i < n && (args_json.byte(i) == 32u8 || args_json.byte(i) == 9u8 || args_json.byte(i) == 10u8 || args_json.byte(i) == 13u8) {
+        i += 1u64
+    }
+    if i >= n || args_json.byte(i) != 58u8 { return .None }
+    i += 1u64
+    while i < n && (args_json.byte(i) == 32u8 || args_json.byte(i) == 9u8 || args_json.byte(i) == 10u8 || args_json.byte(i) == 13u8) {
+        i += 1u64
+    }
+    if i >= n || args_json.byte(i) != 34u8 { return .None }
+    i += 1u64
+    let start = i
+    while i < n && args_json.byte(i) != 34u8 {
+        if args_json.byte(i) == 92u8 && i + 1u64 < n {
+            i += 2u64
+        } else {
+            i += 1u64
+        }
+    }
+    if i > start {
+        .Some(args_json[start..i].clone())
+    } else {
+        .None
+    }
+}
+
+fn anthropic_retrieve_calls(body: str, doc: btk.proxy.json.Doc, root: u32) -> Vec<RetrieveCall> {
+    let calls: Vec<RetrieveCall> = Vec.new()
+    let Some(messages) = btk.proxy.json.field(body, doc, root, "messages") else { return calls }
+    if btk.proxy.json.kind_of(doc, messages) != btk.proxy.json.K_ARRAY {
+        return calls
+    }
+    let m = btk.proxy.json.first_item(doc, messages)
+    while m != btk.proxy.json.NONE {
+        if btk.proxy.json.kind_of(doc, m) == btk.proxy.json.K_OBJECT {
+            if btk.proxy.json.field(body, doc, m, "content") is .Some(content) {
+                if btk.proxy.json.kind_of(doc, content) == btk.proxy.json.K_ARRAY {
+                    let b = btk.proxy.json.first_item(doc, content)
+                    while b != btk.proxy.json.NONE {
+                        if btk.proxy.json.kind_of(doc, b) == btk.proxy.json.K_OBJECT {
+                            if btk.proxy.json.field_str(body, doc, b, "type") is .Some(kind) {
+                                if kind == "tool_use" && btk.proxy.json.field_str(body, doc, b, "name") is .Some(name) {
+                                    if name == "btk_retrieve" {
+                                        if btk.proxy.json.field_str(body, doc, b, "id") is .Some(tid) {
+                                            if btk.proxy.json.field(body, doc, b, "input") is .Some(inp) {
+                                                if btk.proxy.json.kind_of(doc, inp) == btk.proxy.json.K_OBJECT {
+                                                    if btk.proxy.json.field_str(body, doc, inp, "id") is .Some(rid) {
+                                                        calls.push(RetrieveCall { tool_id: tid.clone(), recall_id: rid.clone() })
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        b = btk.proxy.json.next_sibling(doc, b)
+                    }
+                }
+            }
+        }
+        m = btk.proxy.json.next_sibling(doc, m)
+    }
+    calls
+}
+
+fn openai_retrieve_calls(body: str, doc: btk.proxy.json.Doc, root: u32) -> Vec<RetrieveCall> {
+    let calls: Vec<RetrieveCall> = Vec.new()
+    let Some(messages) = btk.proxy.json.field(body, doc, root, "messages") else { return calls }
+    if btk.proxy.json.kind_of(doc, messages) != btk.proxy.json.K_ARRAY {
+        return calls
+    }
+    let m = btk.proxy.json.first_item(doc, messages)
+    while m != btk.proxy.json.NONE {
+        if btk.proxy.json.field(body, doc, m, "tool_calls") is .Some(tcs) {
+            if btk.proxy.json.kind_of(doc, tcs) == btk.proxy.json.K_ARRAY {
+                let c = btk.proxy.json.first_item(doc, tcs)
+                while c != btk.proxy.json.NONE {
+                    if btk.proxy.json.field_str(body, doc, c, "id") is .Some(tid) {
+                        if btk.proxy.json.field(body, doc, c, "function") is .Some(func) {
+                            if btk.proxy.json.field_str(body, doc, func, "name") is .Some(name) {
+                                if name == "btk_retrieve" {
+                                    if btk.proxy.json.field_str(body, doc, func, "arguments") is .Some(args) {
+                                        if retrieve_id_from_args(args) is .Some(rid) {
+                                            calls.push(RetrieveCall { tool_id: tid.clone(), recall_id: rid.clone() })
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    c = btk.proxy.json.next_sibling(doc, c)
+                }
+            }
+        }
+        m = btk.proxy.json.next_sibling(doc, m)
+    }
+    calls
+}
+
+/// Answer harness-visible tool calls to `btk_retrieve` straight from the recall store: a
+/// tool_result/tool message whose tool_use_id names a pruned result is replaced with the
+/// original bytes, post-boundary only.
+fn add_retrieve_answers(body: str, doc: btk.proxy.json.Doc, root: u32, api: str, boundary: u64, mut repls: Vec<Repl>) needs { std.sys.Fs, std.sys.Env } {
+    let calls = if api == "anthropic" {
+        anthropic_retrieve_calls(body, doc, root)
+    } else {
+        openai_retrieve_calls(body, doc, root)
+    }
+    if calls.len() == 0u64 {
+        return
+    }
+    let Some(messages) = btk.proxy.json.field(body, doc, root, "messages") else { return }
+    if btk.proxy.json.kind_of(doc, messages) != btk.proxy.json.K_ARRAY {
+        return
+    }
+    let m = btk.proxy.json.first_item(doc, messages)
+    while m != btk.proxy.json.NONE {
+        if btk.proxy.json.kind_of(doc, m) == btk.proxy.json.K_OBJECT {
+            if api == "anthropic" {
+                if btk.proxy.json.field(body, doc, m, "content") is .Some(content) {
+                    if btk.proxy.json.kind_of(doc, content) == btk.proxy.json.K_ARRAY {
+                        let b = btk.proxy.json.first_item(doc, content)
+                        while b != btk.proxy.json.NONE {
+                            if btk.proxy.json.kind_of(doc, b) == btk.proxy.json.K_OBJECT {
+                                if btk.proxy.json.field_str(body, doc, b, "type") is .Some(kind) {
+                                    if kind == "tool_result" {
+                                        if btk.proxy.json.field_str(body, doc, b, "tool_use_id") is .Some(tid) {
+                                            if call_recall_id(calls.clone(), tid.clone()) is .Some(rid) {
+                                                if btk.proxy.json.field(body, doc, b, "content") is .Some(tc) {
+                                                    let start = btk.proxy.json.span_start(doc, tc)
+                                                    let end = btk.proxy.json.span_end(doc, tc)
+                                                    if start >= boundary && !overlaps_repl(repls.clone(), start, end) {
+                                                        if btk.exec.store.load(rid) is .Some(full) {
+                                                            repls.push(Repl { start: start, end: end, text: std.json.encode(full), recall: .None })
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            b = btk.proxy.json.next_sibling(doc, b)
+                        }
+                    }
+                }
+            } else {
+                if btk.proxy.json.field_str(body, doc, m, "tool_call_id") is .Some(tid) {
+                    if call_recall_id(calls.clone(), tid.clone()) is .Some(rid) {
+                        if btk.proxy.json.field(body, doc, m, "content") is .Some(tc) {
+                            let start = btk.proxy.json.span_start(doc, tc)
+                            let end = btk.proxy.json.span_end(doc, tc)
+                            if start >= boundary && !overlaps_repl(repls.clone(), start, end) {
+                                if btk.exec.store.load(rid) is .Some(full) {
+                                    repls.push(Repl { start: start, end: end, text: std.json.encode(full), recall: .None })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        m = btk.proxy.json.next_sibling(doc, m)
+    }
+}
+
+fn has_tool_named(body: str, doc: btk.proxy.json.Doc, root: u32, name: str) -> bool {
+    if btk.proxy.json.field(body, doc, root, "tools") is .Some(tools) {
+        if btk.proxy.json.kind_of(doc, tools) == btk.proxy.json.K_ARRAY {
+            let t = btk.proxy.json.first_item(doc, tools)
+            while t != btk.proxy.json.NONE {
+                if btk.proxy.json.field_str(body, doc, t, "name") is .Some(n) {
+                    if n == name {
+                        return true
+                    }
+                }
+                if btk.proxy.json.field(body, doc, t, "function") is .Some(func) {
+                    if btk.proxy.json.field_str(body, doc, func, "name") is .Some(n) {
+                        if n == name {
+                            return true
+                        }
+                    }
+                }
+                t = btk.proxy.json.next_sibling(doc, t)
+            }
+        }
+    }
+    false
+}
+
+/// Where to insert the `btk_retrieve` tool declaration so it stays cache-safe: only when the
+/// request has no cached prefix at all (boundary 0) and no edit sits there.
+fn tool_declaration(body: str, doc: btk.proxy.json.Doc, root: u32, api: str, boundary: u64, repls: Vec<Repl>) -> Option<(u64, str)> {
+    if boundary > 0u64 || has_tool_named(body, doc, root, "btk_retrieve") {
+        return .None
+    }
+    if btk.proxy.json.kind_of(doc, root) != btk.proxy.json.K_OBJECT {
+        return .None
+    }
+    let tool = retrieve_tool_json(api)
+    if btk.proxy.json.field(body, doc, root, "tools") is .Some(tools) {
+        if btk.proxy.json.kind_of(doc, tools) == btk.proxy.json.K_ARRAY {
+            let end = btk.proxy.json.span_end(doc, tools)
+            if end == 0u64 { return .None }
+            let pos = end - 1u64
+            if pos < boundary || overlaps_repl(repls, pos, pos + 1u64) {
+                return .None
+            }
+            return .Some((pos, ",$tool".clone()))
+        }
+    }
+    let end = btk.proxy.json.span_end(doc, root)
+    if end == 0u64 { return .None }
+    let pos = end - 1u64
+    if pos < boundary || overlaps_repl(repls, pos, pos + 1u64) {
+        return .None
+    }
+    .Some((pos, ",\"tools\":[$tool]".clone()))
 }
 
 fn edit_doc(body: str, api: str, cfg: EditConfig, doc: btk.proxy.json.Doc) -> EditResult {
@@ -398,10 +675,11 @@ fn edit_doc(body: str, api: str, cfg: EditConfig, doc: btk.proxy.json.Doc) -> Ed
             continue
         }
         let original_len = unit.text.len()
+        let rid = btk.exec.store.id_of(unit.text)
         let replacement: Option<str> = .None
         let raw: Option<str> = .None
         if cfg.dedupe && duplicate {
-            let reference = btk.dedup.unchanged_ref(original_len, btk.exec.store.id_of(unit.text))
+            let reference = btk.dedup.unchanged_ref(original_len, rid.clone())
             if reference.len() < original_len {
                 replacement = .Some(reference)
                 raw = .Some(unit.text.clone())
@@ -409,12 +687,16 @@ fn edit_doc(body: str, api: str, cfg: EditConfig, doc: btk.proxy.json.Doc) -> Ed
         }
         if replacement is .None {
             if prune && unit.msg_index < window_start {
-                let marker = prune_marker(original_len)
+                let marker = prune_marker(original_len, rid.clone())
                 if marker.len() < original_len {
                     replacement = .Some(marker)
+                    raw = .Some(unit.text.clone())
                 }
             } else if cfg.cap && original_len > cfg.max_tool_result_bytes {
-                replacement = reduced_text(unit.text, cfg)
+                if reduced_text(unit.text, cfg, rid.clone()) is .Some(capped) {
+                    replacement = .Some(capped)
+                    raw = .Some(unit.text.clone())
+                }
             }
         }
         if replacement is .Some(new_text) {
@@ -427,6 +709,23 @@ fn edit_doc(body: str, api: str, cfg: EditConfig, doc: btk.proxy.json.Doc) -> Ed
         add_breakpoints(body, doc, root, boundary, cfg.max_cache_breakpoints, mut repls)
     } else {
         0u64
+    }
+    let mut_return = false
+    for r in repls.clone() {
+        if r.recall is .Some(_) {
+            mut_return = true
+        }
+    }
+    let tool_added = if cfg.retrieve_tool && mut_return {
+        match tool_declaration(body, doc, root, api, boundary, repls.clone()) {
+            .Some(pair) => {
+                repls.push(Repl { start: pair.0, end: pair.0, text: pair.1.clone(), recall: .None })
+                true
+            },
+            .None => false,
+        }
+    } else {
+        false
     }
     if repls.len() == 0u64 {
         return result
@@ -455,9 +754,38 @@ fn edit_doc(body: str, api: str, cfg: EditConfig, doc: btk.proxy.json.Doc) -> Ed
     result.recall = recall
     result.edited = true
     result.tokens_after = btk.core.tokens.estimate(result.output)
-    result.edits = repls.len()
+    result.edits = if tool_added { repls.len() - 1u64 } else { repls.len() }
     result.breakpoints_added = added
     result
+}
+
+/// Answer a harness-carried `btk_retrieve` tool call from the recall store. The gateway calls
+/// this on the outgoing request body: any post-boundary tool_result/tool message that belongs
+/// to a `btk_retrieve` call is replaced with the stored original. Fail-open: returns `.None`
+/// when there is nothing to answer or the body cannot be spliced safely.
+pub fn answer_retrieve_calls(body: str, api: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let Some(doc) = btk.proxy.json.parse(body) else { return .None }
+    let root = doc.root
+    if root == btk.proxy.json.NONE { return .None }
+    let boundary = explicit_boundary(body, doc, root, api)
+    let repls: Vec<Repl> = Vec.new()
+    add_retrieve_answers(body, doc, root, api, boundary, mut repls)
+    if repls.len() == 0u64 { return .None }
+    repls.sort_by { a, b => compare_replacements(a, b) }
+    let parts: Vec<str> = Vec.new()
+    let cursor = 0u64
+    for r in repls {
+        if r.start < boundary || r.start < cursor {
+            return .None
+        }
+        parts.push(body[cursor..r.start].clone())
+        parts.push(r.text.clone())
+        cursor = r.end
+    }
+    parts.push(body[cursor..body.len()].clone())
+    let output = std.text.join(parts, "")
+    if btk.proxy.json.parse(output) is .None { return .None }
+    .Some(output)
 }
 
 /// Edit one Anthropic Messages or OpenAI Chat Completions request. Any parse or serialization

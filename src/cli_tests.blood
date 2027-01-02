@@ -1,13 +1,13 @@
 namespace btk.tests
 
-fn route_of(argv: Vec<str>) -> btk.cli.Reply needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots } {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture, tls.Disabled } {
+fn route_of(argv: Vec<str>) -> btk.cli.Reply needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.os.Libc, std.sys.ProcSys } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture, tls.Disabled, std.os.Libc, std.sys.ProcSys } {
         btk.cli.route(argv)
     }
 }
 
 test "version prints the version and succeeds" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
     let reply = route_of(["version"])
     assert reply.code == 0u8
     assert reply.text == "btk ${btk.cli.VERSION}\n"
@@ -15,7 +15,7 @@ test "version prints the version and succeeds" {
 }
 
 test "an unknown command exits 2 and says so" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
     let reply = route_of(["bogus"])
     assert reply.code == 2u8
     assert reply.text.contains("unknown command 'bogus'")
@@ -23,7 +23,7 @@ test "an unknown command exits 2 and says so" {
 }
 
 test "no arguments prints the usage" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
     let reply = route_of(Vec.new())
     assert reply.code == 0u8
     assert reply.text.contains("usage: btk")
@@ -31,7 +31,7 @@ test "no arguments prints the usage" {
 }
 
 test "help lists the command surface" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys } {
     let reply = route_of(["help"])
     assert reply.code == 0u8
     assert reply.text.contains("doctor")

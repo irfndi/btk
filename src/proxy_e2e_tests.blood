@@ -121,7 +121,8 @@ try:
     assert marker.startswith('[btk dedup: unchanged')
     recall=marker.split('--recall ')[1][:-1]
     assert subprocess.check_output([BIN,'exec','--recall',recall], env=env, timeout=5).decode()==old
-    os.unlink(os.path.join(HOME,'recall',recall+'.out'))
+    for name in os.listdir(os.path.join(HOME,'recall')):
+        os.unlink(os.path.join(HOME,'recall',name))
     os.rmdir(os.path.join(HOME,'recall'))
     open(os.path.join(HOME,'recall'),'w').close()
     st,resp=request('POST','/v1/messages',repeated,{'x-test-id':'recall-fail'})

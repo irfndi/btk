@@ -17,6 +17,9 @@ pub struct Config {
     pub max_output_bytes: u64,
     pub rewrite_enabled: bool,
     pub exclude_commands: Vec<str>,
+    pub recall_retention_days: u64,
+    pub recall_max_entries: u64,
+    pub recall_max_bytes: u64,
 }
 
 /// The defaults used when no config file exists.
@@ -29,6 +32,9 @@ pub fn defaults() -> Config {
         max_output_bytes: 65536u64,
         rewrite_enabled: true,
         exclude_commands: Vec.new(),
+        recall_retention_days: 30u64,
+        recall_max_entries: 200u64,
+        recall_max_bytes: 67_108_864u64,
     }
 }
 
@@ -71,6 +77,17 @@ fn str_list_field(root: toml.Value, section: str, key: str) -> Vec<str> {
     out
 }
 
+/// Recall limits live under [recall] and fall back to [exec] so either spelling works.
+fn recall_field(root: toml.Value, key: str, fallback: u64) -> u64 {
+    match root.get_table("recall") {
+        .Some(t) => match t.get_int(key) {
+            .Some(v) => if v < 0i64 { fallback } else { v.to_u64() },
+            .None => u64_field(root, "exec", key, fallback),
+        },
+        .None => u64_field(root, "exec", key, fallback),
+    }
+}
+
 /// Parse a config document. Unknown keys are ignored; a malformed document is a clear error
 /// naming the file, line and column.
 pub fn parse(text: str, path: str) -> Config fails { ConfigError } {
@@ -86,6 +103,9 @@ pub fn parse(text: str, path: str) -> Config fails { ConfigError } {
         max_output_bytes: u64_field(root, "exec", "max_output_bytes", d.max_output_bytes),
         rewrite_enabled: bool_field(root, "hooks", "rewrite_enabled", d.rewrite_enabled),
         exclude_commands: str_list_field(root, "hooks", "exclude_commands"),
+        recall_retention_days: recall_field(root, "retention_days", d.recall_retention_days),
+        recall_max_entries: recall_field(root, "max_entries", d.recall_max_entries),
+        recall_max_bytes: recall_field(root, "max_bytes", d.recall_max_bytes),
     }
 }
 

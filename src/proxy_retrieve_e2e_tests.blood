@@ -1,0 +1,161 @@
+namespace btk.tests
+
+// In-proxy btk_retrieve interception: pruned tool results carry a recall id, the gateway
+// declares the retrieve tool when it is cache-safe, and it answers tool calls from the store.
+
+const RETRIEVE_STUB: str = """
+import sys, os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+PORT=int(sys.argv[1]); DIR=sys.argv[2]
+class H(BaseHTTPRequestHandler):
+    protocol_version='HTTP/1.1'
+    def do_POST(self):
+        n=int(self.headers.get('Content-Length','0') or 0)
+        body=self.rfile.read(n)
+        tid=self.headers.get('x-test-id','none')
+        open(os.path.join(DIR,'req_'+tid+'.bin'),'wb').write(body)
+        if '/v1/messages' in self.path:
+            resp=b'{"id":"msg","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":1,"output_tokens":1}}'
+        else:
+            resp=b'{"id":"c","choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}'
+        self.send_response(200); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(resp))); self.end_headers(); self.wfile.write(resp)
+    def log_message(self,*a): pass
+ThreadingHTTPServer(('127.0.0.1',PORT),H).serve_forever()
+"""
+
+const RETRIEVE_DRIVER: str = """
+import os, sys, json, time, http.client, socket, subprocess, re
+BIN, HOME, DIR = sys.argv[1], sys.argv[2], sys.argv[3]
+os.makedirs(HOME, exist_ok=True)
+env = dict(os.environ, BTK_HOME=HOME)
+def free_port():
+    s=socket.socket(); s.bind(('127.0.0.1',0)); p=s.getsockname()[1]; s.close(); return p
+def wait_port(port):
+    for _ in range(160):
+        try:
+            s=socket.create_connection(('127.0.0.1',port),0.1); s.close(); return
+        except OSError:
+            time.sleep(0.05)
+    raise SystemExit('listener not up')
+stub_port=free_port(); proxy_port=free_port()
+stub=subprocess.Popen([sys.executable, os.path.join(DIR,'stub.py'), str(stub_port), DIR], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+logf=open(os.path.join(DIR,'proxy.log'),'wb')
+proxy=subprocess.Popen([BIN,'proxy','--port',str(proxy_port),'--upstream','anthropic=http://127.0.0.1:%d'%stub_port,'--upstream','openai=http://127.0.0.1:%d'%stub_port], env=env, stdout=logf, stderr=subprocess.STDOUT)
+def request(path, body, tid):
+    c=http.client.HTTPConnection('127.0.0.1',proxy_port,timeout=8)
+    data=body if isinstance(body, bytes) else json.dumps(body,separators=(',',':')).encode()
+    c.request('POST', path, body=data, headers={'Content-Type':'application/json','x-test-id':tid})
+    r=c.getresponse(); r.read(); st=r.status; c.close()
+    assert st==200, st
+    return open(os.path.join(DIR,'req_'+tid+'.bin'),'rb').read()
+try:
+    wait_port(stub_port); wait_port(proxy_port)
+    old='OLD'*2000; new='NEW'*2200
+    body={'model':'m','tools':[{'name':'shell'}],'messages':[{'role':'user','content':[{'type':'tool_result','tool_use_id':'a','content':old},{'type':'tool_result','tool_use_id':'b','content':new}]}]}
+    sent=request('/v1/messages', body, 'first')
+    parsed=json.loads(sent)
+    assert any(t.get('name')=='btk_retrieve' for t in parsed.get('tools',[])), parsed.get('tools')
+    merged=json.dumps(parsed)
+    assert 'btk_retrieve id=' in merged, merged[:400]
+    rid=re.search(r'btk_retrieve id=([a-f0-9]{12})', merged)[1]
+    recalled=subprocess.check_output([BIN,'recall',rid], env=env, timeout=10).decode()
+    assert recalled in (old, new), (len(recalled), rid)
+    follow={'model':'m','messages':[
+        {'role':'user','content':[{'type':'tool_result','tool_use_id':'old','content':old}]},
+        {'role':'assistant','content':[{'type':'tool_use','id':'call_r','name':'btk_retrieve','input':{'id':rid}}]},
+        {'role':'user','content':[{'type':'tool_result','tool_use_id':'call_r','is_error':True,'content':'unknown tool'}]}
+    ]}
+    sent2=json.loads(request('/v1/messages', follow, 'answer'))
+    assert sent2['messages'][2]['content'][0]['content']==recalled, sent2['messages'][2]
+    # cache-safe: prefix up to a cache breakpoint stays byte-identical while a later retrieve answer applies
+    prefix={'role':'user','content':[{'type':'tool_result','tool_use_id':'old','content':'pre-cached','cache_control':{'type':'ephemeral'}}]}
+    safe={'model':'m','messages':[prefix,
+        {'role':'assistant','content':[{'type':'tool_use','id':'call_s','name':'btk_retrieve','input':{'id':rid}}]},
+        {'role':'user','content':[{'type':'tool_result','tool_use_id':'call_s','is_error':True,'content':'unknown'}]}
+    ]}
+    raw_safe=json.dumps(safe,separators=(',',':')).encode()
+    boundary=raw_safe.index(b'{\"role\":\"assistant\"')
+    got=request('/v1/messages', raw_safe, 'cache')
+    assert got[:boundary]==raw_safe[:boundary], 'prefix changed'
+    assert json.loads(got)['messages'][2]['content'][0]['content']==recalled
+    # OpenAI tool_calls interception
+    oai={'model':'m','messages':[
+        {'role':'user','content':'hi'},
+        {'role':'assistant','tool_calls':[{'id':'c1','type':'function','function':{'name':'btk_retrieve','arguments':json.dumps({'id':rid})}}]},
+        {'role':'tool','tool_call_id':'c1','content':'unknown tool'}
+    ]}
+    sent3=json.loads(request('/v1/chat/completions', oai, 'oai'))
+    assert sent3['messages'][2]['content']==recalled
+    # snip: tool result pruned marker still carries a recall id even when cache boundary blocks tool declaration
+    cached={'model':'m','messages':[{'role':'user','content':[{'type':'text','text':'x','cache_control':{'type':'ephemeral'}}]},
+        {'role':'user','content':[{'type':'tool_result','tool_use_id':'z','content':'Z'*6000}]}]}
+    sent4=request('/v1/messages', cached, 'cached')
+    assert b'btk_retrieve id=' in sent4
+finally:
+    for p in (proxy, stub):
+        try:
+            p.terminate(); p.wait(timeout=3)
+        except Exception:
+            try: p.kill()
+            except Exception: pass
+    logf.close()
+"""
+
+fn retrieve_test_binary(tmp_path: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match std.sys.Env.var("BTK_TEST_BIN") {
+        .Some(p) => return .Ok(p),
+        .None => (),
+    }
+    let local = "./btk"
+    let present = std.sys.Fs.exists(local) catch { _ => false }
+    if present { return .Ok(local.clone()) }
+    let built = std.path.join(tmp_path, "btk-retrieve-bin")
+    let output = std.sys.Process.run_status(std.sys.shell_command("blood build -o $built")) catch {
+        _ => return .Err("blood build could not run".clone())
+    }
+    let ok = match output.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        _ => false,
+    }
+    if ok { .Ok(built) } else { .Err("blood build failed".clone()) }
+}
+
+fn retrieve_run_shell(script: str) -> (u8, str, str) needs { std.sys.Process, std.sys.Env } {
+    let output = std.sys.Process.run_status(std.sys.shell_command(script)) catch {
+        _ => return (255u8, "".clone(), "spawn failed".clone())
+    }
+    let code = match output.status {
+        std.sys.Exit.Code { code } => code,
+        _ => 254u8,
+    }
+    (code, output.stdout.clone(), output.stderr.clone())
+}
+
+test "e2e: proxy declares btk_retrieve beside pruned results and answers tool calls from the recall store" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-retrieve-e2e")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let home = tmp.join("home")?
+        std.sys.Fs.make_dir_all(home) catch { _ => () }
+        let stub_path = std.path.join(dir, "stub.py")
+        let driver_path = std.path.join(dir, "driver.py")
+        std.sys.write_text(stub_path, RETRIEVE_STUB.clone()) catch { _ => () }
+        std.sys.write_text(driver_path, RETRIEVE_DRIVER.clone()) catch { _ => () }
+        let bin = match retrieve_test_binary(dir) {
+            .Ok(b) => b,
+            .Err(msg) => {
+                dbg(msg)
+                assert false
+                return
+            },
+        }
+        let script = "timeout 40 python3 $driver_path $bin $home $dir"
+        let (code, out, err) = retrieve_run_shell(script)
+        if code != 0u8 {
+            dbg(out)
+            dbg(err)
+        }
+        assert code == 0u8
+    }
+}

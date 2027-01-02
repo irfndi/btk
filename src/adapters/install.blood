@@ -25,7 +25,7 @@ fn instruction_preview(detail: str) -> str {
 }
 
 fn default_mode(kind: str) -> u32 {
-    if kind == "hooks" { 0o600u32 } else { 0o644u32 }
+    if kind == "hooks" || kind == "proxy" { 0o600u32 } else { 0o644u32 }
 }
 
 fn action_for(existing: Option<str>, content: str) -> str {
@@ -47,7 +47,7 @@ fn planned(harness: str, path: str, kind: str, content: str, detail: str) -> Pla
             .Err(msg) => return error_op(harness, path, msg),
         }
     }
-    let preview_text = if kind == "hooks" {
+    let preview_text = if kind == "hooks" || kind == "proxy" {
         settings_preview(detail.clone())
     } else if kind == "instructions" {
         instruction_preview(detail.clone())
@@ -91,12 +91,41 @@ fn events_detail(events: Vec<str>) -> str {
 
 /// Compute every file change `btk init` would make for one harness, resolving the binary used in
 /// generated hooks and plugins from the current environment.
+fn parent_of(path: str) -> Option<str> {
+    let p = std.path.parent(path) catch { _ => return .None }
+    .Some(p)
+}
+
+fn codex_config_path(spec: AdapterSpec) -> str {
+    match parent_of(spec.settings.clone()) {
+        .Some(dir) => std.path.join(dir, "config.toml".clone()),
+        .None => "config.toml".clone(),
+    }
+}
+
+fn opencode_config_path(spec: AdapterSpec) -> str needs { std.sys.Fs } {
+    let dir = match parent_of(spec.instruction.clone()) {
+        .Some(d) => d,
+        .None => ".".clone(),
+    }
+    let jsonc = std.path.join(dir.clone(), "opencode.jsonc".clone())
+    let has_jsonc = std.sys.Fs.exists(jsonc.clone()) catch { _ => false }
+    if has_jsonc {
+        return jsonc
+    }
+    std.path.join(dir, "opencode.json".clone())
+}
+
 pub fn plan_install(spec: AdapterSpec, mut plan: Vec<PlannedWrite>) needs { std.sys.Env, std.sys.Fs } {
     let btk = resolve_btk_binary()
     plan_install_with(spec, btk, mut plan)
 }
 
-pub fn plan_install_with(spec: AdapterSpec, btk_bin: Option<str>, mut plan: Vec<PlannedWrite>) needs { std.sys.Fs } {
+pub fn plan_install_with(spec: AdapterSpec, btk_bin: Option<str>, mut plan: Vec<PlannedWrite>) needs { std.sys.Env, std.sys.Fs } {
+    plan_install_with_proxy(spec, btk_bin, .None, mut plan)
+}
+
+pub fn plan_install_with_proxy(spec: AdapterSpec, btk_bin: Option<str>, proxy_base: Option<str>, mut plan: Vec<PlannedWrite>) needs { std.sys.Env, std.sys.Fs } {
     let btk = match btk_bin {
         .Some(path) => path,
         .None => "btk".clone(),
@@ -107,7 +136,25 @@ pub fn plan_install_with(spec: AdapterSpec, btk_bin: Option<str>, mut plan: Vec<
             .Ok(found) => {
                 let existing = found ?? "".clone()
                 match patch_hooks_text_with(existing, spec.clone(), btk.clone()) {
-                    .Ok(text) => plan.push(planned(spec.id.clone(), spec.settings.clone(), "hooks".clone(), text, events_detail(spec.events.clone()))),
+                    .Ok(text) => {
+                        let final_text = if spec.id == "claude-code" {
+                            match proxy_base.clone() {
+                                .Some(base) => match patch_claude_proxy(text.clone(), base) {
+                                    .Ok(patched) => patched,
+                                    .Err(msg) => {
+                                        plan.push(error_op(spec.id.clone(), spec.settings.clone(), msg))
+                                        "".clone()
+                                    },
+                                },
+                                .None => text.clone(),
+                            }
+                        } else {
+                            text.clone()
+                        }
+                        if !final_text.is_empty() {
+                            plan.push(planned(spec.id.clone(), spec.settings.clone(), "hooks".clone(), final_text, events_detail(spec.events.clone())))
+                        }
+                    },
                     .Err(msg) => plan.push(error_op(spec.id.clone(), spec.settings.clone(), msg)),
                 }
             },
@@ -135,6 +182,36 @@ pub fn plan_install_with(spec: AdapterSpec, btk_bin: Option<str>, mut plan: Vec<
             plan.push(planned(spec.id.clone(), std.path.join(dir.clone(), "openclaw.plugin.json"), "hooks".clone(), openclaw_manifest(), "openclaw plugin manifest".clone()))
             plan.push(planned(spec.id.clone(), std.path.join(dir, "package.json"), "hooks".clone(), openclaw_package_json(), "openclaw plugin package".clone()))
         }
+    }
+    match proxy_base {
+        .Some(base) => {
+            if spec.id == "codex" {
+                let cfg_path = codex_config_path(spec.clone())
+                match read_existing_text(cfg_path.clone()) {
+                    .Err(msg) => plan.push(error_op(spec.id.clone(), cfg_path.clone(), msg)),
+                    .Ok(found) => {
+                        let existing = found ?? "".clone()
+                        match patch_codex_proxy(existing, base) {
+                            .Ok(text) => plan.push(planned(spec.id.clone(), cfg_path.clone(), "proxy".clone(), text, "loopback proxy model_provider".clone())),
+                            .Err(msg) => plan.push(error_op(spec.id.clone(), cfg_path.clone(), msg)),
+                        }
+                    },
+                }
+            } else if spec.id == "opencode" {
+                let cfg_path = opencode_config_path(spec.clone())
+                match read_existing_text(cfg_path.clone()) {
+                    .Err(msg) => plan.push(error_op(spec.id.clone(), cfg_path.clone(), msg)),
+                    .Ok(found) => {
+                        let existing = found ?? "".clone()
+                        match patch_opencode_proxy(existing, base) {
+                            .Ok(text) => plan.push(planned(spec.id.clone(), cfg_path.clone(), "proxy".clone(), text, "loopback proxy provider baseURL".clone())),
+                            .Err(msg) => plan.push(error_op(spec.id.clone(), cfg_path.clone(), msg)),
+                        }
+                    },
+                }
+            }
+        },
+        .None => (),
     }
 }
 
@@ -251,6 +328,10 @@ fn plan_remove_owned_file(harness: str, path: str, label: str) -> PlannedWrite n
 /// entries, strip the marked instruction block, and delete the files BTK owns (while preserving
 /// symlinks and shared skills still referenced by other wired harnesses).
 pub fn plan_uninstall_with_context(spec: AdapterSpec, uninstalling: Vec<str>, mut plan: Vec<PlannedWrite>) needs { std.sys.Env, std.sys.Fs } {
+    plan_uninstall_with_proxy(spec, uninstalling, .None, mut plan)
+}
+
+pub fn plan_uninstall_with_proxy(spec: AdapterSpec, uninstalling: Vec<str>, proxy_base: Option<str>, mut plan: Vec<PlannedWrite>) needs { std.sys.Env, std.sys.Fs } {
     if !spec.settings.is_empty() {
         match read_existing_text(spec.settings.clone()) {
             .Err(msg) => plan.push(error_op(spec.id.clone(), spec.settings.clone(), msg)),
@@ -261,6 +342,17 @@ pub fn plan_uninstall_with_context(spec: AdapterSpec, uninstalling: Vec<str>, mu
             }),
             .Ok(.Some(existing)) => match unpatch_hooks_text(existing.clone(), spec.clone()) {
                 .Ok(text) => {
+                    let text = if spec.id == "claude-code" {
+                        match proxy_base.clone() {
+                            .Some(base) => match unpatch_claude_proxy(text.clone(), base) {
+                                .Ok(patched) => patched,
+                                .Err(_) => text,
+                            },
+                            .None => text,
+                        }
+                    } else {
+                        text
+                    };
                     if text == existing {
                         plan.push(PlannedWrite {
                             op: FileOp { harness: spec.id.clone(), path: spec.settings.clone(), action: "unchanged".clone(), detail: "remove BTK hook entries".clone(), preview: settings_preview("remove BTK hook entries".clone()) },
@@ -324,6 +416,74 @@ pub fn plan_uninstall_with_context(spec: AdapterSpec, uninstalling: Vec<str>, mu
             },
             .Err(msg) => plan.push(error_op(spec.id.clone(), spec.instruction.clone(), msg)),
         },
+    }
+    if spec.id == "codex" {
+        let cfg_path = codex_config_path(spec.clone())
+        match read_existing_text(cfg_path.clone()) {
+            .Err(msg) => plan.push(error_op(spec.id.clone(), cfg_path.clone(), msg)),
+            .Ok(.None) => (),
+            .Ok(.Some(existing)) => match unpatch_codex_proxy(existing.clone()) {
+                .Ok(text) => {
+                    if text == existing {
+                        plan.push(PlannedWrite {
+                            op: FileOp { harness: spec.id.clone(), path: cfg_path.clone(), action: "unchanged".clone(), detail: "no BTK proxy provider".clone(), preview: "".clone() },
+                            content: text,
+                            mode: 0o600u32,
+                        })
+                    } else if text.trim().is_empty() {
+                        plan.push(PlannedWrite {
+                            op: FileOp { harness: spec.id.clone(), path: cfg_path.clone(), action: "remove".clone(), detail: "remove BTK proxy provider".clone(), preview: "".clone() },
+                            content: text,
+                            mode: 0u32,
+                        })
+                    } else {
+                        match validate_write_target(cfg_path.clone(), true) {
+                            .Ok(_) => plan.push(PlannedWrite {
+                                op: FileOp { harness: spec.id.clone(), path: cfg_path.clone(), action: "update".clone(), detail: "remove BTK proxy provider".clone(), preview: settings_preview("remove BTK proxy provider".clone()) },
+                                content: text,
+                                mode: 0o600u32,
+                            }),
+                            .Err(msg) => plan.push(error_op(spec.id.clone(), cfg_path.clone(), msg)),
+                        }
+                    }
+                },
+                .Err(msg) => plan.push(error_op(spec.id.clone(), cfg_path.clone(), msg)),
+            },
+        }
+    }
+    if spec.id == "opencode" {
+        let cfg_path = opencode_config_path(spec.clone())
+        match read_existing_text(cfg_path.clone()) {
+            .Err(msg) => plan.push(error_op(spec.id.clone(), cfg_path.clone(), msg)),
+            .Ok(.None) => (),
+            .Ok(.Some(existing)) => match unpatch_opencode_proxy(existing.clone()) {
+                .Ok(text) => {
+                    if text == existing {
+                        plan.push(PlannedWrite {
+                            op: FileOp { harness: spec.id.clone(), path: cfg_path.clone(), action: "unchanged".clone(), detail: "no BTK proxy provider".clone(), preview: "".clone() },
+                            content: text,
+                            mode: 0o600u32,
+                        })
+                    } else if text.trim().is_empty() {
+                        plan.push(PlannedWrite {
+                            op: FileOp { harness: spec.id.clone(), path: cfg_path.clone(), action: "remove".clone(), detail: "remove BTK proxy provider".clone(), preview: "".clone() },
+                            content: text,
+                            mode: 0u32,
+                        })
+                    } else {
+                        match validate_write_target(cfg_path.clone(), true) {
+                            .Ok(_) => plan.push(PlannedWrite {
+                                op: FileOp { harness: spec.id.clone(), path: cfg_path.clone(), action: "update".clone(), detail: "remove BTK proxy provider".clone(), preview: settings_preview("remove BTK proxy provider".clone()) },
+                                content: text,
+                                mode: 0o600u32,
+                            }),
+                            .Err(msg) => plan.push(error_op(spec.id.clone(), cfg_path.clone(), msg)),
+                        }
+                    }
+                },
+                .Err(msg) => plan.push(error_op(spec.id.clone(), cfg_path.clone(), msg)),
+            },
+        }
     }
     let remaining_users = other_skill_users(spec.skill.clone(), uninstalling.clone())
     if remaining_users.len() > 0u64 {

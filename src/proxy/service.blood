@@ -1,0 +1,335 @@
+namespace btk.proxy.service
+
+// Turnkey loopback proxy service: a user-level systemd unit (Linux) or launchd plist (macOS)
+// that runs `btk proxy --port <port>`. The listener is always 127.0.0.1 only (the proxy's
+// ServeOptions default is LOOPBACK); no unit ever binds a public interface.
+
+pub const SYSTEMD_UNIT: str = "btk-proxy.service"
+pub const LAUNCHD_LABEL: str = "com.btk.proxy"
+
+pub fn platform_name() -> str {
+    match std.os.target() {
+        std.os.Os.Linux => "linux".clone(),
+        std.os.Os.MacOs => "macos".clone(),
+        std.os.Os.Windows => "windows".clone(),
+        std.os.Os.Wasm => "wasm".clone(),
+    }
+}
+
+fn non_empty_env(name: str) -> Option<str> needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(v) => if v.trim().is_empty() { .None } else { .Some(v.trim().clone()) },
+        .None => .None,
+    }
+}
+
+fn home_dir() -> str needs { std.sys.Env } {
+    non_empty_env("HOME") ?? "/".clone()
+}
+
+fn config_home() -> str needs { std.sys.Env } {
+    match non_empty_env("XDG_CONFIG_HOME") {
+        .Some(d) => d,
+        .None => std.path.join(home_dir(), ".config".clone()),
+    }
+}
+
+fn join_parts(base: str, parts: Vec<str>) -> str {
+    let out = base.clone()
+    for part in parts {
+        out = std.path.join(out, part)
+    }
+    out
+}
+
+pub fn unit_path(platform: str) -> str needs { std.sys.Env } {
+    if platform == "macos" {
+        let parts: Vec<str> = Vec.new()
+        parts.push("Library".clone())
+        parts.push("LaunchAgents".clone())
+        parts.push("com.btk.proxy.plist".clone())
+        join_parts(home_dir(), parts)
+    } else {
+        let parts: Vec<str> = Vec.new()
+        parts.push("systemd".clone())
+        parts.push("user".clone())
+        parts.push(SYSTEMD_UNIT.clone())
+        join_parts(config_home(), parts)
+    }
+}
+
+fn xml_escape(s: str) -> str {
+    let out = s.clone()
+    out.replace("&", "&amp;")
+    out.replace("<", "&lt;")
+    out.replace(">", "&gt;")
+}
+
+pub fn render_unit(platform: str, exe: str, port: u16) -> str {
+    if platform == "macos" {
+        let safe = xml_escape(exe)
+        return """
+<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+  <key>Label</key><string>com.btk.proxy</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$safe</string>
+    <string>proxy</string>
+    <string>--port</string>
+    <string>$port</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>/tmp/btk-proxy.log</string>
+  <key>StandardErrorPath</key><string>/tmp/btk-proxy.log</string>
+</dict>
+</plist>
+""".clone()
+    }
+    """
+[Unit]
+Description=BTK loopback prompt-cache-safe LLM proxy (127.0.0.1 only)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=$exe proxy --port $port
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+""".clone()
+}
+
+fn shell_quote(s: str) -> str {
+    let escaped = s.replace("'", "'\\''")
+    "'${escaped}'"
+}
+
+struct CmdResult {
+    pub code: u8,
+    pub stdout: str,
+    pub stderr: str,
+}
+
+fn run_shell(script: str) -> CmdResult needs { std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    let output = std.sys.Process.run_status(std.sys.shell_command(script)) catch {
+        _ => return CmdResult { code: 127u8, stdout: "".clone(), stderr: "spawn failed".clone() },
+    }
+    let code = match output.status {
+        std.sys.Exit.Code { code } => code,
+        _ => 1u8,
+    }
+    CmdResult { code: code, stdout: output.stdout.clone(), stderr: output.stderr.clone() }
+}
+
+fn service_manager_present(platform: str) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    if platform == "macos" {
+        return run_shell("command -v launchctl >/dev/null 2>&1".clone()).code == 0u8
+    }
+    if platform != "linux" {
+        return false
+    }
+    run_shell("command -v systemctl >/dev/null 2>&1".clone()).code == 0u8
+}
+
+fn is_active(platform: str) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    if platform == "linux" {
+        return run_shell("systemctl --user is-active --quiet $SYSTEMD_UNIT".clone()).code == 0u8
+    }
+    if platform == "macos" {
+        let r = run_shell("launchctl list $LAUNCHD_LABEL 2>/dev/null".clone())
+        return r.code == 0u8 && !r.stdout.trim().is_empty()
+    }
+    false
+}
+
+fn is_enabled(platform: str) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    if platform == "linux" {
+        return run_shell("systemctl --user is-enabled --quiet $SYSTEMD_UNIT".clone()).code == 0u8
+    }
+    if platform == "macos" {
+        return std.sys.Fs.exists(unit_path(platform)) catch { _ => false }
+    }
+    false
+}
+
+fn parse_u16_arg(value: str) -> Option<u16> {
+    let parsed = std.num.parse_u64(value.trim()) catch { _ => return .None }
+    if parsed <= 65535u64 { .Some(parsed.to_u16()) } else { .None }
+}
+
+pub const USAGE: str = """
+usage: btk proxy service <install|uninstall|status|start|stop> [--port <p>]
+
+Manage a user-level service for the loopback btk proxy:
+  install    write the systemd --user unit (Linux) or launchd plist (macOS), enable it
+  uninstall  stop and remove the unit/plist
+  status     report unit path, installed/enabled/active state
+  start      start the service
+  stop       stop the service
+
+The service always listens on 127.0.0.1 only. Flags: --port <p> overrides the
+[proxy] port for this unit, --dry-run prints what install would write.
+"""
+
+fn reply(text: str, code: u8) -> btk.cli.Reply {
+    btk.cli.Reply { text: text.clone(), code: code }
+}
+
+pub fn run(args: [str]) -> btk.cli.Reply
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.os.Libc } {
+    if args.len() == 0u64 {
+        return reply(USAGE, 2u8)
+    }
+    let action = args[0u64].clone()
+    if action == "--help" || action == "-h" || action == "help" {
+        return reply(USAGE, 0u8)
+    }
+    let port_override: Option<u16> = .None
+    let platform_override: Option<str> = .None
+    let dry_run = false
+    let i = 1u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--port" {
+            if i + 1u64 >= args.len() {
+                return reply("btk proxy service: --port needs a value\n", 2u8)
+            }
+            match parse_u16_arg(args[i + 1u64]) {
+                .Some(p) => port_override = .Some(p),
+                .None => return reply("btk proxy service: invalid port\n", 2u8),
+            }
+            i += 2u64
+        } else if a == "--platform" {
+            if i + 1u64 >= args.len() {
+                return reply("btk proxy service: --platform needs a value\n", 2u8)
+            }
+            platform_override = .Some(args[i + 1u64].trim().clone())
+            i += 2u64
+        } else if a == "--dry-run" {
+            dry_run = true
+            i += 1u64
+        } else {
+            return reply("btk proxy service: unknown flag '$a'\n", 2u8)
+        }
+    }
+    let platform = match platform_override {
+        .Some(p) => p,
+        .None => platform_name(),
+    }
+    if platform != "linux" && platform != "macos" {
+        return reply("btk proxy service: unsupported platform '$platform' (Linux systemd --user or macOS launchd only)\n", 1u8)
+    }
+    let paths = btk.core.paths.resolve()
+    let cfg = btk.proxy.config.load(paths.config_file, "".clone())
+    let port = match port_override {
+        .Some(p) => p,
+        .None => cfg.port,
+    }
+    let unit = unit_path(platform.clone())
+    match action {
+        "install" => {
+            if dry_run {
+                return reply("btk proxy service: would write $unit\n", 0u8)
+            }
+            let exe = std.os.self_path() catch { _ => return reply("btk proxy service: cannot resolve the btk binary path\n", 1u8) }
+            let content = render_unit(platform.clone(), exe.clone(), port)
+            let parent = std.path.parent(unit.clone()) catch { _ => ".".clone() }
+            std.sys.Fs.make_dir_all(parent) catch { _ => () }
+            std.sys.Fs.write_atomic(unit.clone(), std.bytes.of_str(content)) catch { _ => return reply("btk proxy service: could not write $unit\n", 1u8) }
+            let note = "btk proxy service: installed $unit (127.0.0.1:$port)\n".clone()
+            if service_manager_present(platform.clone()) {
+                if platform == "linux" {
+                    let _ = run_shell("systemctl --user daemon-reload".clone())
+                    let enabled = run_shell("systemctl --user enable $SYSTEMD_UNIT".clone())
+                    if enabled.code == 0u8 {
+                        reply("${note}btk proxy service: enabled $SYSTEMD_UNIT; start it with `btk proxy service start`\n", 0u8)
+                    } else {
+                        reply("${note}systemctl --user enable failed; start it with `btk proxy service start`\n".clone(), 0u8)
+                    }
+                } else {
+                    let loaded = run_shell("launchctl load -w ${shell_quote(unit.clone())}".clone())
+                    if loaded.code == 0u8 {
+                        reply("${note}btk proxy service: loaded $LAUNCHD_LABEL\n", 0u8)
+                    } else {
+                        reply("${note}launchctl load failed; enable it with `btk proxy service start`\n".clone(), 0u8)
+                    }
+                }
+            } else {
+                reply("${note}no service manager found; the unit is written but not enabled\n", 0u8)
+            }
+        },
+        "uninstall" => {
+            if service_manager_present(platform.clone()) {
+                if platform == "linux" {
+                    let _ = run_shell("systemctl --user disable --now $SYSTEMD_UNIT".clone())
+                } else {
+                    let _ = run_shell("launchctl unload -w ${shell_quote(unit.clone())}".clone())
+                }
+            }
+            let present = std.sys.Fs.exists(unit.clone()) catch { _ => false }
+            if present {
+                std.sys.Fs.remove(unit.clone()) catch { _ => return reply("btk proxy service: could not remove $unit\n", 1u8) }
+            }
+            if platform == "linux" && service_manager_present(platform.clone()) {
+                let _ = run_shell("systemctl --user daemon-reload".clone())
+            }
+            if present {
+                reply("btk proxy service: removed $unit\n", 0u8)
+            } else {
+                reply("btk proxy service: no unit installed at $unit\n", 0u8)
+            }
+        },
+        "status" => {
+            let installed = std.sys.Fs.exists(unit.clone()) catch { _ => false }
+            let active = is_active(platform.clone())
+            let enabled = is_enabled(platform.clone())
+            let mut_text = "btk proxy service\n"
+            let inst = if installed { "installed" } else { "missing" }
+            let en = if enabled { "enabled" } else { "disabled" }
+            let ac = if active { "active" } else { "inactive" }
+            mut_text = "${mut_text}platform=$platform\nunit=$unit\nstate=$inst enabled=$en active=$ac\nport=127.0.0.1:$port\n"
+            reply(mut_text, if installed { 0u8 } else { 1u8 })
+        },
+        "start" => {
+            let installed = std.sys.Fs.exists(unit.clone()) catch { _ => false }
+            if !installed {
+                return reply("btk proxy service: no unit installed at $unit (run `btk proxy service install`)\n", 1u8)
+            }
+            if !service_manager_present(platform.clone()) {
+                return reply("btk proxy service: no service manager available\n", 1u8)
+            }
+            let r = if platform == "linux" {
+                run_shell("systemctl --user start $SYSTEMD_UNIT".clone())
+            } else {
+                run_shell("launchctl load -w ${shell_quote(unit.clone())}".clone())
+            }
+            if r.code == 0u8 {
+                reply("btk proxy service: started (127.0.0.1:$port)\n", 0u8)
+            } else {
+                reply("btk proxy service: start failed\n".clone(), 1u8)
+            }
+        },
+        "stop" => {
+            if !service_manager_present(platform.clone()) {
+                return reply("btk proxy service: no service manager available\n", 1u8)
+            }
+            let r = if platform == "linux" {
+                run_shell("systemctl --user stop $SYSTEMD_UNIT".clone())
+            } else {
+                run_shell("launchctl unload -w ${shell_quote(unit.clone())}".clone())
+            }
+            if r.code == 0u8 {
+                reply("btk proxy service: stopped\n", 0u8)
+            } else {
+                reply("btk proxy service: stop failed\n".clone(), 1u8)
+            }
+        },
+        _ => reply(USAGE, 2u8),
+    }
+}

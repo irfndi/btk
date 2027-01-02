@@ -2,7 +2,7 @@
 
 > Generated 2027-01-02 from `corpus/capabilities.yaml` by `btk corpus docs`. Do not edit by hand.
 
-Totals: 79 capabilities — 63 implemented, 12 in-progress, 4 planned.
+Totals: 81 capabilities — 66 implemented, 11 in-progress, 4 planned.
 
 Every implemented capability must name at least one evidence artefact; `btk corpus coverage` and CI enforce it. The harness × capability matrix is in [`compatibility-matrix.md`](compatibility-matrix.md).
 
@@ -19,7 +19,7 @@ Every implemented capability must name at least one evidence artefact; `btk corp
 | `exec.output_transform` | implemented | Non-shell tool results (Read/Grep/MCP) are shaped where a harness can rewrite tool output. | integration, e2e, fuzz | `src/hooks/hooks.blood`, `src/adapters_tests.blood`, `tests/fixtures/replay/claude_post_tool_use.json` |
 | `exec.fail_safe` | implemented | Every hook fails open: errors, timeouts or malformed input leave the command untouched; exit code, stderr and signal survive. | fuzz, lean, e2e | `src/exec/shape.blood#fail_open`, `verify/lean/BTK/Shaping.lean#shape_selection`, `src/exec_tests.blood`, `src/adapters_tests.blood`, `tests/fixtures/replay/codex_post_tool_use.json`, `src/exec_e2e_tests.blood`, `src/fuzz_tests.blood` |
 | `exec.lossy_summary` | in-progress | Opt-in lossy summaries declare what was dropped and how to recover the original. | e2e, fuzz | `src/exec/shape.blood (SUMMARY_MARKER, summarize_*)`, `src/exec_packs_tests.blood (lossy summary integration + property tests)`, `src/exec_e2e_tests.blood (lossy summaries cut bytes and recall restores the original byte for byte)` |
-| `exec.recall` | in-progress | Retrieve the original command/tool output from a local content-addressed store by id or path with TTL. | integration, e2e | `src/exec/store.blood`, `src/exec.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/replay/exec_pytest.txt` |
+| `exec.recall` | implemented | Retrieve the original command/tool output from a local content-addressed store by id or path with TTL. | integration, e2e | `src/exec/store.blood`, `src/exec/recall.blood`, `src/exec.blood`, `src/exec_e2e_tests.blood`, `src/recall_proxy_ux_e2e_tests.blood`, `tests/fixtures/replay/exec_pytest.txt` |
 | `exec.bypass` | implemented | Run one command unfiltered with `btk bypass`, still counted in the ledger. | integration, e2e | `src/exec/bypass.blood`, `src/exec.blood`, `src/cli.blood`, `src/rewrite_tests.blood` |
 | `exec.tee` | implemented | Spill the full output to a local artifact and emit only a pointer when output exceeds the cap. | e2e | `src/exec.blood`, `src/exec_e2e_tests.blood`, `src/exec_e2e_tests.blood` |
 | `exec.filter_packs` | implemented | Editable TOML filter packs extend or disable built-in shapes per kind or command prefix, layered user then project with fail-open fallback. | integration, e2e, fuzz | `src/exec/packs.blood`, `filters/README.md`, `filters/test.toml`, `src/exec_packs_tests.blood`, `src/exec_e2e_tests.blood` |
@@ -40,6 +40,7 @@ Every implemented capability must name at least one evidence artefact; `btk corp
 | `proxy.model_route` | implemented | Eligible auxiliary or large-read requests route to a cheaper model while keeping the cache warm and sticky. | integration, e2e | `src/proxy/route.blood`, `src/proxy/config.blood`, `src/proxy/proxy.blood`, `src/proxy_tests.blood`, `src/proxy_e2e_tests.blood` |
 | `proxy.endpoint_config` | implemented | Upstream endpoints (Anthropic, OpenAI, any OpenAI-compatible base URL), port and profiles are configurable from the TOML config with sane defaults. | integration, e2e | `src/proxy/config.blood`, `src/proxy/proxy.blood`, `src/proxy_tests.blood`, `src/proxy_e2e_tests.blood`, `docs/architecture.md` |
 | `proxy.request_hook_bridge` | implemented | Apply the same cache-safe edits through native request hooks where a harness exposes them. | integration, e2e | `src/proxy/bridge.blood`, `src/proxy/editor.blood`, `src/hooks/hooks.blood`, `src/adapters/spec.blood`, `src/adapters_tests.blood`, `src/proxy_tests.blood`, `src/proxy_e2e_tests.blood` |
+| `proxy.service` | implemented | `btk proxy service install|uninstall|status|start|stop` writes a user-level systemd --user unit or launchd plist for the loopback-only proxy, and `btk launch <claude|codex|opencode>` exports its base URL per child with fail-open behaviour. | integration, e2e | `src/proxy/service.blood`, `src/launch.blood`, `src/recall_proxy_ux_e2e_tests.blood`, `src/proxy_e2e_tests.blood` |
 
 ## memory
 
@@ -73,6 +74,7 @@ Every implemented capability must name at least one evidence artefact; `btk corp
 | `adapters.plugin_harnesses` | implemented | Adapters for plugin-based harnesses (opencode, Kilo Code, Amp, Cline SDK, Pi/OMP, Hermes, OpenClaw). | integration, e2e | `src/adapters/spec.blood`, `src/adapters/install.blood`, `src/adapters_tests.blood` |
 | `adapters.rules_only` | implemented | Rules-file fallback for harnesses without shell hooks: instruction block tells the agent to prefer btk commands. | integration, e2e | `src/adapters/spec.blood`, `src/adapters_tests.blood` |
 | `adapters.mcp_register` | planned | Register the BTK MCP server/skill in each harness's MCP config without clobbering existing servers. | integration, e2e | — |
+| `adapters.proxy_base_url` | implemented | `btk init --proxy` wires Claude Code (ANTHROPIC_BASE_URL), Codex (model_providers base_url) and OpenCode (provider baseURL) to the loopback proxy, preserving secrets and file permissions, and uninstall removes it. | integration, e2e | `src/adapters/proxycfg.blood`, `src/adapters/install.blood`, `src/adapters/files.blood`, `src/recall_proxy_ux_e2e_tests.blood` |
 | `adapters.skill_file` | implemented | Install the BTK skill/instruction file so the agent knows the btk commands and recall tool. | integration, e2e | `skills/btk/SKILL.md`, `src/adapters/skill.blood`, `src/adapters_tests.blood` |
 | `adapters.acp_relay` | planned | Optional ACP relay that observes/rewrites prompts and tool updates for any ACP-speaking agent. | e2e | — |
 | `adapters.agent_sdk_hooks` | planned | Hook adapters for embedded agents (Claude Agent SDK, Cline SDK) using their programmatic hook APIs. | integration, e2e | — |

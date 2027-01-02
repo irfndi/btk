@@ -48,7 +48,10 @@ Core files (`src/core/`):
 | `btk hook <event> [--harness <h>]` | `hooks` | shipped | harness hook entry point |
 | `btk exec [--] <command> [args]` | `exec` | shipped | run a command through output shaping |
 | `btk bypass -- <command> [args]` | `exec` | shipped | run a command unfiltered, preserving stdout/stderr/exit and recording a zero-saved `exec.bypass` ledger row |
+| `btk recall <id>` / `--list` / `--prune` | `exec` | shipped | print a stored original, list entries, apply TTL and caps |
 | `btk proxy --port <p> ...` | `proxy` | shipped | local gateway for Anthropic/OpenAI-compatible traffic |
+| `btk proxy service install\|uninstall\|status\|start\|stop` | `proxy` | shipped | user-level systemd/launchd unit for the loopback proxy |
+| `btk launch <claude\|codex\|opencode> [args...]` | `launch` | shipped | run a harness with the loopback base URL exported to that child |
 | `btk memory <add\|search\|...>` | `memory` | shipped | local session memory store |
 | `btk context [--budget <n>]` / `checkpoint\|handoff\|resume` | `memory` | shipped | assemble budgeted context; checkpoint and resume |
 | `btk report [--dry-run] [--json] [--yes]` | `reporting` | shipped | opt-in, redacted, deduped defect report |
@@ -105,6 +108,11 @@ max_output_bytes = 65536
 [hooks]
 rewrite_enabled = true          # PreToolUse/BeforeTool command rewriting
 exclude_commands = ["git push"] # program names or argv prefixes that stay as typed
+
+[recall]
+retention_days = 30              # entries older than this are pruned on save/--prune
+max_entries = 200                # keep at most this many entries (0 = unlimited)
+max_bytes = 67108864             # keep the store under this many bytes (0 = unlimited)
 ```
 
 `[hooks] rewrite_enabled` defaults to `true`; a malformed config disables rewriting (fail-open) so
@@ -167,6 +175,7 @@ Paths:
 | config | `$XDG_CONFIG_HOME/btk/config.toml` (or `~/.config/btk/config.toml`) | `/x/config.toml` |
 | ledger | `$XDG_DATA_HOME/btk/ledger.db` (or `~/.local/share/btk/ledger.db`) | `/x/ledger.db` |
 | data dir | `$XDG_DATA_HOME/btk` | `/x` |
+| recall | `<data>/recall/<id>.out` | `/x/recall/<id>.out` |
 | cache | `$XDG_CACHE_HOME/btk` (or `~/.cache/btk`) | `/x/cache` |
 
 ## 5. Ledger schema (final)
