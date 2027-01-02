@@ -123,6 +123,9 @@ fn err(text: str) -> btk.cli.Reply {
 pub fn run(args: [str]) -> btk.cli.Reply
     needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock }
     fails { std.sys.IoError } {
+    if args.len() > 0u64 && args[0u64] == "bypass" {
+        return btk.exec.bypass.run(args)?
+    }
     let rest = Vec.new<str>()
     for i in 1..args.len() { rest.push(args[i].clone()) }
     let o = parse(rest)

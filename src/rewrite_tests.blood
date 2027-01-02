@@ -1,0 +1,311 @@
+namespace btk.tests
+
+const RW_BIN_PATH: str = "/usr/local/bin/btk"
+
+fn rw_run_shell(script: str) -> (u8, str, str) needs { std.sys.Process, std.sys.Env } {
+    let output = std.sys.Process.run_status(std.sys.shell_command(script)) catch {
+        _ => return (255u8, "".clone(), "spawn failed".clone())
+    }
+    let code = match output.status {
+        std.sys.Exit.Code { code } => code,
+        _ => 254u8,
+    }
+    (code, output.stdout.clone(), output.stderr.clone())
+}
+
+fn rw_binary(tmp_path: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match std.sys.Env.var("BTK_TEST_BIN") {
+        .Some(p) => return .Ok(p),
+        .None => (),
+    }
+    let local = "./btk"
+    let present = std.sys.Fs.exists(local) catch { _ => false }
+    if present {
+        return .Ok(local.clone())
+    }
+    let built = std.path.join(tmp_path, "btk-rewrite-test-bin")
+    let output = std.sys.Process.run_status(std.sys.shell_command("blood build -o $built")) catch {
+        _ => return .Err("blood build could not run".clone())
+    }
+    let ok = match output.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        _ => false,
+    }
+    if ok {
+        .Ok(built)
+    } else {
+        .Err("blood build failed".clone())
+    }
+}
+
+fn rw_read(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) catch { _ => "".clone() }
+}
+
+fn rw_is_json_object(text: str) -> bool {
+    let parsed = std.json.Value.parse(text) catch { _ => std.json.Value.Null }
+    std.json.Value.is_object(parsed)
+}
+
+const RW_MIXED_TOKENS: [str; 18] = [
+    "git", " status", "|", " ", "'", "\"", ";", "$(", "`", "&&", " > ", "vim", "-n",
+    "\\", "\n", "exec -- ", "btk", " $(echo)",
+]
+
+fn rw_draw_mixed(mut random: std.Tape) -> str {
+    let out = "".clone()
+    let n = random.uint_span(0u64, 10u64)
+    let i = 0u64
+    while i < n {
+        out.push(RW_MIXED_TOKENS[random.pick(RW_MIXED_TOKENS.len())])
+        i += 1u64
+    }
+    out
+}
+
+/// Property: arbitrary shell-ish text never traps the rewriter, any produced wrapper is
+/// well-formed, and wrapping an already wrapped command is never repeated.
+test "rewriter never traps and never double-wraps arbitrary shell text" (seed: u64, mut random: std.Tape) {
+    let command = rw_draw_mixed(mut random)
+    let once = btk.exec.rewrite.rewrite_default(command, RW_BIN_PATH)
+    match once {
+        .Some(out) => {
+            assert out.starts_with("$RW_BIN_PATH exec -- ")
+            let twice = btk.exec.rewrite.rewrite_default(out, RW_BIN_PATH)
+            assert twice is .None
+        },
+        .None => (),
+    }
+}
+
+test "rewriter never traps on random printable ascii" (seed: u64, mut random: std.Tape) {
+    let command = random.ascii(120u64)
+    let result = btk.exec.rewrite.rewrite_default(command, RW_BIN_PATH)
+    match result {
+        .Some(out) => {
+            assert out.starts_with("$RW_BIN_PATH exec -- ")
+            assert btk.exec.rewrite.rewrite_default(out, RW_BIN_PATH) is .None
+        },
+        .None => (),
+    }
+}
+
+/// Unsafe shell syntax, interactive tools, builtins, assignments, unknown commands and already
+/// wrapped commands must always stay untouched.
+test "rewriter leaves unsafe and non-candidate commands untouched" {
+    let unsafe = [
+        "git status | cat".clone(),
+        "git status > out.txt".clone(),
+        "git status < in.txt".clone(),
+        "git status 2>&1".clone(),
+        "git status &".clone(),
+        "git status; ls".clone(),
+        "git status && ls".clone(),
+        "git status || ls".clone(),
+        "git $(echo status)".clone(),
+        "git `echo status`".clone(),
+        "git status # comment".clone(),
+        "cat <<EOF".clone(),
+        "git status\nls".clone(),
+        "(git status)".clone(),
+        "{ git status; }".clone(),
+        "git status 'unterminated".clone(),
+        "git status \\".clone(),
+    ]
+    for command in unsafe {
+        assert btk.exec.rewrite.rewrite_default(command.clone(), RW_BIN_PATH) is .None
+    }
+    let non_candidates = [
+        "".clone(),
+        "   ".clone(),
+        "vim file.txt".clone(),
+        "less file.txt".clone(),
+        "ssh host".clone(),
+        "sudo git status".clone(),
+        "top".clone(),
+        "cd /tmp".clone(),
+        "export A=1".clone(),
+        "FOO=bar git status".clone(),
+        "source ./env.sh".clone(),
+        "echo hello".clone(),
+        "btk bypass -- git status".clone(),
+        "$RW_BIN_PATH exec -- git status".clone(),
+        "btk exec -- git status".clone(),
+    ]
+    for command in non_candidates {
+        assert btk.exec.rewrite.rewrite_default(command.clone(), RW_BIN_PATH) is .None
+    }
+}
+
+test "rewriter wraps recognized single commands with the exact prefix" {
+    let safe = [
+        "git status".clone(),
+        "cargo test --all".clone(),
+        "pytest -q".clone(),
+        "npm run build".clone(),
+        "pnpm test".clone(),
+        "bun test".clone(),
+        "vitest run".clone(),
+        "jest".clone(),
+        "tsc --noEmit".clone(),
+        "rg foo src".clone(),
+        "grep -rn bar src".clone(),
+        "find . -name '*.rs'".clone(),
+        "fd x".clone(),
+        "ls -la".clone(),
+        "docker ps".clone(),
+        "kubectl get pods".clone(),
+        "gh pr list".clone(),
+        "make".clone(),
+        "go test ./...".clone(),
+        "python3 -m pytest".clone(),
+    ]
+    for command in safe {
+        match btk.exec.rewrite.rewrite_default(command.clone(), RW_BIN_PATH) {
+            .Some(out) => assert out == "$RW_BIN_PATH exec -- $command",
+            .None => {
+                dbg(command.clone())
+                assert false
+            },
+        }
+    }
+}
+
+test "rewriter honours enable flag, exclude list and filter packs" {
+    assert btk.exec.rewrite.rewrite_command("git status", RW_BIN_PATH, false, Vec.new(), btk.exec.packs.builtins()) is .None
+    let exclude = Vec.new()
+    exclude.push("git status".clone())
+    assert btk.exec.rewrite.rewrite_command("git status", RW_BIN_PATH, true, exclude.clone(), btk.exec.packs.builtins()) is .None
+    match btk.exec.rewrite.rewrite_command("git diff", RW_BIN_PATH, true, exclude, btk.exec.packs.builtins()) {
+        .Some(_) => (),
+        .None => assert false,
+    }
+    let pack_text = "name = \"custom\"\ncommands = [[\"mytool\", \"build\"]]\n"
+    let parsed: Result<btk.exec.packs.Pack, btk.exec.packs.PackError> = try {
+        .Ok(btk.exec.packs.parse(pack_text, "custom.toml")?)
+    } catch {
+        e => .Err(e),
+    }
+    match parsed {
+        .Ok(pack) => {
+            let packs = Vec.new()
+            packs.push(pack)
+            match btk.exec.rewrite.rewrite_command("mytool build --fast", RW_BIN_PATH, true, Vec.new(), packs) {
+                .Some(out) => assert out == "$RW_BIN_PATH exec -- mytool build --fast",
+                .None => assert false,
+            }
+        },
+        .Err(_) => assert false,
+    }
+}
+
+/// e2e: `btk bypass` preserves stdout, stderr and exit code byte-for-byte and records a
+/// zero-saved ledger row so `btk gain` still sees the bypassed volume.
+test "bypass passes output through untouched and records the bypass ledger row" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-rewrite-bypass")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let bh = tmp.join("btkhome")?
+        let bin = match rw_binary(tmp.path()) {
+            .Ok(b) => b,
+            .Err(_) => {
+                assert false
+                return
+            },
+        }
+        let out = tmp.join("out.txt")?
+        let err = tmp.join("err.txt")?
+        let code = tmp.join("code.txt")?
+        let script = "mkdir -p $bh && BTK_HOME=$bh $bin bypass -- sh -c 'printf AB; printf ER >&2; exit 7' > $out 2> $err; printf '%s' $? > $code"
+        let (sc, _, _) = rw_run_shell(script)
+        assert sc == 0u8
+        assert rw_read("$out") == "AB"
+        assert rw_read("$err") == "ER"
+        assert rw_read("$code") == "7"
+        let (gc, gout, _) = rw_run_shell("BTK_HOME=$bh $bin gain --json")
+        assert gc == 0u8
+        assert gout.contains("\"events\":1")
+        assert gout.contains("\"saved\":0")
+        let big = tmp.join("big.txt")?
+        let (bc, _, _) = rw_run_shell("BTK_HOME=$bh $bin bypass -- cat tests/fixtures/replay/exec_pytest.txt > $big")
+        assert bc == 0u8
+        assert rw_read("$big") == rw_read("tests/fixtures/replay/exec_pytest.txt")
+    }
+}
+
+/// e2e: the PreToolUse hook emits the documented rewrite envelope for every wired harness,
+/// preserves unrelated tool_input fields, and leaves unsafe or excluded commands untouched.
+test "pre-tool hooks emit each harness envelope and fail open" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-rewrite-hook")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let bh = tmp.join("btkhome")?
+        let bin = match rw_binary(tmp.path()) {
+            .Ok(b) => b,
+            .Err(_) => {
+                assert false
+                return
+            },
+        }
+        let (sc, _, _) = rw_run_shell("mkdir -p $bh")
+        assert sc == 0u8
+        let env = "BTK_HOME=$bh BTK_BIN=$bin"
+
+        let (c1, o1, e1) = rw_run_shell("$env $bin hook PreToolUse --harness claude-code < tests/fixtures/replay/claude_pre_tool_use.json")
+        assert c1 == 0u8
+        assert e1.trim().is_empty()
+        assert rw_is_json_object(o1.clone())
+        assert o1.contains("\"hookSpecificOutput\"")
+        assert o1.contains("\"updatedInput\"")
+        assert o1.contains("$bin exec -- git status")
+        assert o1.contains("\"description\"")
+
+        let (c2, o2, _) = rw_run_shell("$env $bin hook PreToolUse --harness codex < tests/fixtures/replay/codex_pre_tool_use.json")
+        assert c2 == 0u8
+        assert rw_is_json_object(o2.clone())
+        assert o2.contains("\"hookSpecificOutput\"")
+        assert o2.contains("\"updatedInput\"")
+        assert o2.contains("$bin exec -- git status")
+
+        let (c3, o3, _) = rw_run_shell("$env $bin hook BeforeTool --harness gemini-cli < tests/fixtures/replay/gemini_before_tool.json")
+        assert c3 == 0u8
+        assert rw_is_json_object(o3.clone())
+        assert o3.contains("\"tool_input\"")
+        assert o3.contains("$bin exec -- git status")
+
+        let (c4, o4, _) = rw_run_shell("$env $bin hook preToolUse --harness grok-build < tests/fixtures/replay/grok_pre_tool_use.json")
+        assert c4 == 0u8
+        assert rw_is_json_object(o4.clone())
+        assert o4.contains("\"updated_input\"")
+        assert o4.contains("$bin exec -- git status")
+
+        let (c5, o5, _) = rw_run_shell("$env $bin hook preToolUse --harness copilot-cli < tests/fixtures/replay/copilot_pre_tool_use.json")
+        assert c5 == 0u8
+        assert rw_is_json_object(o5.clone())
+        assert o5.contains("\"modifiedArgs\"")
+        assert o5.contains("$bin exec -- git status")
+
+        let (u1, o6, _) = rw_run_shell("printf '%s' '{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git status | cat\"}}' | $env $bin hook PreToolUse --harness claude-code")
+        assert u1 == 0u8
+        assert o6.trim() == "{}"
+
+        let (u2, o7, _) = rw_run_shell("printf '%s' '{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Write\",\"tool_input\":{\"command\":\"git status\"}}' | $env $bin hook PreToolUse --harness claude-code")
+        assert u2 == 0u8
+        assert o7.trim() == "{}"
+
+        let (u3, o8, _) = rw_run_shell("printf '%s' '{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"vim x\"}}' | $env $bin hook PreToolUse --harness claude-code")
+        assert u3 == 0u8
+        assert o8.trim() == "{}"
+
+        let bh2 = tmp.join("bh-exclude")?
+        let bh3 = tmp.join("bh-disabled")?
+        let bh4 = tmp.join("bh-malformed")?
+        let (cc, _, _) = rw_run_shell("mkdir -p $bh2 $bh3 $bh4 && printf '[hooks]\\nexclude_commands = [\"git status\"]\\n' > $bh2/config.toml && printf '[hooks]\\nrewrite_enabled = false\\n' > $bh3/config.toml && printf 'not = [valid\\n' > $bh4/config.toml")
+        assert cc == 0u8
+        for home in [bh2.clone(), bh3.clone(), bh4.clone()] {
+            let (ec, eo, _) = rw_run_shell("BTK_HOME=$home BTK_BIN=$bin $bin hook PreToolUse --harness claude-code < tests/fixtures/replay/claude_pre_tool_use.json")
+            assert ec == 0u8
+            assert eo.trim() == "{}"
+        }
+    }
+}

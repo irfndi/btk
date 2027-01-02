@@ -1,0 +1,96 @@
+namespace btk.exec.bypass
+
+// `btk bypass -- <command...>`
+//
+// Runs one command completely unfiltered: stdout, stderr and the exit code pass through
+// byte-for-byte. A ledger row still records the bypassed volume with before == after and
+// saved == 0 so `btk gain` shows how much traffic was not shaped.
+
+pub const USAGE: str = """
+usage: btk bypass -- <command...>
+
+Runs the command with no shaping, no truncation and no lossy summary. stdout, stderr
+and the exit code pass through byte-for-byte. The full output volume is recorded in
+the ledger as a bypass row with zero tokens saved.
+"""
+
+fn nth(args: [str], i: u64) -> Option<str> {
+    if i < args.len() { .Some(args[i].clone()) } else { .None }
+}
+
+fn exit_code(status: std.sys.Exit) -> u8 {
+    match status {
+        .Code { code } => code,
+        .Signal { number } => {
+            let sum = 128u64 + number.to_u64()
+            if sum > 255u64 { 255u8 } else { sum.to_u8() }
+        },
+        .Unknown => 1u8,
+    }
+}
+
+fn write_stdout(s: str) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if s.is_empty() { return true }
+    std.sys.Stdio.write_out(std.bytes.of_str(s))?
+    true
+}
+
+fn write_stderr(s: str) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if s.is_empty() { return true }
+    std.sys.Stdio.write_err_bytes(std.bytes.of_str(s))?
+    true
+}
+
+fn run_child(argv: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(argv[0u64])
+    for i in 1..argv.len() {
+        std.sys.arg(mut cmd, argv[i].clone())
+    }
+    std.sys.Process.run(cmd) catch {
+        std.sys.Nonzero { output } => output,
+        _ => ?,
+    }
+}
+
+/// The bypass entry point. `args[0]` is the word `bypass`.
+pub fn run(args: [str]) -> btk.cli.Reply
+    needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock }
+    fails { std.sys.IoError } {
+    let cmd = Vec.new<str>()
+    let start = 1u64
+    let first = nth(args, start)
+    if first is .Some(flag) {
+        if flag == "-h" || flag == "--help" {
+            return btk.cli.Reply { text: USAGE, code: 0u8 }
+        }
+    }
+    let skip = if first is .Some(flag) && flag == "--" { start + 1u64 } else { start }
+    for i in skip..args.len() {
+        cmd.push(args[i].clone())
+    }
+    if cmd.is_empty() {
+        write_stderr(USAGE)?
+        return btk.cli.Reply { text: "".clone(), code: 2u8 }
+    }
+    let ran: Result<std.sys.Output, std.sys.IoError> = try run_child(cmd)
+    match ran {
+        .Ok(result) => {
+            write_stdout(result.stdout.clone())?
+            write_stderr(result.stderr.clone())?
+            let route = "".clone()
+            for i in 0..cmd.len() {
+                if i > 0u64 { route.push(" ") }
+                route.push(cmd[i].clone())
+            }
+            let before = btk.core.tokens.estimate(result.stdout)
+            let harness = std.sys.Env.var("BTK_HARNESS") ?? "cli"
+            let session = std.sys.Env.var("BTK_SESSION") ?? ""
+            let _ = btk.ledger.record(harness, session, route, "exec.bypass", before, before)
+            btk.cli.Reply { text: "".clone(), code: exit_code(result.status) }
+        },
+        .Err(_) => {
+            write_stderr("btk: could not run '${cmd[0u64]}'\n")?
+            btk.cli.Reply { text: "".clone(), code: 127u8 }
+        },
+    }
+}

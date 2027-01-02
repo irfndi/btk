@@ -1,0 +1,10 @@
+{
+  "session_id": "gemini-sess-11",
+  "transcript_path": "/home/dev/.gemini/tmp/abc/chats/session-1.json",
+  "cwd": "/workspace/btk",
+  "hook_event_name": "BeforeTool",
+  "tool_name": "run_shell_command",
+  "tool_input": {
+    "command": "git status"
+  }
+}

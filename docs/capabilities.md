@@ -2,7 +2,7 @@
 
 > Generated 2027-01-02 from `corpus/capabilities.yaml` by `btk corpus docs`. Do not edit by hand.
 
-Totals: 79 capabilities — 59 implemented, 13 in-progress, 7 planned.
+Totals: 79 capabilities — 61 implemented, 13 in-progress, 5 planned.
 
 Every implemented capability must name at least one evidence artefact; `btk corpus coverage` and CI enforce it. The harness × capability matrix is in [`compatibility-matrix.md`](compatibility-matrix.md).
 
@@ -10,7 +10,7 @@ Every implemented capability must name at least one evidence artefact; `btk corp
 
 | Capability | Status | Promise | Evidence | Artefacts |
 |---|---|---|---|---|
-| `exec.command_rewrite` | planned | Rewrite recognized shell commands into BTK-aware equivalents before they run, without the agent knowing. | integration, e2e, fuzz | — |
+| `exec.command_rewrite` | implemented | Rewrite recognized shell commands into BTK-aware equivalents before they run, without the agent knowing. | integration, e2e, fuzz | `src/exec/rewrite.blood`, `src/hooks/hooks.blood`, `src/adapters/spec.blood`, `src/rewrite_tests.blood`, `tests/fixtures/replay/claude_pre_tool_use.json`, `tests/fixtures/replay/codex_pre_tool_use.json`, `tests/fixtures/replay/gemini_before_tool.json`, `tests/fixtures/replay/grok_pre_tool_use.json`, `tests/fixtures/replay/copilot_pre_tool_use.json` |
 | `exec.filter.tests` | implemented | Test, build and lint output keeps failures, assertions and locations; passes collapse to counts. | integration, e2e, fuzz | `src/exec/shape.blood`, `src/exec/classify.blood`, `src/exec_tests.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/pytest.txt`, `tests/fixtures/cargo_test.txt`, `tests/fixtures/tsc.txt`, `tests/fixtures/vitest.txt`, `filters/test.toml`, `filters/build.toml`, `filters/lint.toml`, `src/fuzz_tests.blood` |
 | `exec.filter.vcs` | implemented | git status/diff/log become compact summaries with reduced diff context and one line per commit. | integration, e2e, fuzz | `src/exec/shape.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/git_status.txt`, `tests/fixtures/git_diff.txt`, `tests/fixtures/git_log.txt`, `filters/git-status.toml`, `filters/git-diff.toml`, `filters/git-log.toml`, `src/fuzz_tests.blood` |
 | `exec.filter.search` | implemented | ls/tree/find/grep/rg output is grouped, counted and long lines cut. | integration, e2e, fuzz | `src/exec/shape.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/rg.txt`, `tests/fixtures/ls.txt`, `filters/search.toml`, `filters/find.toml`, `filters/listing.toml`, `src/fuzz_tests.blood` |
@@ -20,7 +20,7 @@ Every implemented capability must name at least one evidence artefact; `btk corp
 | `exec.fail_safe` | implemented | Every hook fails open: errors, timeouts or malformed input leave the command untouched; exit code, stderr and signal survive. | fuzz, lean, e2e | `src/exec/shape.blood#fail_open`, `verify/lean/BTK/Shaping.lean#shape_selection`, `src/exec_tests.blood`, `src/adapters_tests.blood`, `tests/fixtures/replay/codex_post_tool_use.json`, `src/exec_e2e_tests.blood`, `src/fuzz_tests.blood` |
 | `exec.lossy_summary` | in-progress | Opt-in lossy summaries declare what was dropped and how to recover the original. | e2e, fuzz | `src/exec/shape.blood (SUMMARY_MARKER, summarize_*)`, `src/exec_packs_tests.blood (lossy summary integration + property tests)`, `src/exec_e2e_tests.blood (lossy summaries cut bytes and recall restores the original byte for byte)` |
 | `exec.recall` | in-progress | Retrieve the original command/tool output from a local content-addressed store by id or path with TTL. | integration, e2e | `src/exec/store.blood`, `src/exec.blood`, `src/exec_e2e_tests.blood`, `tests/fixtures/replay/exec_pytest.txt` |
-| `exec.bypass` | planned | Run one command unfiltered with `btk bypass`, still counted in the ledger. | integration, e2e | — |
+| `exec.bypass` | implemented | Run one command unfiltered with `btk bypass`, still counted in the ledger. | integration, e2e | `src/exec/bypass.blood`, `src/exec.blood`, `src/cli.blood`, `src/rewrite_tests.blood` |
 | `exec.tee` | implemented | Spill the full output to a local artifact and emit only a pointer when output exceeds the cap. | e2e | `src/exec.blood`, `src/exec_e2e_tests.blood`, `src/exec_e2e_tests.blood` |
 | `exec.filter_packs` | implemented | Editable TOML filter packs extend or disable built-in shapes per kind or command prefix, layered user then project with fail-open fallback. | integration, e2e, fuzz | `src/exec/packs.blood`, `filters/README.md`, `filters/test.toml`, `src/exec_packs_tests.blood`, `src/exec_e2e_tests.blood` |
 

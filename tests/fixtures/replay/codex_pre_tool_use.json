@@ -1,0 +1,12 @@
+{
+  "session_id": "codex-sess-7",
+  "transcript_path": "/home/dev/.codex/sessions/2027/01/02/rollout-codex-sess-7.jsonl",
+  "cwd": "/workspace/btk",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-5-codex",
+  "tool_name": "Bash",
+  "tool_use_id": "call_01",
+  "tool_input": {
+    "command": "git status"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "session_id": "claude-sess-42",
+  "transcript_path": "/home/dev/.claude/projects/-workspace-btk/claude-sess-42.jsonl",
+  "cwd": "/workspace/btk",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Bash",
+  "tool_use_id": "toolu_01",
+  "tool_input": {
+    "command": "git status",
+    "description": "Show the working tree status"
+  }
+}

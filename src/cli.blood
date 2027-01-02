@@ -15,6 +15,7 @@ commands:
   uninstall  remove BTK's hook entries, instruction block and skill files
   gain       summarise tokens saved per command and per session
   exec       run a command through transparent output shaping
+  bypass     run a command completely unfiltered, still tracked in the ledger
   proxy      local prompt-cache-safe LLM gateway
   memory     local harness-agnostic memory store (add, search, ingest, merge, ...)
   context    assemble budgeted context; checkpoint, handoff and resume a session
@@ -52,7 +53,7 @@ pub fn route(args: [str]) -> Reply needs { std.sys.Env, std.sys.Fs, std.sys.Cloc
         "gain" | "ledger" => btk.ledger.run(args),
         "corpus" => btk.corpus.run(args),
         "bench" => btk.bench.run(args),
-        "exec" => btk.exec.run(args) catch {
+        "exec" | "bypass" => btk.exec.run(args) catch {
             _ => Reply { text: "btk: exec failed\n", code: 1u8 },
         },
         "memory" | "context" => btk.memory.run(args),
