@@ -8,9 +8,10 @@ name: release
 # Linux binaries are dynamically linked against glibc and built on matching Ubuntu 24.04 runners.
 # Static musl is not built: the pinned crypto.awslc/tls.awslc packages publish no musl archive.
 #
-# Cutting a release (owner only):
-#   git tag -a v0.0.1 -m "btk 0.0.1"
-#   git push origin v0.0.1
+# Cutting a release (owner only — tag must match `btk version` / `package.blood`, e.g. v0.1.0):
+#   VERSION="$(awk -F'"' '/^version[[:space:]]*=/{print $2; exit}' package.blood)"
+#   git tag -a "v$VERSION" -m "btk $VERSION"
+#   git push origin "v$VERSION"
 
 on:
   push:

@@ -60,8 +60,8 @@ normal clones and the Actions UI see the current tree.
 
 For user-facing changes, add a [changeset](.changeset/README.md). Changesets opens a version PR;
 merging that PR updates the version and changelog but does not tag or publish a release. When
-ready, the owner pushes a `v*` tag on the release commit to trigger the release workflow. The
-tag must match the CLI version, starting with `v0.0.1`.
+ready, the owner pushes a `v<version>` tag on the release commit to trigger the release workflow.
+The tag must match the CLI version reported by `./btk version` (and `package.blood`).
 The repository must allow GitHub Actions to create pull requests under **Settings → Actions → General**.
 
 ## How it works
