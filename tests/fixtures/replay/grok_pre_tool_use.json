@@ -1,0 +1,12 @@
+{
+  "conversation_id": "grok-conv-3",
+  "generation_id": "grok-gen-8",
+  "hook_event_name": "preToolUse",
+  "cursor_version": "2027.01",
+  "workspace_roots": ["/workspace/btk"],
+  "tool_name": "Shell",
+  "tool_use_id": "shell_01",
+  "tool_input": {
+    "command": "git status"
+  }
+}

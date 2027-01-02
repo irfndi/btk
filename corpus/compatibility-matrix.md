@@ -386,7 +386,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 
 | id | layer | promise | evidence | status | harnesses with support |
 |---|---|---|---|---|---|
-| `exec.command_rewrite` | exec | Rewrite recognized shell commands into BTK-aware equivalents before they run, without the agent knowing. | integration, e2e, fuzz | planned | 24 |
+| `exec.command_rewrite` | exec | Rewrite recognized shell commands into BTK-aware equivalents before they run, without the agent knowing. | integration, e2e, fuzz | implemented | 24 |
 | `exec.filter.tests` | exec | Test, build and lint output keeps failures, assertions and locations; passes collapse to counts. | integration, e2e, fuzz | implemented | 24 |
 | `exec.filter.vcs` | exec | git status/diff/log become compact summaries with reduced diff context and one line per commit. | integration, e2e, fuzz | implemented | 24 |
 | `exec.filter.search` | exec | ls/tree/find/grep/rg output is grouped, counted and long lines cut. | integration, e2e, fuzz | implemented | 24 |
@@ -396,7 +396,7 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `exec.fail_safe` | exec | Every hook fails open: errors, timeouts or malformed input leave the command untouched; exit code, stderr and signal survive. | fuzz, lean, e2e | implemented | 24 |
 | `exec.lossy_summary` | exec | Opt-in lossy summaries declare what was dropped and how to recover the original. | e2e, fuzz | in-progress | 24 |
 | `exec.recall` | exec | Retrieve the original command/tool output from a local content-addressed store by id or path with TTL. | integration, e2e | in-progress | 27 |
-| `exec.bypass` | exec | Run one command unfiltered with `btk bypass`, still counted in the ledger. | integration, e2e | planned | 24 |
+| `exec.bypass` | exec | Run one command unfiltered with `btk bypass`, still counted in the ledger. | integration, e2e | implemented | 24 |
 | `exec.tee` | exec | Spill the full output to a local artifact and emit only a pointer when output exceeds the cap. | e2e | implemented | 11 |
 | `exec.filter_packs` | exec | Editable TOML filter packs extend or disable built-in shapes per kind or command prefix, layered user then project with fail-open fallback. | integration, e2e, fuzz | implemented | 24 |
 | `proxy.gateway.anthropic` | proxy | A local Anthropic Messages-compatible gateway relays /v1/messages with streaming passthrough. | integration, e2e | implemented | 22 |

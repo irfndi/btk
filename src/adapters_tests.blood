@@ -1316,3 +1316,43 @@ test "plugin injection fails closed when template anchors drift" {
         .Err(_) => assert false,
     }
 }
+
+/// e2e: BTK owns only hook entries whose command is exactly `btk hook <event> --harness <id>`.
+/// A foreign hook that merely resembles one is preserved through init and uninstall, and reruns
+/// never duplicate BTK's own entries.
+test "hook ownership matches the exact BTK command so init and uninstall stay clean" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("btk-adp-own")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let home = tmp.join("home")?
+    let bin = match adp_test_binary(tmp.path()) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    let fake_bin = tmp.join("bin")?
+    let settings = "$home/.claude/settings.json"
+    let original = "{\"hooks\":{\"PostToolUse\":[{\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\",\"command\":\"btk hook PostToolUse --harness claude-code-extra\"}]}]}}"
+    let setup = "mkdir -p $home/.claude $fake_bin && printf '#!/bin/sh' > $fake_bin/claude && chmod +x $fake_bin/claude && printf '%s' '$original' > $settings"
+    let (sc, _, _) = adp_run_shell(setup)
+    assert sc == 0u8
+    let env = "HOME=$home XDG_CONFIG_HOME=$home/.config XDG_DATA_HOME=$home/.local/share CLAUDE_CONFIG_DIR=$home/.claude PATH=$fake_bin:$$PATH BTK_HOME=$home/.btk"
+    let (ic, _, _) = adp_run_shell("$env $bin init --agent claude-code --json")
+    assert ic == 0u8
+    let installed = adp_read_file(settings)
+    assert installed.contains("btk hook PostToolUse --harness claude-code")
+    assert installed.contains("btk hook PostToolUse --harness claude-code-extra")
+    let before = adp_read_file(settings)
+    let (rc, _, _) = adp_run_shell("$env $bin init --agent claude-code --json")
+    assert rc == 0u8
+    assert adp_read_file(settings) == before
+    let (uc, _, _) = adp_run_shell("$env $bin uninstall --json")
+    assert uc == 0u8
+    let after = adp_read_file(settings)
+    assert after.contains("btk hook PostToolUse --harness claude-code-extra")
+    assert !after.contains("btk hook PostToolUse --harness claude-code\"")
+    assert !after.contains("btk hook PreToolUse --harness claude-code\"")
+    }
+}

@@ -1,0 +1,8 @@
+{
+  "sessionId": "copilot-sess-9",
+  "timestamp": 1798870000,
+  "cwd": "/workspace/btk",
+  "event": "preToolUse",
+  "toolName": "shell",
+  "toolArgs": "{\"command\":\"git status\"}"
+}

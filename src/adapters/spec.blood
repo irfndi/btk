@@ -237,7 +237,7 @@ pub fn spec_for(id: str) -> Option<AdapterSpec> needs { std.sys.Env } {
                 skill: config_skill(dir),
                 plugin: "".clone(),
                 style: HookStyle.ClaudeLike,
-                events: events_of(["SessionStart".clone(), "UserPromptSubmit".clone(), "PostToolUse".clone(), "PreCompact".clone()]),
+                events: events_of(["PreToolUse".clone(), "SessionStart".clone(), "UserPromptSubmit".clone(), "PostToolUse".clone(), "PreCompact".clone()]),
                 trust_note: "".clone(),
             })
         },
@@ -250,7 +250,7 @@ pub fn spec_for(id: str) -> Option<AdapterSpec> needs { std.sys.Env } {
                 skill: config_skill(dir),
                 plugin: "".clone(),
                 style: HookStyle.ClaudeLike,
-                events: events_of(["SessionStart".clone(), "UserPromptSubmit".clone(), "PostToolUse".clone(), "PreCompact".clone()]),
+                events: events_of(["PreToolUse".clone(), "SessionStart".clone(), "UserPromptSubmit".clone(), "PostToolUse".clone(), "PreCompact".clone()]),
                 trust_note: "Codex CLI requires reviewing and trusting non-managed hooks: run `codex`, then `/hooks`, and trust BTK (or start with --dangerously-bypass-hook-trust).".clone(),
             })
         },
@@ -263,7 +263,7 @@ pub fn spec_for(id: str) -> Option<AdapterSpec> needs { std.sys.Env } {
                 skill: config_skill(dir),
                 plugin: "".clone(),
                 style: HookStyle.Gemini,
-                events: events_of(["AfterTool".clone(), "BeforeModel".clone(), "AfterModel".clone()]),
+                events: events_of(["BeforeTool".clone(), "AfterTool".clone(), "BeforeModel".clone(), "AfterModel".clone()]),
                 trust_note: "Gemini CLI treats changed project hooks as untrusted until approved; user settings hooks apply directly.".clone(),
             })
         },
@@ -289,7 +289,7 @@ pub fn spec_for(id: str) -> Option<AdapterSpec> needs { std.sys.Env } {
                 skill: config_skill(dir),
                 plugin: "".clone(),
                 style: HookStyle.Copilot,
-                events: events_of(["sessionStart".clone(), "userPromptSubmitted".clone(), "postToolUse".clone(), "preCompact".clone()]),
+                events: events_of(["preToolUse".clone(), "sessionStart".clone(), "userPromptSubmitted".clone(), "postToolUse".clone(), "preCompact".clone()]),
                 trust_note: "Copilot CLI loads `~/.copilot/hooks/*.json`; postToolUse returns `modifiedResult.textResultForLlm` to rewrite tool output.".clone(),
             })
         },
@@ -316,7 +316,7 @@ pub fn spec_for(id: str) -> Option<AdapterSpec> needs { std.sys.Env } {
                 skill: agents,
                 plugin: "".clone(),
                 style: HookStyle.CursorFlat,
-                events: events_of(["sessionStart".clone(), "postToolUse".clone(), "beforeSubmitPrompt".clone(), "preCompact".clone()]),
+                events: events_of(["preToolUse".clone(), "sessionStart".clone(), "postToolUse".clone(), "beforeSubmitPrompt".clone(), "preCompact".clone()]),
                 trust_note: "Grok Build's Agents Window hooks live in ~/.cursor/hooks.json (camelCase); output rewriting covers MCP tools only — use `btk exec --` for shell output.".clone(),
             })
         },
@@ -460,6 +460,21 @@ fn hook_command(event_name: str, harness: str, btk_bin: str) -> str {
     "${shell_quote_path(btk_bin)} hook $event_name --harness $harness"
 }
 
+fn event_matcher(harness: str, event_name: str) -> str {
+    match event_name {
+        "PreToolUse" => if harness == "claude-code" || harness == "codex" { "Bash".clone() } else { "*".clone() },
+        "BeforeTool" => if harness == "gemini-cli" { "run_shell_command".clone() } else { "*".clone() },
+        "preToolUse" => if harness == "grok-build" {
+            "Shell".clone()
+        } else if harness == "copilot-cli" {
+            "shell".clone()
+        } else {
+            "*".clone()
+        },
+        _ => "*".clone(),
+    }
+}
+
 fn handler(event_name: str, harness: str, style: HookStyle, btk_bin: str) -> std.json.Value {
     let command = hook_command(event_name, harness, btk_bin)
     if style == HookStyle.Gemini {
@@ -491,7 +506,7 @@ fn hook_group(event_name: str, harness: str, style: HookStyle, btk_bin: str) -> 
     let keys = Vec.new()
     let vals = Vec.new()
     keys.push("matcher".clone())
-    vals.push(str_value("*".clone()))
+    vals.push(str_value(event_matcher(harness, event_name)))
     if style == HookStyle.Gemini {
         keys.push("sequential".clone())
         vals.push(bool_value(false))
@@ -507,7 +522,7 @@ fn flat_entry(event_name: str, harness: str, btk_bin: str) -> std.json.Value {
     let keys = Vec.new()
     let vals = Vec.new()
     keys.push("matcher".clone())
-    vals.push(str_value("*".clone()))
+    vals.push(str_value(event_matcher(harness, event_name)))
     keys.push("command".clone())
     vals.push(str_value(hook_command(event_name, harness, btk_bin)))
     object_value(keys, vals)

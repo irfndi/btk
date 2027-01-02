@@ -59,7 +59,7 @@ pub fn parse(name: str) -> Option<Kind> {
 }
 
 /// The last path segment: `/usr/bin/git` and `git` are the same command.
-fn base_name(prog: str) -> str {
+pub fn base_name(prog: str) -> str {
     let parts = prog.split("/")
     let last = ""
     for i in 0..parts.len() {
@@ -80,7 +80,7 @@ fn is_wrapper(tok: str) -> bool {
 }
 
 /// `NAME=value`: an environment assignment, not a program.
-fn is_assignment(tok: str) -> bool {
+pub fn is_assignment(tok: str) -> bool {
     if tok.is_empty() { return false }
     let parts = tok.split("=")
     if parts.len() < 2u64 { return false }
@@ -359,6 +359,28 @@ fn by_program(prog: str, argv: [str], at: u64) -> Kind {
         "ls" | "ll" | "dir" | "tree" | "du" | "find" | "fd" | "fdfind" | "exa" | "eza" | "stat" => .Listing,
         "curl" | "wget" | "http" | "https" | "xh" => .Net,
         _ => .Generic,
+    }
+}
+
+/// True when the program is one the exec layer knows by name, even if this particular
+/// invocation classifies as `.Generic` (for example `kubectl get pods`).
+pub fn known_program(prog: str) -> bool {
+    match prog {
+        "cargo" | "go" | "git" | "docker" | "podman" | "kubectl" | "oc" | "blood" => true,
+        "journalctl" | "npm" | "pnpm" | "yarn" | "bun" | "deno" | "npx" | "bunx" => true,
+        "python" | "python3" | "pytest" | "py.test" | "vitest" | "jest" | "mocha" => true,
+        "ava" | "rspec" | "phpunit" | "ctest" => true,
+        "make" | "cmake" | "ninja" | "meson" | "bazel" | "buck" | "msbuild" | "xcodebuild" => true,
+        "tsc" | "esbuild" | "swc" | "webpack" | "rollup" | "vite" | "gradle" | "gradlew" => true,
+        "mvn" | "ant" | "gcc" | "g++" | "cc" | "c++" | "clang" | "clang++" | "rustc" => true,
+        "javac" | "kotlinc" | "zig" | "dotnet" => true,
+        "eslint" | "prettier" | "ruff" | "flake8" | "mypy" | "black" | "pylint" => true,
+        "shellcheck" | "golangci-lint" | "hadolint" | "rubocop" | "stylelint" => true,
+        "markdownlint" | "yamllint" | "basedpyright" => true,
+        "rg" | "ripgrep" | "grep" | "egrep" | "fgrep" | "ag" | "ack" | "git-grep" => true,
+        "ls" | "ll" | "dir" | "tree" | "du" | "find" | "fd" | "fdfind" | "exa" | "eza" | "stat" => true,
+        "curl" | "wget" | "http" | "https" | "xh" => true,
+        _ => false,
     }
 }
 

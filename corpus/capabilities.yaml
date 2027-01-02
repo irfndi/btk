@@ -178,8 +178,17 @@ capabilities:
   - e2e
   - fuzz
   evidence_refs:
-  notes: 'No PreToolUse command-rewrite hook is implemented; hooks shape PostToolUse output and `btk exec` wraps commands.'
-  status: planned
+  - src/exec/rewrite.blood
+  - src/hooks/hooks.blood
+  - src/adapters/spec.blood
+  - src/rewrite_tests.blood
+  - tests/fixtures/replay/claude_pre_tool_use.json
+  - tests/fixtures/replay/codex_pre_tool_use.json
+  - tests/fixtures/replay/gemini_before_tool.json
+  - tests/fixtures/replay/grok_pre_tool_use.json
+  - tests/fixtures/replay/copilot_pre_tool_use.json
+  notes: 'PreToolUse/BeforeTool hooks wrap one recognized single command as `<abs-btk> exec -- <cmd>`; unsafe shell syntax, interactive tools, builtins, exclusions and already-wrapped commands stay untouched, and the rewrite fails open on malformed config.'
+  status: implemented
   harness_support:
     claude-code:
       support: full
@@ -1485,8 +1494,12 @@ capabilities:
   - integration
   - e2e
   evidence_refs:
-  notes: 'No `btk bypass` command; `btk exec --raw` skips shaping but is not counted in the ledger.'
-  status: planned
+  - src/exec/bypass.blood
+  - src/exec.blood
+  - src/cli.blood
+  - src/rewrite_tests.blood
+  notes: '`btk bypass -- <command>` passes stdout, stderr and the exit code through byte-for-byte and records an exec.bypass ledger row with before == after and saved == 0.'
+  status: implemented
   harness_support:
     claude-code:
       support: full

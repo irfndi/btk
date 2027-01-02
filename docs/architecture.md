@@ -47,6 +47,7 @@ Core files (`src/core/`):
 | `btk init [--dry-run] ...` / `btk uninstall` | `adapters` | shipped | detect harnesses and install/remove wiring |
 | `btk hook <event> [--harness <h>]` | `hooks` | shipped | harness hook entry point |
 | `btk exec [--] <command> [args]` | `exec` | shipped | run a command through output shaping |
+| `btk bypass -- <command> [args]` | `exec` | shipped | run a command unfiltered, preserving stdout/stderr/exit and recording a zero-saved `exec.bypass` ledger row |
 | `btk proxy --port <p> ...` | `proxy` | shipped | local gateway for Anthropic/OpenAI-compatible traffic |
 | `btk memory <add\|search\|...>` | `memory` | shipped | local session memory store |
 | `btk context [--budget <n>]` / `checkpoint\|handoff\|resume` | `memory` | shipped | assemble budgeted context; checkpoint and resume |
@@ -100,7 +101,14 @@ enabled = true
 
 [exec]
 max_output_bytes = 65536
+
+[hooks]
+rewrite_enabled = true          # PreToolUse/BeforeTool command rewriting
+exclude_commands = ["git push"] # program names or argv prefixes that stay as typed
 ```
+
+`[hooks] rewrite_enabled` defaults to `true`; a malformed config disables rewriting (fail-open) so
+the harness runs the original command. `exclude_commands` matches a program name or an argv prefix.
 
 `[exec] max_output_bytes` is the default stdout budget for `btk exec` (16000 when the key is not
 set); `--budget` overrides it, `0` disables the cap, and values below 256 are raised to 256 so

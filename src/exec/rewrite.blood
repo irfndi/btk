@@ -1,0 +1,296 @@
+namespace btk.exec.rewrite
+
+// Safe PreToolUse command rewriting.
+//
+// The decision is pure and fail-closed: a command is wrapped as `<abs-btk> exec -- <command>` only
+// when it is one recognized single command with no shell syntax that could change meaning when
+// prefixed. Everything else stays untouched and the harness runs exactly what the model asked.
+
+const EXTRA_RECOGNIZED: [str; 4] = ["gh", "glab", "turbo", "nx"]
+
+fn basename(prog: str) -> str {
+    btk.exec.classify.base_name(prog)
+}
+
+fn interactive_name(name: str) -> bool {
+    match name {
+        "vim" | "vi" | "nvim" | "nano" | "emacs" | "pico" | "micro" => true,
+        "less" | "more" | "most" | "man" | "info" => true,
+        "ssh" | "mosh" | "telnet" | "sftp" | "ftp" => true,
+        "sudo" | "doas" | "su" => true,
+        "top" | "htop" | "btop" | "iotop" => true,
+        "tmux" | "screen" | "watch" | "fzf" | "tig" | "lazygit" | "lazydocker" => true,
+        "sh" | "bash" | "zsh" | "fish" | "dash" | "csh" | "tcsh" | "pwsh" | "powershell" => true,
+        _ => false,
+    }
+}
+
+fn builtin_name(name: str) -> bool {
+    match name {
+        "cd" | "pushd" | "popd" | "export" | "unset" | "set" | "source" => true,
+        "." | "alias" | "unalias" | "eval" | "exec" | "exit" | "return" => true,
+        "jobs" | "fg" | "bg" | "wait" | "read" | "trap" | "umask" | "ulimit" => true,
+        "shift" | "getopts" | "times" | "type" | "hash" | "dirs" => true,
+        _ => false,
+    }
+}
+
+fn forbidden_unquoted(c: u8) -> bool {
+    c == 124u8 // |
+        || c == 38u8 // &
+        || c == 59u8 // ;
+        || c == 60u8 // <
+        || c == 62u8 // >
+        || c == 40u8 // (
+        || c == 41u8 // )
+        || c == 123u8 // {
+        || c == 125u8 // }
+        || c == 96u8 // `
+        || c == 35u8 // #
+        || c == 0u8
+}
+
+/// Split a shell command into argv only when it is a single simple command: no pipes, lists,
+/// redirections, background jobs, subshells, command or process substitution, heredocs, comments
+/// or newlines. Returns `None` for every unsafe or malformed string.
+pub fn split_command(command: str) -> Option<Vec<str>> {
+    let tokens = Vec.new()
+    let current = "".clone()
+    let in_token = false
+    let single = false
+    let double = false
+    let i = 0u64
+    let n = command.len()
+    while i < n {
+        let c = command.byte(i)
+        if single {
+            if c == 39u8 {
+                single = false
+            } else {
+                current.push(command[i..i + 1u64])
+            }
+            i += 1u64
+        } else if double {
+            if c == 34u8 {
+                double = false
+                i += 1u64
+            } else if c == 10u8 || c == 13u8 || c == 96u8 {
+                return .None
+            } else if c == 36u8 && i + 1u64 < n && command.byte(i + 1u64) == 40u8 {
+                return .None
+            } else if c == 92u8 && i + 1u64 < n {
+                current.push(command[i + 1u64..i + 2u64])
+                in_token = true
+                i += 2u64
+            } else {
+                current.push(command[i..i + 1u64])
+                in_token = true
+                i += 1u64
+            }
+        } else if c == 32u8 || c == 9u8 {
+            if in_token {
+                tokens.push(current.clone())
+                current = "".clone()
+                in_token = false
+            }
+            i += 1u64
+        } else if c == 10u8 || c == 13u8 {
+            return .None
+        } else if c == 39u8 {
+            single = true
+            in_token = true
+            i += 1u64
+        } else if c == 34u8 {
+            double = true
+            in_token = true
+            i += 1u64
+        } else if c == 92u8 {
+            if i + 1u64 >= n {
+                return .None
+            }
+            current.push(command[i + 1u64..i + 2u64])
+            in_token = true
+            i += 2u64
+        } else if c == 36u8 && i + 1u64 < n && command.byte(i + 1u64) == 40u8 {
+            return .None
+        } else if forbidden_unquoted(c) {
+            return .None
+        } else {
+            current.push(command[i..i + 1u64])
+            in_token = true
+            i += 1u64
+        }
+    }
+    if single || double {
+        return .None
+    }
+    if in_token {
+        tokens.push(current.clone())
+    }
+    if tokens.len() == 0u64 {
+        return .None
+    }
+    .Some(tokens)
+}
+
+fn extra_recognized(name: str) -> bool {
+    for i in 0..EXTRA_RECOGNIZED.len() {
+        if name == EXTRA_RECOGNIZED[i] {
+            return true
+        }
+    }
+    false
+}
+
+/// True when the command is one the exec shaping layer knows how to handle: a classified kind or
+/// an enabled filter pack's command prefix.
+pub fn recognized(argv: [str], packs: Vec<btk.exec.packs.Pack>) -> bool {
+    if argv.len() == 0u64 {
+        return false
+    }
+    let kind = btk.exec.classify.classify(argv)
+    if kind != .Generic {
+        return true
+    }
+    if btk.exec.classify.known_program(basename(argv[0u64])) {
+        return true
+    }
+    if extra_recognized(basename(argv[0u64])) {
+        return true
+    }
+    for i in 0..packs.len() {
+        let pack = packs[i]
+        if !pack.enabled || pack.commands.is_empty() {
+            continue
+        }
+        for j in 0..pack.commands.len() {
+            if btk.exec.classify.command_starts_with(argv, pack.commands[j]) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn already_btk(argv: [str], btk_path: str) -> bool {
+    if argv.len() == 0u64 {
+        return false
+    }
+    let prog = argv[0u64]
+    if prog == btk_path {
+        return true
+    }
+    basename(prog) == "btk"
+}
+
+fn excluded(argv: [str], exclude: Vec<str>) -> bool {
+    if argv.len() == 0u64 {
+        return false
+    }
+    let prog = basename(argv[0u64])
+    for i in 0..exclude.len() {
+        let parts = std.text.split_whitespace(exclude[i])
+        if parts.len() == 0u64 {
+            continue
+        }
+        if basename(parts[0u64]) != prog {
+            continue
+        }
+        if parts.len() > argv.len() {
+            continue
+        }
+        let matches = true
+        for k in 1..parts.len() {
+            if parts[k] != argv[k] {
+                matches = false
+                break
+            }
+        }
+        if matches {
+            return true
+        }
+    }
+    false
+}
+
+fn safe_first_token(argv: [str], btk_path: str) -> bool {
+    if argv.len() == 0u64 {
+        return false
+    }
+    let first = argv[0u64]
+    if btk.exec.classify.is_assignment(first) {
+        return false
+    }
+    if already_btk(argv, btk_path) {
+        return false
+    }
+    let name = basename(first)
+    if interactive_name(name) || builtin_name(name) {
+        return false
+    }
+    true
+}
+
+fn shell_quote_path(path: str) -> str {
+    let simple = !path.is_empty()
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        let ok = c == 47u8 || c == 46u8 || c == 95u8 || c == 45u8 || c == 43u8 || c == 58u8 || c == 64u8 || c == 44u8 || c == 37u8
+            || (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8)
+        if !ok {
+            simple = false
+            break
+        }
+    }
+    if simple {
+        return path.clone()
+    }
+    let out = "'".clone()
+    for i in 0..path.len() {
+        let piece = path[i..i + 1u64]
+        if path.byte(i) == 39u8 {
+            out.push("'\\''")
+        } else {
+            out.push(piece)
+        }
+    }
+    out.push("'")
+    out
+}
+
+/// Wrap `<command>` as `<btk_path> exec -- <command>`, or return `None` when it must stay as typed.
+/// Never wraps an already wrapped command, an excluded or interactive command, or any command
+/// whose shell syntax is outside the safe single-command subset.
+pub fn rewrite_command(
+    command: str,
+    btk_path: str,
+    enabled: bool,
+    exclude: Vec<str>,
+    packs: Vec<btk.exec.packs.Pack>,
+) -> Option<str> {
+    if !enabled || btk_path.trim().is_empty() {
+        return .None
+    }
+    let trimmed = command.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    let argv = split_command(trimmed) ?? return .None
+    if !safe_first_token(argv, btk_path) {
+        return .None
+    }
+    if excluded(argv, exclude) {
+        return .None
+    }
+    if !recognized(argv, packs) {
+        return .None
+    }
+    let wrapped = shell_quote_path(btk_path.trim())
+    let out = "$wrapped exec -- $trimmed"
+    .Some(out)
+}
+
+/// Convenience for pure callers and tests: built-in packs, no exclusions, rewriting enabled.
+pub fn rewrite_default(command: str, btk_path: str) -> Option<str> {
+    rewrite_command(command, btk_path, true, Vec.new(), btk.exec.packs.builtins())
+}

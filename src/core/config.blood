@@ -8,13 +8,15 @@ pub enum ConfigError {
 }
 
 /// BTK's configuration. Missing fields (and a missing file) take these defaults.
-@derive(Eq, Show, Copy)
+@derive(Eq, Show)
 pub struct Config {
     pub redact_secrets: bool,
     pub redact_emails: bool,
     pub redact_home: bool,
     pub ledger_enabled: bool,
     pub max_output_bytes: u64,
+    pub rewrite_enabled: bool,
+    pub exclude_commands: Vec<str>,
 }
 
 /// The defaults used when no config file exists.
@@ -25,6 +27,8 @@ pub fn defaults() -> Config {
         redact_home: true,
         ledger_enabled: true,
         max_output_bytes: 65536u64,
+        rewrite_enabled: true,
+        exclude_commands: Vec.new(),
     }
 }
 
@@ -48,6 +52,25 @@ fn u64_field(root: toml.Value, section: str, key: str, fallback: u64) -> u64 {
     }
 }
 
+fn str_list_field(root: toml.Value, section: str, key: str) -> Vec<str> {
+    let out = Vec.new()
+    match root.get_table(section) {
+        .Some(t) => match t.get_array(key) {
+            .Some(items) => for i in 0..items.len() {
+                if items[i] is toml.Value.Str { v } {
+                    let trimmed = v.trim()
+                    if !trimmed.is_empty() {
+                        out.push(trimmed.clone())
+                    }
+                }
+            },
+            .None => (),
+        },
+        .None => (),
+    }
+    out
+}
+
 /// Parse a config document. Unknown keys are ignored; a malformed document is a clear error
 /// naming the file, line and column.
 pub fn parse(text: str, path: str) -> Config fails { ConfigError } {
@@ -61,6 +84,8 @@ pub fn parse(text: str, path: str) -> Config fails { ConfigError } {
         redact_home: bool_field(root, "redaction", "home", d.redact_home),
         ledger_enabled: bool_field(root, "ledger", "enabled", d.ledger_enabled),
         max_output_bytes: u64_field(root, "exec", "max_output_bytes", d.max_output_bytes),
+        rewrite_enabled: bool_field(root, "hooks", "rewrite_enabled", d.rewrite_enabled),
+        exclude_commands: str_list_field(root, "hooks", "exclude_commands"),
     }
 }
 

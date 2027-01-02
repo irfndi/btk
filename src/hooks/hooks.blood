@@ -367,8 +367,180 @@ fn supports_memory_hooks(harness: str) -> bool {
     harness == "claude-code" || harness == "codex" || harness == "gemini-cli" || harness == "devin-local" || harness.is_empty()
 }
 
+
+fn self_binary() -> str needs { std.sys.Env, std.sys.Fs } {
+    match std.sys.Env.var("BTK_BIN") {
+        .Some(v) => {
+            let trimmed = v.trim()
+            if !trimmed.is_empty() {
+                return trimmed.clone()
+            }
+        },
+        .None => (),
+    }
+    let resolved = std.path.resolve("/proc/self/exe") catch { _ => "".clone() }
+    if !resolved.is_empty() && resolved.starts_with("/") {
+        return resolved
+    }
+    "btk".clone()
+}
+
+fn rewrite_settings() -> (bool, Vec<str>) needs { std.sys.Env, std.sys.Fs } {
+    let loaded: Result<btk.core.config.Config, btk.core.config.ConfigError> = try {
+        .Ok(btk.core.config.load()?)
+    } catch {
+        e => .Err(e),
+    }
+    match loaded {
+        .Ok(cfg) => (cfg.rewrite_enabled, cfg.exclude_commands.clone()),
+        .Err(_) => (false, Vec.new()),
+    }
+}
+
+fn is_shell_tool(name: str) -> bool {
+    match name {
+        "Bash" | "bash" | "BASH" | "Shell" | "shell" | "SH" | "sh" => true,
+        "run_shell_command" | "exec_command" | "terminal" | "execute_bash" => true,
+        _ => false,
+    }
+}
+
+fn parse_maybe_json_object(value: std.json.Value) -> Option<std.json.Value> {
+    match value {
+        std.json.Value.Object { .. } => .Some(value.clone()),
+        std.json.Value.Str { value } => {
+            let parsed = std.json.Value.parse(value.clone()) catch { _ => return .None }
+            match parsed {
+                std.json.Value.Object { .. } => .Some(parsed),
+                _ => .None,
+            }
+        },
+        _ => .None,
+    }
+}
+
+fn tool_input_value(payload: std.json.Value) -> Option<std.json.Value> {
+    for key in ["tool_input", "toolInput", "tool_args", "toolArgs", "args", "input"] {
+        match btk.adapters.get(payload.clone(), key) {
+            .Some(value) => match parse_maybe_json_object(value) {
+                .Some(obj) => return .Some(obj),
+                .None => (),
+            },
+            .None => (),
+        }
+    }
+    .None
+}
+
+fn payload_tool_name(payload: std.json.Value) -> Option<str> {
+    for key in ["tool_name", "toolName", "tool"] {
+        match field_str(payload.clone(), key) {
+            .Some(name) => return .Some(name),
+            .None => (),
+        }
+    }
+    .None
+}
+
+fn payload_command(payload: std.json.Value) -> Option<(std.json.Value, str)> {
+    let input = match tool_input_value(payload.clone()) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    match field_str(input.clone(), "command") {
+        .Some(cmd) => .Some((input, cmd)),
+        .None => match field_str(input.clone(), "cmd") {
+            .Some(cmd) => .Some((input, cmd)),
+            .None => .None,
+        },
+    }
+}
+
+/// Which harness rewrite envelope to emit. Explicit `--harness` wins; without it the event name
+/// and payload shape decide.
+fn envelope_for(harness: str, event: str, payload: std.json.Value) -> u64 {
+    if harness == "gemini-cli" { return 2u64 }
+    if harness == "grok-build" || harness == "cursor" { return 3u64 }
+    if harness == "copilot-cli" { return 4u64 }
+    if harness == "claude-code" || harness == "codex" { return 1u64 }
+    if !harness.is_empty() { return 1u64 }
+    if event == "BeforeTool" || event == "beforeTool" { return 2u64 }
+    match payload_tool_name(payload.clone()) {
+        .Some(name) => match name {
+            "run_shell_command" => return 2u64,
+            "Shell" => return 3u64,
+            _ => (),
+        },
+        .None => (),
+    }
+    if event == "preToolUse" {
+        match btk.adapters.get(payload, "toolName") {
+            .Some(_) => return 4u64,
+            .None => return 3u64,
+        }
+    }
+    1u64
+}
+
+fn rewrite_updated_input(input: std.json.Value, wrapped: str) -> std.json.Value {
+    btk.adapters.put(input, "command".clone(), btk.adapters.str_value(wrapped))
+}
+
+fn claude_updated_envelope(input: std.json.Value, wrapped: str) -> std.json.Value {
+    let updated = rewrite_updated_input(input, wrapped)
+    let hso = btk.adapters.empty_object()
+    let hso1 = btk.adapters.put(hso, "hookEventName".clone(), btk.adapters.str_value("PreToolUse".clone()))
+    let hso2 = btk.adapters.put(hso1, "updatedInput".clone(), updated)
+    btk.adapters.put(btk.adapters.empty_object(), "hookSpecificOutput".clone(), hso2)
+}
+
+fn gemini_updated_envelope(input: std.json.Value, wrapped: str) -> std.json.Value {
+    let updated = rewrite_updated_input(input, wrapped)
+    let hso = btk.adapters.put(btk.adapters.empty_object(), "tool_input".clone(), updated)
+    btk.adapters.put(btk.adapters.empty_object(), "hookSpecificOutput".clone(), hso)
+}
+
+fn cursor_updated_envelope(input: std.json.Value, wrapped: str) -> std.json.Value {
+    let updated = rewrite_updated_input(input, wrapped)
+    btk.adapters.put(btk.adapters.empty_object(), "updated_input".clone(), updated)
+}
+
+fn copilot_updated_envelope(input: std.json.Value, wrapped: str) -> std.json.Value {
+    let updated = rewrite_updated_input(input, wrapped)
+    btk.adapters.put(btk.adapters.empty_object(), "modifiedArgs".clone(), updated)
+}
+
+fn pre_tool_use(event: str, harness: str, payload: std.json.Value) -> btk.cli.Reply
+    needs { std.sys.Env, std.sys.Fs } {
+    let (enabled, exclude) = rewrite_settings()
+    if !enabled {
+        return neutral()
+    }
+    let tool_name = payload_tool_name(payload.clone()) ?? return neutral()
+    if !is_shell_tool(tool_name) {
+        return neutral()
+    }
+    let (input, command) = payload_command(payload.clone()) ?? return neutral()
+    if command.trim().is_empty() {
+        return neutral()
+    }
+    let packs = btk.exec.packs.load()
+    let wrapped = btk.exec.rewrite.rewrite_command(command, self_binary(), enabled, exclude, packs) ?? return neutral()
+    let envelope = envelope_for(harness, event, payload.clone())
+    let body = match envelope {
+        2u64 => gemini_updated_envelope(input, wrapped),
+        3u64 => cursor_updated_envelope(input, wrapped),
+        4u64 => copilot_updated_envelope(input, wrapped),
+        _ => claude_updated_envelope(input, wrapped),
+    }
+    btk.cli.Reply { text: "${std.json.Value.encode(body)}\n", code: 0u8 }
+}
+
 fn handle(event: str, harness: str, payload: std.json.Value) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let session = field_str(payload.clone(), "session_id") ?? field_str(payload.clone(), "sessionId") ?? "hook"
+    if event == "PreToolUse" || event == "preToolUse" || event == "BeforeTool" || event == "beforeTool" {
+        return pre_tool_use(event, harness, payload)
+    }
     if event == "PostToolUse" || event == "postToolUse" || event == "PostToolUseFailure" {
         if harness == "codex" {
             return replaced_result(payload, harness, session, "block".clone())
