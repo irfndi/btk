@@ -1,0 +1,423 @@
+namespace btk.tests
+
+// Stress and crash-recovery coverage for the shared stores: concurrent ledger and memory
+// writers, deterministic merges, corrupt/truncated recovery, SIGKILL mid-write, read-only home,
+// concurrent recall save/prune, and concurrent proxy traffic against a loopback stub upstream.
+
+const CONCURRENCY_DRIVER: str = """
+import os, sys, subprocess, pathlib, json, signal, time, glob, sqlite3, shutil, stat
+BIN, HOME, DIR = sys.argv[1], sys.argv[2], sys.argv[3]
+DIR = pathlib.Path(DIR)
+USERHOME = DIR / 'userhome'
+USERHOME.mkdir(parents=True, exist_ok=True)
+
+def env_for(home):
+    e = dict(os.environ)
+    e['BTK_HOME'] = str(home)
+    e['HOME'] = str(USERHOME)
+    e.pop('XDG_CONFIG_HOME', None)
+    return e
+
+def run(args, home, timeout=30):
+    return subprocess.run([BIN, *args], env=env_for(home), capture_output=True, text=True, timeout=timeout)
+
+def sh(script, timeout=90):
+    return subprocess.run(['sh', '-c', script], capture_output=True, text=True, timeout=timeout)
+
+# 1. Concurrent ledger writers: every process succeeds, no row lost, no healthy store quarantined.
+lh = DIR / 'ledger-home'
+lh.mkdir(parents=True, exist_ok=True)
+cmd = 'seq 1 24 | xargs -P 12 -I{} env BTK_HOME=%s %s ledger add --before 100 --after 40 --route r{} --session s{}' % (lh, BIN)
+r = sh(cmd)
+assert r.returncode == 0, (r.returncode, r.stderr[-2000:])
+assert 'could not write' not in r.stderr, r.stderr[-2000:]
+events = json.loads(run(['gain', '--json'], lh).stdout)
+assert events['events'] == 24, events['events']
+assert events['saved'] == 24 * 60, events['saved']
+assert not list(lh.glob('ledger.db.corrupt-*')), 'healthy ledger was quarantined'
+
+# 2. Concurrent memory adds: no lost updates, no corrupt store.
+mh = DIR / 'mem-home'
+mh.mkdir(parents=True, exist_ok=True)
+cmd = 'seq 1 20 | xargs -P 10 -I{} env BTK_HOME=%s %s memory add "concurrent fact {}" --kind fact' % (mh, BIN)
+r = sh(cmd)
+assert r.returncode == 0, (r.returncode, r.stderr[-2000:])
+listed = run(['memory', 'list', '--limit', '100'], mh)
+assert listed.returncode == 0, listed.stderr
+assert len([l for l in listed.stdout.splitlines() if l.strip()]) == 20, listed.stdout
+assert not list(mh.glob('memory.db.corrupt-*'))
+
+# 3. Concurrent merges stay deterministic under contention; context honours its budget.
+a, b = DIR / 'merge-a', DIR / 'merge-b'
+out = DIR / 'merge-out'
+for i in range(1, 13):
+    assert run(['memory', 'add', 'alpha fact %d' % i], a).returncode == 0
+    assert run(['memory', 'add', 'beta fact %d' % i], b).returncode == 0
+cmd = 'for i in 1 2 3 4 5 6; do env BTK_HOME=%s %s memory merge %s/memory.db %s/memory.db --out %s/memory.db >/dev/null 2>%s/merge_err_$$i & done; wait' % (out, BIN, a, b, out, DIR)
+sh(cmd)
+r1 = run(['memory', 'merge', str(a / 'memory.db'), str(b / 'memory.db'), '--out', str(DIR / 'm1' / 'memory.db')], DIR)
+r2 = run(['memory', 'merge', str(b / 'memory.db'), str(a / 'memory.db'), '--out', str(DIR / 'm2' / 'memory.db')], DIR)
+assert r1.returncode == 0 and r2.returncode == 0, (r1.stderr, r2.stderr)
+def texts(p):
+    c = sqlite3.connect(str(p))
+    try:
+        return sorted(x[0] for x in c.execute('select text from records'))
+    finally:
+        c.close()
+assert texts(DIR / 'm1' / 'memory.db') == texts(DIR / 'm2' / 'memory.db')
+assert texts(out / 'memory.db') == texts(DIR / 'm1' / 'memory.db')
+ctx = run(['context', '--budget', '120', '--json'], a)
+assert ctx.returncode == 0, ctx.stderr
+payload = json.loads(ctx.stdout)
+assert payload['tokens'] <= payload['budget'] or payload['count'] <= 1, (payload['tokens'], payload['budget'])
+
+# 4. Corrupt stores: reads fail open, concurrent writers recover to a working store.
+ch = DIR / 'corrupt-home'
+ch.mkdir(parents=True, exist_ok=True)
+(ch / 'ledger.db').write_text('not a sqlite database at all')
+(ch / 'memory.db').write_text('not a sqlite database at all')
+g = run(['gain', '--json'], ch)
+assert g.returncode == 0 and json.loads(g.stdout)['events'] == 0, g.stdout
+cmd = 'seq 1 12 | xargs -P 8 -I{} env BTK_HOME=%s %s ledger add --before 100 --after 40 --route c{} --session s{} && seq 1 8 | xargs -P 8 -I{} env BTK_HOME=%s %s memory add "recovered {}"' % (ch, BIN, ch, BIN)
+r = sh(cmd)
+assert r.returncode == 0, (r.returncode, r.stderr[-2000:])
+assert json.loads(run(['gain', '--json'], ch).stdout)['events'] == 12
+assert len(run(['memory', 'list', '--limit', '50'], ch).stdout.splitlines()) == 8
+assert list(ch.glob('ledger.db.corrupt-*')) and list(ch.glob('memory.db.corrupt-*'))
+
+# 5. Truncated stores: reads fail open, the next write recovers.
+th = DIR / 'trunc-home'
+for i in range(6):
+    assert run(['ledger', 'add', '--before', '100', '--after', '40', '--route', 't%d' % i], th).returncode == 0
+sz = (th / 'ledger.db').stat().st_size
+with open(th / 'ledger.db', 'r+b') as f:
+    f.truncate(sz // 2)
+g = run(['gain', '--json'], th)
+assert g.returncode == 0, g.stderr
+assert run(['ledger', 'add', '--before', '100', '--after', '40', '--route', 'after-trunc'], th).returncode == 0
+assert json.loads(run(['gain', '--json'], th).stdout)['events'] >= 1
+
+# 6. SIGKILL writers mid-transaction: the store stays usable.
+kh = DIR / 'kill-home'
+big = 'x' * 40000
+for i in range(12):
+    p = subprocess.Popen([BIN, 'memory', 'add', big + str(i)], env=env_for(kh), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(0.001 * (i % 5))
+    try:
+        p.kill()
+    except OSError:
+        pass
+    p.wait(timeout=10)
+r = run(['memory', 'add', 'after kill'], kh)
+assert r.returncode == 0, ('memory add after kill failed', r.returncode, r.stdout, r.stderr, sorted(x.name for x in kh.iterdir()))
+assert run(['memory', 'list', '--limit', '50'], kh).returncode == 0
+lk = DIR / 'kill-ledger'
+for i in range(12):
+    p = subprocess.Popen([BIN, 'ledger', 'add', '--before', '100', '--after', '40', '--route', 'k%d' % i], env=env_for(lk), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    p.kill()
+    p.wait(timeout=10)
+r = run(['ledger', 'add', '--before', '100', '--after', '40', '--route', 'final'], lk)
+assert r.returncode == 0, ('ledger add after kill failed', r.returncode, r.stdout, r.stderr, sorted(x.name for x in lk.iterdir()))
+assert json.loads(run(['gain', '--json'], lk).stdout)['events'] >= 1
+
+# 7. Read-only home: every command fails open, exec preserves exit code/stderr.
+if os.geteuid() != 0:
+    ro = DIR / 'ro-home'
+    ro.mkdir(parents=True, exist_ok=True)
+    os.chmod(ro, 0o500)
+    try:
+        assert run(['ledger', 'add', '--before', '100', '--after', '40', '--route', 'ro'], ro).returncode == 1
+        assert run(['memory', 'add', 'ro'], ro).returncode == 1
+        ex = run(['exec', '--', 'sh', '-c', 'echo out; echo err >&2; exit 7'], ro)
+        assert ex.returncode == 7, ex.returncode
+        assert 'err' in ex.stderr, ex.stderr
+    finally:
+        os.chmod(ro, 0o700)
+
+# 8. Concurrent recall save/prune: no crashed process and every stored file is whole.
+rh = DIR / 'recall-home'
+rh.mkdir(parents=True, exist_ok=True)
+(rh / 'config.toml').write_text('[recall]\\nmax_entries = 4\\nretention_days = 30\\n')
+full = '\\n'.join(['head'] + ['line %03d abcdefghijklmnopqrstuvwxyz' % i for i in range(300)])
+for i in range(6):
+    (DIR / ('rec%d.txt' % i)).write_text('variant %d\\n' % i + full)
+cmd = 'for i in 0 1 2 3 4 5; do env BTK_HOME=%s %s exec --budget 300 -- cat %s/rec$$i.txt >/dev/null 2>&1 & env BTK_HOME=%s %s recall --prune >/dev/null 2>&1 & done; wait' % (rh, BIN, DIR, rh, BIN)
+sh(cmd)
+assert run(['recall', '--list'], rh).returncode == 0
+for f in (rh / 'recall').glob('*.out'):
+    body = f.read_text()
+    assert 'head' in body and 'line 299' in body, f
+assert not list((rh / 'recall').glob('*.tmp*'))
+print('concurrency store checks passed')
+"""
+
+const PROXY_CONCURRENCY_DRIVER: str = """
+import os, sys, subprocess, pathlib, json, time, socket, http.client, sqlite3, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+BIN, HOME, DIR = sys.argv[1], sys.argv[2], sys.argv[3]
+DIR = pathlib.Path(DIR)
+USERHOME = DIR / 'userhome'
+USERHOME.mkdir(parents=True, exist_ok=True)
+
+class Stub(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    def do_POST(self):
+        n = int(self.headers.get('Content-Length', '0') or 0)
+        self.rfile.read(n)
+        if self.headers.get('x-stub-stream') == '1':
+            events = [
+                b'event: message_start\\ndata: {"type":"message_start","message":{"usage":{"input_tokens":100,"cache_creation_input_tokens":50,"cache_read_input_tokens":300}}}\\n\\n',
+                b'event: content_block_delta\\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}\\n\\n',
+                b'event: message_delta\\ndata: {"type":"message_delta","usage":{"output_tokens":20}}\\n\\n',
+                b'event: message_stop\\ndata: {"type":"message_stop"}\\n\\n',
+            ]
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.send_header('Transfer-Encoding', 'chunked')
+            self.end_headers()
+            for ev in events:
+                self.wfile.write(('%x\\r\\n' % len(ev)).encode() + ev + b'\\r\\n')
+                self.wfile.flush()
+                time.sleep(0.03)
+            self.wfile.write(b'0\\r\\n\\r\\n')
+            self.wfile.flush()
+        else:
+            resp = b'{"id":"msg_fixed","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":100,"output_tokens":20,"cache_creation_input_tokens":50,"cache_read_input_tokens":300}}'
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(resp)))
+            self.end_headers()
+            self.wfile.write(resp)
+    def log_message(self, *a):
+        pass
+
+def free_port():
+    s = socket.socket(); s.bind(('127.0.0.1', 0)); p = s.getsockname()[1]; s.close(); return p
+
+stub_port = free_port()
+stub = ThreadingHTTPServer(('127.0.0.1', stub_port), Stub)
+threading.Thread(target=stub.serve_forever, daemon=True).start()
+
+def start_proxy(home):
+    port = free_port()
+    env = dict(os.environ)
+    env['BTK_HOME'] = str(home)
+    env['HOME'] = str(USERHOME)
+    log = open(DIR / ('proxy-%s.log' % home.name), 'wb')
+    proc = subprocess.Popen([BIN, 'proxy', '--port', str(port), '--upstream', 'anthropic=http://127.0.0.1:%d' % stub_port, '--upstream', 'openai=http://127.0.0.1:%d' % stub_port], env=env, stdout=log, stderr=subprocess.STDOUT)
+    for _ in range(200):
+        try:
+            s = socket.create_connection(('127.0.0.1', port), 0.1); s.close(); return proc, port, env
+        except OSError:
+            time.sleep(0.05)
+    raise AssertionError('proxy did not start')
+
+def request(port, body, session, stream=False, timeout=10):
+    c = http.client.HTTPConnection('127.0.0.1', port, timeout=timeout)
+    headers = {'Content-Type': 'application/json'}
+    if stream:
+        headers['x-stub-stream'] = '1'
+    c.request('POST', '/v1/messages', body=body, headers=headers)
+    r = c.getresponse()
+    data = r.read()
+    st = r.status
+    c.close()
+    return st, data
+
+# 1. Concurrent mixed JSON + SSE requests across sessions: accounting matches responses.
+ph = DIR / 'proxy-home'
+ph.mkdir(parents=True, exist_ok=True)
+proc, port, env = start_proxy(ph)
+try:
+    results = []
+    lock = threading.Lock()
+    def worker(idx):
+        session = 'sess-%d' % (idx % 4)
+        body = json.dumps({'model': 'm', 'stream': idx % 3 == 0, 'messages': [{'role': 'user', 'content': 'hello'}], 'metadata': {'user_id': session}}).encode()
+        st, data = request(port, body, session, stream=(idx % 3 == 0))
+        with lock:
+            results.append((idx, session, st, len(data)))
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(12)]
+    for t in threads: t.start()
+    for t in threads: t.join(timeout=30)
+    assert len(results) == 12, results
+    assert all(st == 200 for _, _, st, _ in results), results
+    time.sleep(0.3)
+    status = subprocess.run([BIN, 'proxy', '--status'], env=env, capture_output=True, text=True, timeout=15)
+    assert status.returncode == 0, status.stderr
+    used = {}
+    for line in status.stdout.splitlines():
+        if line.startswith('budget '):
+            parts = line.split()
+            sess = parts[1]
+            for p in parts:
+                if p.startswith('used_tokens='):
+                    used[sess] = int(p.split('=')[1])
+    for i in range(4):
+        assert used.get('sess-%d' % i) == 3 * 470, (i, used)
+    db = sqlite3.connect(str(ph / 'ledger.db'))
+    try:
+        kinds = dict(db.execute("select kind, count(*) from events group by kind").fetchall())
+    finally:
+        db.close()
+    assert kinds.get('proxy.usage.input') == 12, kinds
+    assert kinds.get('proxy.output') == 12, kinds
+    assert not list(ph.glob('ledger.db.corrupt-*'))
+finally:
+    proc.kill()
+    proc.wait(timeout=10)
+
+# 2. Session budget: sequential hard limit refuses with 429 and records the refusal;
+#    concurrent requests on distinct sessions stay independent.
+bh = DIR / 'budget-home'
+bh.mkdir(parents=True, exist_ok=True)
+(bh / 'config.toml').write_text('[proxy]\\nbudget = 500\\nbudget_warn_pct = 100\\n')
+proc, port, env = start_proxy(bh)
+try:
+    body = json.dumps({'model': 'm', 'messages': [{'role': 'user', 'content': 'hello'}], 'metadata': {'user_id': 'budget-sess'}}).encode()
+    st1, _ = request(port, body, 'budget-sess')
+    assert st1 == 200, st1
+    used_line = ''
+    for _ in range(40):
+        status = subprocess.run([BIN, 'proxy', '--status'], env=env, capture_output=True, text=True, timeout=15)
+        found = [l for l in status.stdout.splitlines() if l.startswith('budget budget-sess ')]
+        if found and 'used_tokens=470' in found[0]:
+            used_line = found[0]
+            break
+        time.sleep(0.05)
+    assert used_line, 'proxy status did not record the first response usage'
+    refused = False
+    data2 = b''
+    for _ in range(30):
+        st2, data2 = request(port, body, 'budget-sess')
+        if st2 == 429:
+            refused = True
+            break
+        time.sleep(0.02)
+    assert refused, (st2, data2)
+    assert b'budget' in data2.lower(), data2
+    res = []
+    lock = threading.Lock()
+    def other(i):
+        b = json.dumps({'model': 'm', 'messages': [{'role': 'user', 'content': 'hi'}], 'metadata': {'user_id': 'other-%d' % i}}).encode()
+        st, _ = request(port, b, 'other-%d' % i)
+        with lock:
+            res.append(st)
+    threads = [threading.Thread(target=other, args=(i,)) for i in range(6)]
+    for t in threads: t.start()
+    for t in threads: t.join(timeout=30)
+    assert all(st == 200 for st in res), res
+    db = sqlite3.connect(str(bh / 'ledger.db'))
+    try:
+        refusal = db.execute("select count(*) from events where kind = 'proxy.budget.refuse'").fetchone()[0]
+    finally:
+        db.close()
+    assert refusal >= 1, refusal
+finally:
+    proc.kill()
+    proc.wait(timeout=10)
+
+stub.shutdown()
+print('concurrency proxy checks passed')
+"""
+
+fn conc_run_shell(script: str) -> (u8, str, str) needs { std.sys.Process, std.sys.Env } {
+    let output = std.sys.Process.run_status(std.sys.shell_command(script)) catch {
+        _ => return (255u8, "".clone(), "spawn failed".clone())
+    }
+    let code = match output.status {
+        std.sys.Exit.Code { code } => code,
+        _ => 254u8,
+    }
+    (code, output.stdout.clone(), output.stderr.clone())
+}
+
+fn conc_test_binary(tmp_path: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match std.sys.Env.var("BTK_TEST_BIN") {
+        .Some(p) => return .Ok(p),
+        .None => (),
+    }
+    let local = "./btk"
+    let present = std.sys.Fs.exists(local) catch { _ => false }
+    if present {
+        return .Ok(local.clone())
+    }
+    let built = std.path.join(tmp_path, "btk-conc-bin")
+    let output = std.sys.Process.run_status(std.sys.shell_command("blood build -o $built")) catch {
+        _ => return .Err("blood build could not run".clone())
+    }
+    let ok = match output.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        _ => false,
+    }
+    if ok { .Ok(built) } else { .Err("blood build failed".clone()) }
+}
+
+fn conc_run_driver(prefix: str, driver: str, seconds: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let tmp = std.r#test.TempDir.with_prefix(prefix) catch { _ => return }
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let dir = tmp.path()
+    let home = tmp.join("home") catch { _ => return }
+    std.sys.Fs.make_dir_all(home) catch { _ => () }
+    let driver_path = std.path.join(dir, "driver.py")
+    std.sys.write_text(driver_path.clone(), driver.clone()) catch { _ => return }
+    let bin = match conc_test_binary(dir) {
+        .Ok(b) => b,
+        .Err(msg) => {
+            dbg(msg)
+            assert false
+            return
+        },
+    }
+    let script = "timeout $seconds python3 $driver_path $bin $home $dir"
+    let (code, out, err) = conc_run_shell(script)
+    if code != 0u8 {
+        dbg(out)
+        dbg(err)
+    }
+    assert code == 0u8
+}
+
+test "e2e: stores survive parallel writers, kills, corruption and read-only homes" {
+    provide { std.sys.Host } {
+        conc_run_driver("btk-conc-store".clone(), CONCURRENCY_DRIVER.clone(), "120".clone())
+    }
+}
+
+test "e2e: proxy handles concurrent requests and SSE with consistent budget accounting" {
+    provide { std.sys.Host } {
+        conc_run_driver("btk-conc-proxy".clone(), PROXY_CONCURRENCY_DRIVER.clone(), "90".clone())
+    }
+}
+
+test "property: ledger events and memory merges stay consistent under shuffled order" (seed: u64, mut random: std.Tape) {
+    let base = random.pick(20_000u64)
+    let after = random.pick(20_000u64)
+    let ev = btk.ledger.event(100i64, "h", "s", "r", "k", base, after)
+    assert ev.tokens_after <= ev.tokens_before
+    assert ev.saved == ev.tokens_before - ev.tokens_after
+
+    let ts = 1_000_000i64 + random.pick(50_000u64).to_i64()
+    let records: Vec<btk.memory.Record> = Vec.new()
+    for i in 0..8u64 {
+        let r = btk.memory.build(ts + i.to_i64(), "fact", "fact $i", "t", "h", "s", 0i64)
+        records.push(r)
+    }
+    let left: Vec<btk.memory.Record> = Vec.new()
+    let right: Vec<btk.memory.Record> = Vec.new()
+    for i in 0..records.len() {
+        if random.pick(2u64) == 0u64 {
+            left.push(records[i].clone())
+        } else {
+            right.push(records[i].clone())
+        }
+    }
+    let ab = btk.memory.merge_records(left.clone(), right.clone())
+    let ba = btk.memory.merge_records(right.clone(), left.clone())
+    assert ab.len() == ba.len()
+    for i in 0..ab.len() {
+        assert ab[i].fingerprint == ba[i].fingerprint
+        assert btk.memory.canonical(ab[i].clone()) == btk.memory.canonical(ba[i].clone())
+    }
+    assert btk.memory.merge_records(ab.clone(), ab.clone()).len() == ab.len()
+}

@@ -1,0 +1,102 @@
+namespace btk.core.sqlite
+
+/// Shared SQLite write-path resilience: wait for concurrent writers instead of failing, and only
+/// treat a file as corrupt when the engine actually reports corruption. Concurrent writers must
+/// never quarantine a healthy store; a BUSY result is retried with a bounded backoff and the
+/// database is reopened.
+///
+/// Every store connection sets `busy_timeout` so two processes appending rows serialize inside
+/// the engine rather than one giving up. Recovery (moving a corrupt file aside) runs under an
+/// exclusive lock file so two processes recovering at once cannot rename a freshly recreated
+/// store under the other.
+///
+/// How long a writer waits for another connection's lock before surfacing `Busy`.
+pub const BUSY_TIMEOUT_MS: i64 = 5_000i64
+
+/// Bounded retries for a write that still sees `Busy` or is racing a concurrent recovery.
+pub const MAX_ATTEMPTS: u64 = 24u64
+
+/// Apply the connection busy timeout. Called right after every `open`/`open_rw`.
+pub fn tune(mut db: bsqlite.Database) {
+    db.set_busy_timeout(std.time.millis(BUSY_TIMEOUT_MS))
+}
+
+/// True when the engine reports lock contention (another writer holds the database).
+pub fn is_busy(e: bsqlite.Error) -> bool {
+    match e {
+        .Busy => true,
+        _ => false,
+    }
+}
+
+/// True when an engine error is transient under concurrency: lock contention, or a file that
+/// vanished mid-open while another process replaced it. Both are retried with backoff.
+pub fn is_transient(e: bsqlite.Error) -> bool {
+    match e {
+        .Busy | .NotFound => true,
+        _ => false,
+    }
+}
+
+/// True only for genuine on-disk damage: a corrupt page, a truncated file, or a file that is not
+/// a SQLite database. Only these justify moving the store aside. `Busy`, `Full`, `Io` and schema
+/// errors leave the file in place.
+pub fn is_corrupt(e: bsqlite.Error) -> bool {
+    match e {
+        .Corrupt | .Truncated | .InvalidHeader => true,
+        _ => false,
+    }
+}
+
+/// Backoff between bounded attempts: 25ms, 50ms, 75ms, ... (capped at 250ms). Bounded so a
+/// harness hot path never stalls for long when the ledger is locked by something else.
+pub fn backoff(attempt: u64) needs { std.sys.Clock } {
+    let ms = 20i64 * attempt.to_i64()
+    let capped = if ms > 100i64 { 100i64 } else { ms }
+    std.time.sleep(std.time.millis(capped))
+}
+
+/// Move a corrupt store aside, serialized by a lock file so racing recoverers cannot rename a
+/// store another process just recreated. Returns true when this call moved the file.
+pub fn quarantine(path: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let lock_path = "$path.recover.lock"
+    let attempt: Result<Option<std.sys.Fs.Lock>, std.sys.IoError> = try { std.sys.Fs.try_lock_path(lock_path, .Exclusive)? }
+    let got: Option<std.sys.Fs.Lock> = match attempt {
+        .Ok(opt) => opt,
+        .Err(_) => .None,
+    }
+    match got {
+        .None => false,
+        .Some(lock) => {
+            defer std.sys.Fs.Lock.release(move lock)
+            let present = std.sys.Fs.exists(path) catch { _ => false }
+            if !present {
+                return false
+            }
+            let stamp = std.time.wall_ns()
+            let aside = "$path.corrupt-$stamp"
+            let moved: Result<(), std.sys.IoError> = try { std.sys.Fs.rename(path, aside)? }
+            match moved {
+                .Ok(_) => true,
+                .Err(_) => false,
+            }
+        },
+    }
+}
+
+/// Serialize BTK writers through a per-store lock file so concurrent processes queue instead of
+/// colliding on the engine's file locks. Returns `None` when the lock could not be taken within
+/// the bounded timeout (fail-open); the caller leaves the store untouched.
+pub fn lock_write(path: str) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs, std.sys.Clock } {
+    let parent: Option<str> = try std.path.parent(path)
+    match parent {
+        .Some(dir) => std.sys.Fs.make_dir_all(dir) catch { _ => () },
+        .None => (),
+    }
+    let lock_path = "$path.lock"
+    let attempt: Result<std.sys.Fs.Lock, std.sys.IoError> = try { std.sys.Fs.lock_path_within(lock_path, std.time.millis(BUSY_TIMEOUT_MS), .Exclusive)? }
+    match attempt {
+        .Ok(lock) => .Some(move lock),
+        .Err(_) => .None,
+    }
+}

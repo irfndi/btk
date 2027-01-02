@@ -5,6 +5,8 @@ namespace btk.memory
 @derive(Eq, Show)
 pub enum StoreError {
     Open { path: str },
+    Corrupt { path: str },
+    Busy,
     Query { msg: str },
 }
 
@@ -69,14 +71,14 @@ fn ensure_parent(path: str) needs { std.sys.Fs } {
     }
 }
 
-fn quarantine(path: str) needs { std.sys.Fs, std.sys.Clock } {
-    let present = std.sys.Fs.exists(path) catch { _ => false }
-    if !present {
-        return
+fn engine_error(err: bsqlite.Error, path: str) -> StoreError {
+    if btk.core.sqlite.is_transient(err) {
+        return StoreError.Busy
     }
-    let stamp = btk.core.clock.now_secs()
-    let aside = "$path.corrupt-$stamp"
-    std.sys.Fs.rename(path, aside) catch { _ => () }
+    if btk.core.sqlite.is_corrupt(err) {
+        return StoreError.Corrupt { path: path.clone() }
+    }
+    StoreError.Query { msg: db_msg(err) }
 }
 
 fn text_cell(v: bsqlite.OwnedVal, fallback: str) -> str {
@@ -121,11 +123,11 @@ fn db_msg(e: bsqlite.Error) -> str {
     bsqlite.error_text(e).clone()
 }
 
-fn ensure_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { StoreError } {
+fn ensure_schema(mut db: bsqlite.Database, path: str) needs { std.sys.Fs } fails { StoreError } {
     let queried: Result<bsqlite.RowSet, bsqlite.Error> = try { db.query("PRAGMA user_version")? }
     let rows = match queried {
         .Ok(r) => r,
-        .Err(e) => fail StoreError.Query { msg: db_msg(e) },
+        .Err(e) => fail engine_error(e, path),
     }
     let version: i64 = match rows.get(0u64) {
         .Some(row) => int_cell(row.vals[0u64]),
@@ -134,19 +136,35 @@ fn ensure_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { StoreErr
     if version > SCHEMA_VERSION.to_i64() {
         fail StoreError.Query { msg: "memory store schema $version is newer than this btk (${SCHEMA_VERSION})".clone() }
     }
-    if version < 1i64 {
-        let _m: bsqlite.Outcome = db.exec(MIGRATION_V1) catch { e => fail StoreError.Query { msg: db_msg(e) } }
+    let has_table = false
+    let check: Result<bsqlite.RowSet, bsqlite.Error> = try { db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'records'")? }
+    match check {
+        .Ok(rows) => if !rows.is_empty() { has_table = true },
+        .Err(e) => fail engine_error(e, path),
+    }
+    if version < 1i64 || !has_table {
+        let _b: bsqlite.Outcome = db.exec("BEGIN IMMEDIATE") catch { e => fail engine_error(e, path) }
+        let migrated: Result<bsqlite.Outcome, bsqlite.Error> = try { db.exec(MIGRATION_V1)? }
+        match migrated {
+            .Ok(_) => {
+                let _c: bsqlite.Outcome = db.exec("COMMIT") catch { e => fail engine_error(e, path) }
+            },
+            .Err(e) => {
+                let _rb: Result<bsqlite.Outcome, bsqlite.Error> = try { db.exec("ROLLBACK")? }
+                fail engine_error(e, path)
+            },
+        }
     }
 }
 
-fn upsert_one(mut db: bsqlite.Database, r: Record) needs { std.sys.Fs } fails { StoreError } {
+fn upsert_one(mut db: bsqlite.Database, r: Record, path: str) needs { std.sys.Fs } fails { StoreError } {
     let key_params: Vec<bsqlite.OwnedVal> = [
         bsqlite.OwnedVal.Text(std.bytes.of_str(r.fingerprint.clone())),
     ]
     let queried: Result<bsqlite.RowSet, bsqlite.Error> = try { db.query_params(SELECT_BY_FP_SQL, key_params.view_of())? }
     let existing_rows = match queried {
         .Ok(rows) => rows,
-        .Err(e) => fail StoreError.Query { msg: db_msg(e) },
+        .Err(e) => fail engine_error(e, path),
     }
     let write_it = true
     match existing_rows.get(0u64) {
@@ -162,7 +180,7 @@ fn upsert_one(mut db: bsqlite.Database, r: Record) needs { std.sys.Fs } fails { 
         return
     }
     let params = insert_params(r)
-    let _n: i64 = db.exec_params(INSERT_SQL, params.view_of()) catch { e => fail StoreError.Query { msg: db_msg(e) } }
+    let _n: i64 = db.exec_params(INSERT_SQL, params.view_of()) catch { e => fail engine_error(e, path) }
 }
 
 fn write_records_once(path: str, records: Vec<Record>) needs { std.sys.Fs, std.sys.Clock } fails { StoreError } {
@@ -170,35 +188,53 @@ fn write_records_once(path: str, records: Vec<Record>) needs { std.sys.Fs, std.s
     let opened: Result<bsqlite.Database, bsqlite.Error> = try { bsqlite.Database.open_rw(path)? }
     let db = match opened {
         .Ok(d) => d,
-        .Err(_) => fail StoreError.Open { path: path.clone() },
+        .Err(e) => {
+            if btk.core.sqlite.is_transient(e) { fail StoreError.Busy }
+            if btk.core.sqlite.is_corrupt(e) { fail StoreError.Corrupt { path: path.clone() } }
+            fail StoreError.Open { path: path.clone() }
+        },
     }
+    db.set_busy_timeout(std.time.millis(btk.core.sqlite.BUSY_TIMEOUT_MS))
     defer bsqlite.Database.close(move db)
-    ensure_schema(mut db)?
-    let _b: bsqlite.Outcome = db.exec("BEGIN IMMEDIATE") catch { e => fail StoreError.Query { msg: db_msg(e) } }
+    ensure_schema(mut db, path)?
+    let _b: bsqlite.Outcome = db.exec("BEGIN IMMEDIATE") catch { e => fail engine_error(e, path) }
     for i in 0..records.len() {
         let r = records[i].clone()
-        upsert_one(mut db, r)?
+        upsert_one(mut db, r, path)?
     }
-    let _c: bsqlite.Outcome = db.exec("COMMIT") catch { e => fail StoreError.Query { msg: db_msg(e) } }
+    let _c: bsqlite.Outcome = db.exec("COMMIT") catch { e => fail engine_error(e, path) }
 }
 
 /// Write records into the store at `path` with the merge rule applied per fingerprint. A corrupt
 /// database is moved aside and recreated once, like the ledger.
 pub fn save_at(path: str, records: Vec<Record>) -> Result<u64, str> needs { std.sys.Fs, std.sys.Clock } {
-    let n = records.len()
-    let first: Result<(), StoreError> = try { write_records_once(path, records)? }
-    match first {
-        .Ok(_) => .Ok(n),
-        .Err(_) => {
-            quarantine(path)
-            let second: Result<(), StoreError> = try { write_records_once(path, records)? }
-            match second {
-                .Ok(_) => .Ok(n),
-                .Err(StoreError.Open { path: p }) => .Err("cannot open memory store at $p".clone()),
-                .Err(StoreError.Query { msg }) => .Err("memory store write failed: $msg".clone()),
-            }
+    let guard = btk.core.sqlite.lock_write(path)
+    match guard {
+        .None => return .Err("memory store is busy or not writable; try again".clone()),
+        .Some(lock) => {
+            defer std.sys.Fs.Lock.release(move lock)
         },
     }
+    let n = records.len()
+    let attempt = 0u64
+    while attempt < btk.core.sqlite.MAX_ATTEMPTS {
+        let result: Result<(), StoreError> = try { write_records_once(path, records.clone())? }
+        match result {
+            .Ok(_) => return .Ok(n),
+            .Err(StoreError.Busy) => {
+                btk.core.sqlite.backoff(attempt + 1u64)
+                attempt += 1u64
+            },
+            .Err(StoreError.Corrupt { path: _ }) => {
+                let _ = btk.core.sqlite.quarantine(path)
+                btk.core.sqlite.backoff(attempt + 1u64)
+                attempt += 1u64
+            },
+            .Err(StoreError.Open { path: p }) => return .Err("cannot open memory store at $p".clone()),
+            .Err(StoreError.Query { msg }) => return .Err("memory store write failed: $msg".clone()),
+        }
+    }
+    .Err("memory store is busy; try again".clone())
 }
 
 /// Read every record in the store at `path`. A missing or corrupt database reads as empty
@@ -215,6 +251,7 @@ pub fn load_at(path: str) -> Vec<Record> needs { std.sys.Fs } {
         .Err(_) => return result,
     }
     defer bsqlite.Database.close(move db)
+    db.set_busy_timeout(std.time.millis(btk.core.sqlite.BUSY_TIMEOUT_MS))
     let queried: Result<bsqlite.RowSet, bsqlite.Error> = try { db.query(SELECT_ALL_SQL)? }
     let rows = match queried {
         .Ok(r) => r,
@@ -259,14 +296,27 @@ pub fn prune_at(path: str, cutoff: Option<i64>, now: i64) -> u64 needs { std.sys
     if !present {
         return 0u64
     }
+    let guard = btk.core.sqlite.lock_write(path)
+    match guard {
+        .None => return 0u64,
+        .Some(lock) => {
+            defer std.sys.Fs.Lock.release(move lock)
+        },
+    }
     let opened: Result<bsqlite.Database, bsqlite.Error> = try { bsqlite.Database.open_rw(path)? }
     let db = match opened {
         .Ok(d) => d,
         .Err(_) => return 0u64,
     }
     defer bsqlite.Database.close(move db)
-    let schema_ok: Result<(), StoreError> = try { ensure_schema(mut db)? }
+    db.set_busy_timeout(std.time.millis(btk.core.sqlite.BUSY_TIMEOUT_MS))
+    let schema_ok: Result<(), StoreError> = try { ensure_schema(mut db, path)? }
     match schema_ok {
+        .Ok(_) => (),
+        .Err(_) => return 0u64,
+    }
+    let begun: Result<bsqlite.Outcome, bsqlite.Error> = try { db.exec("BEGIN IMMEDIATE")? }
+    match begun {
         .Ok(_) => (),
         .Err(_) => return 0u64,
     }
@@ -276,7 +326,10 @@ pub fn prune_at(path: str, cutoff: Option<i64>, now: i64) -> u64 needs { std.sys
     }
     match expire_run {
         .Ok(_) => deleted += db.changes(),
-        .Err(_) => return 0u64,
+        .Err(_) => {
+            let _rb: Result<bsqlite.Outcome, bsqlite.Error> = try { db.exec("ROLLBACK")? }
+            return 0u64
+        },
     }
     match cutoff {
         .Some(ts) => {
@@ -289,6 +342,14 @@ pub fn prune_at(path: str, cutoff: Option<i64>, now: i64) -> u64 needs { std.sys
             }
         },
         .None => (),
+    }
+    let committed: Result<bsqlite.Outcome, bsqlite.Error> = try { db.exec("COMMIT")? }
+    match committed {
+        .Ok(_) => (),
+        .Err(_) => {
+            let _rb: Result<bsqlite.Outcome, bsqlite.Error> = try { db.exec("ROLLBACK")? }
+            return 0u64
+        },
     }
     if deleted < 0i64 { 0u64 } else { deleted.to_u64() }
 }
