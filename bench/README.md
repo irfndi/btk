@@ -31,7 +31,7 @@ catalog parser as `btk corpus`; it rejects unknown capability IDs if a
 | Files | Long listings, nested paths and ripgrep hits across service directories |
 | Build | Cargo warning storm, TypeScript diagnostics and Docker layer progress |
 | Logs | JSON API logs with repeated traffic and distinct errors, ANSI CI-style progress and summaries |
-| Sessions | Claude Code hook, OpenCode plugin, Codex rewrite-only hook and Cursor cross-harness recall scenarios |
+| Sessions | Four synthetic scenarios plus captured Claude Code, OpenCode and Codex CLI runs |
 
 Most outputs were captured by running the named tools on a controlled sample
 workspace, with machine-specific paths replaced. The JSON API and CI-style
@@ -77,11 +77,24 @@ The default benchmark never spawns either baseline binary and needs no network.
 
 ## Agent session accounting
 
-The four JSON files contain **simulated** usage counters and tool-output
-references to the captured command fixtures. The existing Claude Code and
-OpenCode transcript-ingest fixtures are linked for context; neither supplies
-provider usage for this run. Captured normalized usage can use the same schema
-with `usage_source: "recorded"`; no live provider calls are made by the runner.
+The session files combine tool-output references with **simulated** usage
+counters. The four original scenarios are synthetic. The three
+`dogfood-*.json` replays capture two actual calls to `git log -n 25 --stat`
+within each harness session, using the real CLIs and the deterministic loopback
+model in [the e2e suite](../tests/e2e/README.md). The identical baseline stdout
+is stored once as `commands/git/dogfood-log-stat.txt`. Only fixture stdout was
+retained: no API metadata, prompts, harness wrappers or machine paths are in
+the captures. Indented blank separators were removed, and the author is the
+fixture identity. Each replay turn models the estimated fresh stdout tokens
+plus 100 input and 20 output tokens, with no provider cache usage. RTK and tokf
+pass this fixture through because no reference runs were captured.
+
+The live e2e suite verifies that BTK replaces the second result with a session
+dedup reference and that recall returns the changed filenames. The benchmark
+itself replays stateless shaping and accounting; its numbers do not include
+session dedup or memory savings. Captured normalized provider usage can use
+the same schema with `usage_source: "recorded"`; no live provider calls are
+made by the runner.
 
 Raw session billable-equivalent tokens are non-overlapping input, output and
 cache-write tokens plus cache-read tokens at 0.1×. Each tool's counterfactual

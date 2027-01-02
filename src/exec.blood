@@ -234,10 +234,7 @@ fn shape_stdout(
 ) -> str
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock }
     fails { std.sys.IoError } {
-    let kind = match forced {
-        .Some(k) => k,
-        .None => btk.exec.classify.classify(argv),
-    }
+    let kind = btk.exec.classify.classify_with_override(argv, forced)
 
     let id = btk.exec.store.id_of(full)
     let pointer = match tee {

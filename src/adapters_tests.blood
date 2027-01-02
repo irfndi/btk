@@ -170,8 +170,8 @@ test "init wires codex, gemini-cli and opencode with their exact shapes" {
 
     // opencode: plugin with execute.after plus context wiring
     let plugin = adp_read_file("$home/.config/opencode/plugins/btk.ts")
-    assert plugin.contains("execute.after")
-    assert plugin.contains("context")
+    assert plugin.contains("tool.execute.after")
+    assert plugin.contains("experimental.chat.system.transform")
     assert plugin.contains("\"hook\", event")
     assert adp_read_file("$home/.config/opencode/AGENTS.md").contains("<!-- btk:begin -->")
     assert adp_exists("$home/.config/opencode/skills/btk/SKILL.md")

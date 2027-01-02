@@ -19,6 +19,7 @@
 #   BTK_RELEASE_BASE override the release download base URL (mirrors and tests)
 #   BTK_SOURCE_DIR   build from an existing checkout instead of cloning
 #   BTK_SOURCE_URL   git URL for the source fallback (default https://github.com/$BTK_REPO.git)
+#   BTK_SOURCE_REF   branch or tag to clone (default main for irfndi/btk, remote HEAD otherwise)
 #   BLOOD_HOME       Blood toolchain location (default ~/.blood)
 set -eu
 
@@ -156,7 +157,16 @@ if [ -n "${BTK_SOURCE_DIR:-}" ]; then
 else
     command -v git >/dev/null 2>&1 || die "git is required to build from source"
     SRC="$TMP/btk-src"
-    git clone --depth 1 "${BTK_SOURCE_URL:-https://github.com/$REPO.git}" "$SRC" >/dev/null 2>&1 || die "clone of $REPO failed"
+    SOURCE_URL="${BTK_SOURCE_URL:-https://github.com/$REPO.git}"
+    SOURCE_REF="${BTK_SOURCE_REF:-}"
+    if [ -z "$SOURCE_REF" ] && [ "$SOURCE_URL" = "https://github.com/irfndi/btk.git" ]; then
+        SOURCE_REF=main
+    fi
+    set --
+    if [ -n "$SOURCE_REF" ]; then
+        set -- --branch "$SOURCE_REF"
+    fi
+    git clone --depth 1 "$@" -- "$SOURCE_URL" "$SRC" >/dev/null 2>&1 || die "clone of $REPO failed"
 fi
 ( cd "$SRC" && blood build -o "$TMP/btk-bin" ) || die "blood build failed"
 say "built btk from source (no release checksum to verify)"

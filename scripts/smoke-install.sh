@@ -41,7 +41,7 @@ if [ -z "$BIN" ]; then
     if [ -x "$ROOT/btk" ]; then
         BIN="$ROOT/btk"
     else
-        export PATH="$HOME/.blood/bin:$PATH"
+        export PATH="$PATH:$HOME/.blood/bin"
         command -v blood >/dev/null 2>&1 || fail "no binary given and blood is not installed"
         blood build -o "$WORK/btk" || fail "blood build failed"
         BIN="$WORK/btk"
@@ -136,7 +136,7 @@ if command -v blood >/dev/null 2>&1 || [ -x "$HOME/.blood/bin/blood" ]; then
     if ! env HOME="$FALLBACK_HOME" \
         XDG_CONFIG_HOME="$FALLBACK_HOME/.config" \
         XDG_DATA_HOME="$FALLBACK_HOME/.local/share" \
-        PATH="$HOME/.blood/bin:$PATH" \
+        PATH="$PATH:$HOME/.blood/bin" \
         BTK_INSTALL_DIR="$FALLBACK_HOME/.local/bin" \
         BTK_DATA_DIR="$FALLBACK_HOME/.local/share/btk" \
         BTK_RELEASE_BASE="file://$EMPTY" \

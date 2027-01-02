@@ -120,13 +120,13 @@ pub fn shape_output(category: str, raw: str) -> str {
 }
 
 fn shape_replay(fixture: Fixture, packs: Vec<btk.exec.packs.Pack>, raw: Replay) -> Replay {
+    let argv = fixture.argv ?? Vec.new<str>()
     // On failure, filters that don't recognize diagnostics only normalize/repeat-fold.
     let kind: btk.exec.classify.Kind = if raw.exit_code != 0u8 && fixture.filter != "test" {
         .Generic
     } else {
-        btk.exec.classify.parse(fixture.filter) ?? .Generic
+        btk.exec.classify.classify_with_override(argv.view_of(), btk.exec.classify.parse(fixture.filter))
     }
-    let argv = fixture.argv ?? Vec.new<str>()
     let output = btk.exec.shape.fail_open_with_packs(kind, argv.view_of(), packs, raw.output, std.u64.MAX)
     Replay { output: output, exit_code: raw.exit_code }
 }

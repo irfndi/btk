@@ -580,7 +580,6 @@ fn raw_empty_object() -> std.json.Value {
 pub fn plugin_source() -> str {
     """
 // btk:begin — managed by `btk init`, removed by `btk uninstall`
-import { Plugin } from "@opencode/plugin"
 import { execFileSync } from "node:child_process"
 
 function callBtk(event: string, payload: unknown): any {
@@ -596,28 +595,27 @@ function callBtk(event: string, payload: unknown): any {
   }
 }
 
-export default Plugin.define({
-  id: "btk",
-  async setup(ctx: any) {
-    await ctx.tool.hook("execute.after", async (event: any) => {
+export default async function Btk() {
+  return {
+    "tool.execute.after": async (input: any, output: any) => {
       const response = callBtk("execute.after", {
-        result: event.result,
-        session_id: event.sessionID,
+        result: output.output,
+        session_id: input.sessionID,
+        tool_name: input.tool,
+        tool_input: input.args,
       })
       if (response && typeof response.result === "string") {
-        event.result = response.result
+        output.output = response.result
       }
-    })
-    await ctx.session.hook("context", async (event: any) => {
-      const response = callBtk("context", { session_id: event.sessionID })
+    },
+    "experimental.chat.system.transform": async (input: any, output: any) => {
+      const response = callBtk("context", { session_id: input.sessionID })
       if (response && typeof response.context === "string") {
-        event.system = event.system
-          ? event.system + "\\n\\n" + response.context
-          : response.context
+        output.system.push(response.context)
       }
-    })
-  },
-})
+    },
+  }
+}
 // btk:end
 """
 }

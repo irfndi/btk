@@ -120,7 +120,11 @@ pub fn matches(pack: Pack, kind: btk.exec.classify.Kind, argv: [str]) -> bool {
     if !pack.kinds.is_empty() {
         let found = false
         for i in 0..pack.kinds.len() {
-            if pack.kinds[i] == kind { found = true; break }
+            let configured = pack.kinds[i]
+            if configured == kind || (configured == .GitLog && kind == .GitLogFiles) {
+                found = true
+                break
+            }
         }
         if !found { return false }
     }

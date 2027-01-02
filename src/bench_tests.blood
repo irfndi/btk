@@ -78,12 +78,18 @@ test "e2e: btk bench reports pinned and live measurements plus separate session 
         let git_status = std.sys.Fs.read_text("$path/git-status-dirty.txt")?
         let git_log = std.sys.Fs.read_text("$path/git-log-verbose.txt")?
         let git_push = std.sys.Fs.read_text("$path/git-push-verbose.txt")?
+        let dogfood_log = std.sys.Fs.read_text("$path/dogfood-log-stat.txt")?
         let packed_status = btk.exec.shape.fail_open_with_packs(.GitStatus, ["git", "status"], packs, git_status, std.u64.MAX)
         let packed_log = btk.exec.shape.fail_open_with_packs(.GitLog, ["git", "log"], packs, git_log, std.u64.MAX)
         let packed_push = btk.exec.shape.fail_open_with_packs(.Git, ["git", "push"], packs, git_push, std.u64.MAX)
+        let packed_dogfood = btk.exec.shape.fail_open_with_packs(
+            .GitLogFiles, ["git", "log", "-n", "25", "--stat"], packs, dogfood_log, std.u64.MAX,
+        )
+        assert packed_dogfood.contains("    report-25.md |")
+        assert packed_dogfood.contains("commit deadbeef |")
         assert report.categories[0u64].tokens.btk == btk.ledger.estimate_tokens(packed_diff)
             + btk.ledger.estimate_tokens(packed_status) + btk.ledger.estimate_tokens(packed_log)
-            + btk.ledger.estimate_tokens(packed_push)
+            + btk.ledger.estimate_tokens(packed_push) + btk.ledger.estimate_tokens(packed_dogfood)
         let categories = Vec.new<str>()
         for row in report.categories { categories.push(row.category.clone()) }
         assert categories == ["git", "tests", "files", "build", "logs"]
@@ -93,9 +99,14 @@ test "e2e: btk bench reports pinned and live measurements plus separate session 
         assert report.overall.tokens.rtk > 0u64 && report.overall.tokens.tokf > 0u64
         assert report.never_expand_violations == 0u64
         assert report.exit_code_preserved_violations == 0u64
-        assert report.sessions.len() == 4u64
+        assert report.sessions.len() == 7u64
         for session in report.sessions {
-            assert session.provider_usage.cache_read_tokens > 0u64
+            if session.task.starts_with("Inspect the last 25 commits") {
+                assert session.provider_usage.cache_read_tokens == 0u64
+                assert session.usage_source == "simulated"
+            } else {
+                assert session.provider_usage.cache_read_tokens > 0u64
+            }
             assert session.modeled_saved_pct_x10.btk > 0u64
         }
         let missing = spawn(btk_argv(bin, ["bench", "--corpus", tmp.path()]))?

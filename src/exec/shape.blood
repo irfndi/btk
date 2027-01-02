@@ -29,10 +29,8 @@ fn already_shaped(lines: Vec<str>) -> bool {
 /// The engine refuses its own answer: anything that is not a bounded, marker-tagged refinement of
 /// the input comes back as the input. This is the fail-open seam the run pipeline calls.
 pub fn fail_open(kind: btk.exec.classify.Kind, input: str, budget: u64) -> str {
-    let out = shape(kind, input, budget)
-    if out.len() > budget { return input.clone() }
-    if out.len() > input.len() { return input.clone() }
-    out
+    let out = shape(kind, input, shaping_budget(kind, input, budget))
+    accept_candidate(kind, input, move out, budget)
 }
 
 pub fn shape_with_packs(
@@ -58,8 +56,17 @@ pub fn fail_open_with_packs(
     kind: btk.exec.classify.Kind, argv: [str], packs: Vec<btk.exec.packs.Pack>,
     input: str, budget: u64,
 ) -> str {
-    let out = shape_with_packs(kind, argv, packs, input, budget)
+    let out = shape_with_packs(kind, argv, packs, input, shaping_budget(kind, input, budget))
+    accept_candidate(kind, input, move out, budget)
+}
+
+fn shaping_budget(kind: btk.exec.classify.Kind, input: str, budget: u64) -> u64 {
+    if kind == .GitLogFiles { std.num.max(budget, input.len()) } else { budget }
+}
+
+fn accept_candidate(kind: btk.exec.classify.Kind, input: str, move out: str, budget: u64) -> str {
     if out.len() > budget || out.len() > input.len() { return input.clone() }
+    if kind == .GitLogFiles && (out.contains(CAP_MARKER) || out.is_empty()) { return input.clone() }
     out
 }
 
@@ -87,6 +94,11 @@ fn pack_candidate(
     if active.is_empty() { return shape(kind, input, budget) }
     let original = clean_lines(input)
     if already_shaped(original) { return cap(original, budget) }
+    let file_rows = Vec.new<bool>()
+    if kind == .GitLogFiles {
+        if !git_log_commit(original, 0u64, true) { return cap(original, budget) }
+        file_rows = git_log_file_rows(original)
+    }
     let lines = Vec.new<str>()
     let keep = Vec.new<bool>()
     let removed = 0u64
@@ -99,14 +111,16 @@ fn pack_candidate(
     for i in 0..original.len() {
         let line = original[i]
         let trimmed = line.trim()
-        let kept = diagnostic(trimmed)
+        let kept = diagnostic(trimmed) || is_kept(file_rows, i)
         let drop = false
         for j in 0..active.len() {
             let pack = packs[active[j]]
             if btk.exec.packs.keeps(pack, trimmed) { kept = true }
             if btk.exec.packs.drops(pack, trimmed) { drop = true }
         }
-        if drop && !kept {
+        let log_boundary = kind == .GitLogFiles && (git_log_commit(original, i, true)
+            || (i > 0u64 && git_log_commit(original, i - 1u64, true)))
+        if drop && !kept && !log_boundary {
             removed += 1u64
         } else {
             lines.push(line.clone())
@@ -247,7 +261,8 @@ fn filter_with_keeps(kind: btk.exec.classify.Kind, lines: Vec<str>, keep: Vec<bo
     match kind {
         .GitStatus => drop_where(lines, keep, git_status_noise),
         .GitDiff => git_diff(lines, keep, packed, context),
-        .GitLog => git_log(lines, keep, packed),
+        .GitLog => git_log(lines, keep, packed, false),
+        .GitLogFiles => git_log(lines, keep, packed, true),
         .Git => git_progress(lines, keep),
         .Test => test_filter(lines, keep),
         .Build => drop_where(lines, keep, build_noise),
@@ -355,23 +370,74 @@ fn git_diff(lines: Vec<str>, keep: Vec<bool>, packed: bool, context: u64) -> Fil
     Filtered { lines: out, dropped: dropped }
 }
 
-fn git_log(lines: Vec<str>, keep: Vec<bool>, packed: bool) -> Filtered {
-    if packed && (lines.is_empty() || !lines[0u64].starts_with("commit ")) {
+fn git_log_header(line: str) -> bool {
+    line.starts_with("Author:") || line.starts_with("AuthorDate:") || line.starts_with("Date:")
+        || line.starts_with("Merge:") || line.starts_with("Commit:") || line.starts_with("CommitDate:")
+}
+
+fn git_log_commit(lines: Vec<str>, at: u64, keep_files: bool) -> bool {
+    if at >= lines.len() { return false }
+    let line = lines[at]
+    if !line.starts_with("commit ") { return false }
+    if !keep_files { return true }
+    if at + 1u64 >= lines.len() { return false }
+    let next = lines[at + 1u64]
+    if !git_log_header(next) && !next.starts_with("tree ") { return false }
+    let rest = line[7u64..line.len()]
+    let end = rest.find(" ") ?? rest.len()
+    if end < 4u64 || end > 64u64 { return false }
+    for i in 0..end {
+        let c = rest.byte(i)
+        if (c < 48u8 || c > 57u8) && (c < 97u8 || c > 102u8) { return false }
+    }
+    end == rest.len() || rest[end..rest.len()].starts_with(" (")
+}
+
+fn git_log_file_rows(lines: Vec<str>) -> Vec<bool> {
+    let rows = Vec.new<bool>()
+    let message = false
+    let files = false
+    for i in 0..lines.len() {
+        let line = lines[i]
+        if git_log_commit(lines, i, true) {
+            message = false
+            files = false
+        } else if !files {
+            if line.is_empty() && message {
+                files = true
+            } else if line.starts_with("    ") {
+                message = true
+            } else if !line.is_empty() && !git_log_header(line) {
+                files = true
+            }
+        }
+        rows.push(files && !line.is_empty())
+    }
+    rows
+}
+
+fn git_log(lines: Vec<str>, keep: Vec<bool>, packed: bool, keep_files: bool) -> Filtered {
+    if (packed || keep_files) && !git_log_commit(lines, 0u64, keep_files) {
         return keep_all(lines)
     }
+    let file_rows = if keep_files && !packed { git_log_file_rows(lines) } else { Vec.new<bool>() }
     let out = Vec.new<str>()
     let dropped = 0u64
     let pending = ""
     let awaiting = false
     for i in 0..lines.len() {
         let l = lines[i]
-        if l.starts_with("commit ") {
+        if git_log_commit(lines, i, keep_files) {
             pending = short_sha(l)
             awaiting = true
             if is_kept(keep, i) { out.push(l.clone()) } else { dropped = dropped + 1u64 }
+        } else if is_kept(file_rows, i) {
+            if awaiting { out.push(pending.clone()) }
+            out.push(l.clone())
+            awaiting = false
         } else if awaiting && !l.trim().is_empty() && !l.starts_with("Author:") && !l.starts_with("Date:")
             && !l.starts_with("Merge:") && !l.starts_with("AuthorDate:")
-            && !(packed && (l.starts_with("Commit:") || l.starts_with("CommitDate:"))) {
+            && !((packed || keep_files) && git_log_header(l)) {
             if is_kept(keep, i) {
                 out.push(pending.clone())
                 out.push(l.clone())
@@ -380,7 +446,7 @@ fn git_log(lines: Vec<str>, keep: Vec<bool>, packed: bool) -> Filtered {
                 dropped = dropped + 1u64
             }
             awaiting = false
-        } else if is_kept(keep, i) || (packed && l.starts_with("    ") && !l.trim().is_empty()) {
+        } else if is_kept(keep, i) || (packed && !keep_files && l.starts_with("    ") && !l.trim().is_empty()) {
             out.push(l.clone())
         } else {
             dropped = dropped + 1u64
@@ -595,4 +661,3 @@ fn marker_line(dropped: u64, total: u64, budget: u64) -> str {
     s.push(" bytes)")
     s
 }
-

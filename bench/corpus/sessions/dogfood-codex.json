@@ -1,0 +1,39 @@
+{
+  "harness": "codex",
+  "task": "Inspect the last 25 commits and re-run the same history inspection to verify the changed files.",
+  "usage_source": "simulated",
+  "turns": [
+    {
+      "provider_usage": {
+        "input_tokens": 2075,
+        "output_tokens": 20,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0
+      },
+      "tool_outputs": [
+        {
+          "fixture": "dogfood-log-stat",
+          "fresh_input": true
+        }
+      ]
+    },
+    {
+      "provider_usage": {
+        "input_tokens": 2075,
+        "output_tokens": 20,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0
+      },
+      "tool_outputs": [
+        {
+          "fixture": "dogfood-log-stat",
+          "fresh_input": false
+        },
+        {
+          "fixture": "dogfood-log-stat",
+          "fresh_input": true
+        }
+      ]
+    }
+  ]
+}
