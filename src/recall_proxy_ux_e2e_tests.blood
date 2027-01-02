@@ -24,6 +24,12 @@ assert run('recall', rid).stdout == full
 assert run('exec', '--recall', rid).stdout == full
 missing = run('recall', '000000000000', check=False)
 assert missing.returncode == 1 and 'no entry' in missing.stderr, missing.stderr
+leak = home / 'leak.out'
+leak.write_text('TRAVERSAL-SECRET')
+trav = run('recall', '../leak', check=False)
+assert trav.returncode == 1 and 'TRAVERSAL-SECRET' not in trav.stdout, (trav.returncode, trav.stdout)
+trav2 = run('recall', '../../../../../../' + str(leak).lstrip('/').replace('.out', ''), check=False)
+assert trav2.returncode == 1 and 'TRAVERSAL-SECRET' not in trav2.stdout, (trav2.returncode, trav2.stdout)
 lst = run('recall', '--list').stdout
 assert rid in lst and 'total' in lst, lst
 assert run('recall', '--help').returncode == 0

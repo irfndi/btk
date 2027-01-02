@@ -41,6 +41,24 @@ fn path_for(id: str) -> str needs { std.sys.Env } {
     "$d/$id.out"
 }
 
+fn is_id_hex(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8)
+}
+
+/// A recall id is exactly the content id shape `id_of` produces (12 lowercase hex characters).
+/// Anything else (path separators, `..`, absolute paths) is rejected before touching the filesystem.
+pub fn valid_id(id: str) -> bool {
+    if id.len() != 12u64 {
+        return false
+    }
+    for i in 0..12u64 {
+        if !is_id_hex(id.byte(i)) {
+            return false
+        }
+    }
+    true
+}
+
 /// Retention policy for the recall store. A zero field disables that limit.
 @derive(Eq, Copy)
 pub struct Policy {
@@ -148,7 +166,7 @@ pub fn total_bytes(items: Vec<Entry>) -> u64 {
 /// The original behind an id, `.None` when it was never stored or already pruned.
 pub fn load(id: str) -> Option<str>
     needs { std.sys.Fs, std.sys.Env } {
-    if id.is_empty() { return .None }
+    if !valid_id(id.clone()) { return .None }
     let p = path_for(id)
     if !(std.sys.Fs.exists(p) ?? false) { return .None }
     let t = std.sys.Fs.read_text(p) ?? ""
