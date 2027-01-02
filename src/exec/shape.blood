@@ -727,6 +727,13 @@ pub fn dot_entry(line: str) -> bool {
     t.ends_with(" .") || t.ends_with(" ..") || t == "." || t == ".."
 }
 
+/// An ls block-count line: `total` and nothing but the number. Anything else starting with
+/// "total " — a file or directory that happens to carry that name — is real output.
+pub fn total_line(t: str) -> bool {
+    if !t.starts_with("total ") { return false }
+    ascii_digits(t[6u64..t.len()])
+}
+
 /// The directory prefix of a bare path, up to and including its last slash.
 fn dir_prefix(line: str) -> Option<str> {
     if line.is_empty() || line.byte(0u64) == 32u8 || line.contains("\t") { return .None }
@@ -760,7 +767,7 @@ fn listing_filter(lines: Vec<str>, keep: Vec<bool>) -> Filtered {
     for i in 0..lines.len() {
         let l = lines[i]
         let t = l.trim()
-        if !is_kept(keep, i) && (t.is_empty() || t.starts_with("total ") || dot_entry(l)) {
+        if !is_kept(keep, i) && (t.is_empty() || total_line(t) || dot_entry(l)) {
             dropped += 1u64
         } else {
             stage.push(l.clone())
