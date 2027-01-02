@@ -134,6 +134,24 @@ assert hook('file', after, session_id='other') == after
 assert hook('unrelated', '', session_id='claude') == ''
 assert hook('env-fallback', after).startswith('[btk dedup: unchanged')
 
+preview_file = root / 'preview'
+preview_cmd = ('exec', '--', 'cat', str(preview_file))
+ansi_before = before.replace('old signal', '\\x1b[31mold signal\\x1b[0m')
+ansi_after = before.replace('old signal', '\\x1b[32mold signal\\x1b[0m')
+preview_file.write_text(ansi_before)
+assert btk(*preview_cmd, BTK_SESSION='preview') == before
+preview_file.write_text(ansi_after)
+assert btk(*preview_cmd, BTK_SESSION='preview') == before
+preview_alias = root / 'preview-alias'
+preview_alias.write_text(ansi_after)
+assert btk('exec', '--', 'cat', str(preview_alias), BTK_SESSION='preview-cross-key') == before
+preview_file.write_text(ansi_before)
+assert btk(*preview_cmd, BTK_SESSION='preview-cross-key') == before
+preview_file.write_text(ansi_after)
+marker = btk(*preview_cmd, BTK_SESSION='preview')
+assert marker.startswith('[btk dedup: unchanged')
+recall(marker, ansi_after)
+
 for entry in (root / 'recall').iterdir():
     entry.unlink()
 (root / 'recall').rmdir()

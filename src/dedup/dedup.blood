@@ -87,13 +87,16 @@ pub fn apply(session: str, key: str, raw_full: str, shaped: str) -> str
     let prior = btk.dedup.store.lookup_by_key(session, key)
     let prev_by_fp_id: Option<str> = if prior is .None {
         match btk.dedup.store.lookup_by_fp(session, fp) {
-            .Some(entry) => if entry.text == shaped { .Some(entry.recall_id) } else { .None },
+            .Some(entry) => if entry.text == shaped && entry.recall_id == recall_id { .Some(entry.recall_id) } else { .None },
             .None => .None,
         }
     } else {
         .None
     }
-    let prev_by_key: Option<str> = if prior is .Some(entry) { .Some(entry.text) } else { .None }
+    let prev_by_key: Option<str> = match prior {
+        .Some(entry) => if entry.text != shaped || entry.recall_id == recall_id { .Some(entry.text) } else { .None },
+        .None => .None,
+    }
     let outcome = dedup_against(prev_by_key, prev_by_fp_id, shaped, recall_id)
     btk.dedup.store.record(btk.dedup.store.Entry {
         session: session.clone(), key: key.clone(), fingerprint: fp, recall_id: recall_id.clone(),
