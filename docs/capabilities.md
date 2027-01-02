@@ -2,7 +2,7 @@
 
 > Generated 2027-01-02 from `corpus/capabilities.yaml` by `btk corpus docs`. Do not edit by hand.
 
-Totals: 79 capabilities — 55 implemented, 13 in-progress, 11 planned.
+Totals: 79 capabilities — 59 implemented, 12 in-progress, 8 planned.
 
 Every implemented capability must name at least one evidence artefact; `btk corpus coverage` and CI enforce it. The harness × capability matrix is in [`compatibility-matrix.md`](compatibility-matrix.md).
 
@@ -36,10 +36,10 @@ Every implemented capability must name at least one evidence artefact; `btk corp
 | `proxy.tool_result_prune` | implemented | Oversized tool results are replaced by a preview + marker with an in-request retrieve tool (CCR-style). | integration, e2e, tla | `src/proxy/editor.blood`, `src/proxy_tests.blood`, `src/proxy_e2e_tests.blood`, `verify/tla/ProxyCacheStateMachine.tla`, `tests/proxy_cache_replay.py`, `src/fuzz_tests.blood` |
 | `proxy.history_compact` | implemented | Deterministic history dedupe/compaction at a cache-safe boundary, preserving the prefix. | integration, e2e, lean | `src/proxy/editor.blood`, `src/proxy_tests.blood`, `verify/lean/BTK/Cache.lean#cache_prefix_intact`, `tests/proxy_cache_replay.py`, `src/fuzz_tests.blood` |
 | `proxy.cache_accounting` | implemented | Every request records provider cache read/write/uncached token usage. | integration, e2e | `src/proxy/usage.blood`, `src/proxy/proxy.blood`, `src/proxy_e2e_tests.blood` |
-| `proxy.session_budget` | in-progress | Per-session token/cost budgets with warn and stop thresholds. | e2e | `src/proxy/proxy.blood`, `src/proxy/config.blood`, `src/proxy_tests.blood` |
-| `proxy.model_route` | planned | Eligible auxiliary or large-read requests route to a cheaper model while keeping the cache warm and sticky. | e2e, tla | — |
-| `proxy.endpoint_config` | planned | `btk init` writes the proxy base URL and token into the detected harness's config or env. | integration, e2e | — |
-| `proxy.request_hook_bridge` | planned | Apply the same cache-safe edits through native request hooks where a harness exposes them. | integration, e2e | — |
+| `proxy.session_budget` | implemented | Per-session token/cost budgets with warn and stop thresholds. | integration, e2e | `src/proxy/budget.blood`, `src/proxy/proxy.blood`, `src/proxy/config.blood`, `src/proxy_tests.blood`, `src/proxy_e2e_tests.blood` |
+| `proxy.model_route` | implemented | Eligible auxiliary or large-read requests route to a cheaper model while keeping the cache warm and sticky. | integration, e2e | `src/proxy/route.blood`, `src/proxy/config.blood`, `src/proxy/proxy.blood`, `src/proxy_tests.blood`, `src/proxy_e2e_tests.blood` |
+| `proxy.endpoint_config` | implemented | Upstream endpoints (Anthropic, OpenAI, any OpenAI-compatible base URL), port and profiles are configurable from the TOML config with sane defaults. | integration, e2e | `src/proxy/config.blood`, `src/proxy/proxy.blood`, `src/proxy_tests.blood`, `src/proxy_e2e_tests.blood`, `docs/architecture.md` |
+| `proxy.request_hook_bridge` | implemented | Apply the same cache-safe edits through native request hooks where a harness exposes them. | integration, e2e | `src/proxy/bridge.blood`, `src/proxy/editor.blood`, `src/hooks/hooks.blood`, `src/proxy_tests.blood`, `src/proxy_e2e_tests.blood` |
 
 ## memory
 

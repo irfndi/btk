@@ -2808,13 +2808,16 @@ capabilities:
   layer: proxy
   promise: Per-session token/cost budgets with warn and stop thresholds.
   evidence:
+  - integration
   - e2e
   evidence_refs:
+  - src/proxy/budget.blood
   - src/proxy/proxy.blood
   - src/proxy/config.blood
   - src/proxy_tests.blood
-  notes: 'A configured budget stops requests with 429; there is no warn threshold or cost accounting.'
-  status: in-progress
+  - src/proxy_e2e_tests.blood
+  status: implemented
+  notes: 'Configurable rolling window (`budget_window_secs`), token and cost limits, and warn/hard policy: the warn band tightens pruning through the cache-safe editor, the hard limit refuses with a clear 429 naming session/limit/used/window, and `btk proxy --status` prints budget lines; usage is accounted in the ledger.'
   harness_support:
     claude-code:
       support: full
@@ -2930,11 +2933,16 @@ capabilities:
   layer: proxy
   promise: Eligible auxiliary or large-read requests route to a cheaper model while keeping the cache warm and sticky.
   evidence:
+  - integration
   - e2e
-  - tla
   evidence_refs:
-  notes: 'No model routing implemented; the proxy forwards the requested model unchanged.'
-  status: planned
+  - src/proxy/route.blood
+  - src/proxy/config.blood
+  - src/proxy/proxy.blood
+  - src/proxy_tests.blood
+  - src/proxy_e2e_tests.blood
+  status: implemented
+  notes: '`[proxy.routes]` maps a requested model to a named `[proxy.upstreams.<name>]` provider and optional target model; unknown models, missing upstreams, provider-kind mismatches and parse failures fail open to the default upstream and original body.'
   harness_support:
     claude-code:
       support: full
@@ -3048,13 +3056,18 @@ capabilities:
       source: https://docs.augmentcode.com/cli/hooks
 - id: proxy.endpoint_config
   layer: proxy
-  promise: '`btk init` writes the proxy base URL and token into the detected harness''s config or env.'
+  promise: Upstream endpoints (Anthropic, OpenAI, any OpenAI-compatible base URL), port and profiles are configurable from the TOML config with sane defaults.
   evidence:
   - integration
   - e2e
   evidence_refs:
-  notes: '`btk init` does not write proxy base URLs or tokens into harness config yet.'
-  status: planned
+  - src/proxy/config.blood
+  - src/proxy/proxy.blood
+  - src/proxy_tests.blood
+  - src/proxy_e2e_tests.blood
+  - docs/architecture.md
+  status: implemented
+  notes: '`[proxy]` port/anthropic_upstream/openai_upstream, `[proxy.upstreams.<name>]` kind/base_url/model (OpenRouter, Ollama, vLLM, ...), `[proxy.routes]` and `[proxy.profiles.<name>]` overrides; missing or malformed config falls back to defaults. Writing base URLs into harness config remains an adapters/init concern.'
   harness_support:
     claude-code:
       support: full
@@ -3218,8 +3231,13 @@ capabilities:
   - integration
   - e2e
   evidence_refs:
-  notes: 'Native request hooks are not bridged into the cache-safe editor.'
-  status: planned
+  - src/proxy/bridge.blood
+  - src/proxy/editor.blood
+  - src/hooks/hooks.blood
+  - src/proxy_tests.blood
+  - src/proxy_e2e_tests.blood
+  status: implemented
+  notes: 'Gemini `BeforeModel` command hooks and the generic `model.request`/`beforeModel` block run payloads through `btk.proxy.editor` and record `proxy.hook_edit` in the ledger; `AfterModel` response chunks and opencode/Cline plugin registration remain passthrough/shims, not faked.'
   harness_support:
     claude-code:
       support: partial

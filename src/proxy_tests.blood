@@ -307,3 +307,208 @@ shape_tool_results = false
         assert cheap.edit.max_cache_breakpoints == 2u64
     }
 }
+
+test "proxy config parses endpoints, named upstreams, model routes and budgets" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-proxy-endpoints")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let cfg_path = std.path.join(tmp.path(), "config.toml")
+        let text = """
+[proxy]
+port = 9123
+anthropic_upstream = "http://127.0.0.1:9001"
+openai_upstream = "http://127.0.0.1:9002"
+budget = 10000
+budget_window_secs = 3600
+budget_warn_pct = 70
+budget_cost_micros = 5000000
+input_price_micros_per_mtok = 3000000
+output_price_micros_per_mtok = 15000000
+[proxy.upstreams.openrouter]
+kind = "openai-compatible"
+base_url = "https://openrouter.ai/api"
+model = "openai/gpt-4o-mini"
+[proxy.upstreams.ollama]
+base_url = "http://127.0.0.1:11434/v1"
+[proxy.upstreams.local]
+kind = "anthropic"
+base_url = "http://127.0.0.1:11434/anthropic"
+[proxy.routes]
+"claude-haiku-4-5" = "openrouter"
+"gpt-4o" = { upstream = "ollama", model = "llama3.1" }
+[proxy.profiles.cheap]
+budget = 500
+[proxy.profiles.cheap.upstreams.budgeted]
+base_url = "http://127.0.0.1:8080/v1"
+[proxy.profiles.cheap.routes]
+"cheap" = "budgeted"
+"""
+        std.sys.write_text(cfg_path, text) catch { _ => () }
+        let base = btk.proxy.config.load(cfg_path, "")
+        assert base.port == 9123u16
+        assert base.anthropic_upstream == "http://127.0.0.1:9001"
+        assert base.openai_upstream == "http://127.0.0.1:9002"
+        assert base.budget == 10000u64
+        assert base.budget_window_secs == 3600u64
+        assert base.budget_warn_pct == 70u64
+        assert base.budget_cost_micros == 5000000u64
+        assert base.input_price_micros_per_mtok == 3000000u64
+        assert base.output_price_micros_per_mtok == 15000000u64
+        let or = match btk.proxy.config.find_upstream(base, "openrouter") {
+            .Some(u) => u,
+            .None => { assert false; btk.proxy.config.Upstream {} },
+        }
+        assert or.kind == "openai-compatible"
+        assert or.base_url == "https://openrouter.ai/api"
+        assert or.model == "openai/gpt-4o-mini"
+        let ollama = match btk.proxy.config.find_upstream(base, "ollama") {
+            .Some(u) => u,
+            .None => { assert false; btk.proxy.config.Upstream {} },
+        }
+        assert ollama.kind == "openai"
+        let route = match btk.proxy.config.find_route(base, "gpt-4o") {
+            .Some(r) => r,
+            .None => { assert false; btk.proxy.config.ModelRoute {} },
+        }
+        assert route.upstream == "ollama"
+        assert route.target_model == "llama3.1"
+        let cheap = btk.proxy.config.load(cfg_path, "cheap")
+        assert cheap.budget == 500u64
+        assert cheap.port == 9123u16
+        assert btk.proxy.config.find_upstream(cheap, "budgeted") is .Some(_)
+        assert btk.proxy.config.find_route(cheap, "cheap") is .Some(_)
+    }
+}
+
+test "proxy budget state respects warn and hard thresholds and squeeze preserves the cache boundary" (seed: u64, mut random: std.Tape) {
+    let limit = random.uint_span(10u64, 100000u64)
+    let used = random.uint_span(0u64, 120000u64)
+    let warn_pct = random.uint_span(1u64, 100u64)
+    let state = btk.proxy.budget.state(btk.proxy.budget.Spend { tokens: used, cost_micros: 0u64 }, limit, 0u64, warn_pct)
+    if used >= limit {
+        assert state == btk.proxy.budget.BudgetState.Over
+    } else if used * 100u64 >= limit * warn_pct {
+        assert state == btk.proxy.budget.BudgetState.Warn
+    } else {
+        assert state == btk.proxy.budget.BudgetState.Ok
+    }
+    let cost_state = btk.proxy.budget.state(btk.proxy.budget.Spend { tokens: 0u64, cost_micros: used }, 0u64, limit, warn_pct)
+    if used >= limit {
+        assert cost_state == btk.proxy.budget.BudgetState.Over
+    }
+    let price = random.uint_span(0u64, 5_000_000u64)
+    let cost = btk.proxy.budget.cost_micros(used, price)
+    if price == 0u64 || used == 0u64 {
+        assert cost == 0u64
+    }
+    if used > 0u64 && price > 0u64 {
+        assert cost > 0u64
+    }
+    let base = btk.proxy.editor.EditConfig {
+        enabled: true,
+        prune: false,
+        dedupe: false,
+        cap: false,
+        window_messages: 20u64,
+        max_tool_result_bytes: 100000u64,
+        trim_head_bytes: 5000u64,
+        trim_tail_bytes: 5000u64,
+        openai_implicit_safe: true,
+    }
+    let squeezed = btk.proxy.budget.squeeze(base)
+    assert squeezed.enabled
+    assert squeezed.prune && squeezed.dedupe && squeezed.cap
+    assert squeezed.window_messages == 4u64
+    assert squeezed.max_tool_result_bytes == 1024u64
+    assert squeezed.trim_head_bytes == 256u64
+    assert squeezed.trim_tail_bytes == 128u64
+    let old_text = proxy_repeat(88u8, 5000u64)
+    let new_text = proxy_repeat(89u8, 5000u64)
+    let body = proxy_anthropic_body(old_text, new_text)
+    let result = btk.proxy.editor.edit_request(body, "anthropic", squeezed)
+    assert result.edited
+    assert body[0u64..result.boundary] == result.output[0u64..result.boundary]
+    assert proxy_json_valid(result.output)
+}
+
+test "model routing rewrites only the model metadata and fails open on unknown or mismatched providers" {
+    let upstreams: Vec<btk.proxy.config.Upstream> = Vec.new()
+    upstreams.push(btk.proxy.config.Upstream {
+        name: "cheap".clone(),
+        kind: "openai".clone(),
+        base_url: "http://127.0.0.1:7001".clone(),
+        model: "cheap-model".clone(),
+    })
+    upstreams.push(btk.proxy.config.Upstream {
+        name: "alt".clone(),
+        kind: "anthropic".clone(),
+        base_url: "http://127.0.0.1:7002/anthropic".clone(),
+        model: "".clone(),
+    })
+    let routes: Vec<btk.proxy.config.ModelRoute> = Vec.new()
+    routes.push(btk.proxy.config.ModelRoute {
+        model: "expensive-model".clone(),
+        upstream: "cheap".clone(),
+        target_model: "".clone(),
+    })
+    routes.push(btk.proxy.config.ModelRoute {
+        model: "alt-model".clone(),
+        upstream: "alt".clone(),
+        target_model: "".clone(),
+    })
+    let cfg = btk.proxy.config.ProxyConfig {
+        anthropic_upstream: "https://api.anthropic.com".clone(),
+        openai_upstream: "https://api.openai.com".clone(),
+        upstreams: upstreams,
+        routes: routes,
+    }
+    let raw = "{\"model\":\"expensive-model\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}"
+    let res = btk.proxy.route.resolve(raw, "openai", cfg)
+    assert res.routed
+    assert res.base_url == "http://127.0.0.1:7001"
+    assert res.model == "cheap-model"
+    assert res.body == "{\"model\":\"cheap-model\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}"
+    let unknown = btk.proxy.route.resolve(raw, "openai", btk.proxy.config.ProxyConfig {
+        openai_upstream: "https://api.openai.com".clone(),
+    })
+    assert !unknown.routed
+    assert unknown.body == raw
+    assert unknown.base_url == "https://api.openai.com"
+    let mismatch = btk.proxy.route.resolve("{\"model\":\"expensive-model\",\"messages\":[]}", "anthropic", cfg)
+    assert !mismatch.routed
+    let alt = btk.proxy.route.resolve("{\"model\":\"alt-model\",\"messages\":[]}", "anthropic", cfg)
+    assert alt.routed
+    assert alt.base_url == "http://127.0.0.1:7002/anthropic"
+    let malformed = btk.proxy.route.resolve("not json", "openai", cfg)
+    assert !malformed.routed
+    assert malformed.body == "not json"
+}
+
+test "request hook bridge applies the same cache-safe editor and fails open" {
+    let old_text = proxy_repeat(88u8, 5000u64)
+    let new_text = proxy_repeat(89u8, 5000u64)
+    let body = proxy_anthropic_body(old_text, new_text)
+    let payload = "{\"session_id\":\"s-gem\",\"llm_request\":$body}"
+    let cfg = btk.proxy.editor.default_config()
+    let bridged = btk.proxy.bridge.bridge("BeforeModel", "gemini-cli", payload, cfg)
+    assert bridged.edited
+    assert bridged.session == "proxy"
+    assert bridged.response.contains("[btk trimmed tool result:")
+    assert bridged.response.contains("hookSpecificOutput")
+    assert bridged.response.contains("llm_request")
+    assert proxy_json_valid(bridged.response)
+    assert bridged.tokens_after < bridged.tokens_before
+    let generic = "{\"request\":$body}"
+    let routed = btk.proxy.bridge.bridge("model.request", "opencode", generic, cfg)
+    assert routed.edited
+    assert routed.response.contains("\"request\":")
+    assert routed.response.contains("[btk trimmed tool result:")
+    assert proxy_json_valid(routed.response)
+    let neutral = btk.proxy.bridge.bridge("BeforeModel", "gemini-cli", "{bad json", cfg)
+    assert !neutral.edited
+    assert neutral.response == "{}"
+    let after = btk.proxy.bridge.bridge("AfterModel", "gemini-cli", payload, cfg)
+    assert !after.edited
+    let no_request = btk.proxy.bridge.bridge("BeforeModel", "gemini-cli", "{\"session_id\":\"x\"}", cfg)
+    assert !no_request.edited
+}

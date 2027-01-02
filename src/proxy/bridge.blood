@@ -1,0 +1,112 @@
+namespace btk.proxy.bridge
+
+/// Result of bridging one harness request hook into the cache-safe editor.
+pub struct BridgeResult {
+    pub edited: bool,
+    pub response: str,
+    pub session: str,
+    pub tokens_before: u64,
+    pub tokens_after: u64,
+}
+
+fn neutral() -> BridgeResult {
+    BridgeResult {
+        edited: false,
+        response: "{}".clone(),
+        session: "proxy".clone(),
+        tokens_before: 0u64,
+        tokens_after: 0u64,
+    }
+}
+
+fn is_request_event(event: str) -> bool {
+    event == "BeforeModel"
+        || event == "beforeModel"
+        || event == "model.request"
+        || event == "request"
+}
+
+fn span_of_field(raw: str, doc: btk.proxy.json.Doc, root: u32, name: str) -> Option<(u64, u64)> {
+    match btk.proxy.json.field(raw, doc, root, name) {
+        .Some(idx) => {
+            if btk.proxy.json.kind_of(doc, idx) != btk.proxy.json.K_OBJECT {
+                return .None
+            }
+            .Some((btk.proxy.json.span_start(doc, idx), btk.proxy.json.span_end(doc, idx)))
+        },
+        .None => .None,
+    }
+}
+
+/// Extract the raw request object bytes from a hook payload. Gemini's BeforeModel carries
+/// `llm_request`; opencode/Cline plugin shims pass `request` or the request object itself.
+fn request_slice(raw: str, doc: btk.proxy.json.Doc, root: u32, event: str, harness: str) -> Option<str> {
+    let candidates: Vec<str> = if event == "BeforeModel" || harness == "gemini-cli" {
+        let c: Vec<str> = Vec.new()
+        c.push("llm_request".clone())
+        c.push("request".clone())
+        c
+    } else {
+        let c: Vec<str> = Vec.new()
+        c.push("request".clone())
+        c.push("llm_request".clone())
+        c
+    }
+    for name in candidates {
+        match span_of_field(raw, doc, root, name) {
+            .Some((start, end)) => {
+                if start <= end && end <= raw.len() {
+                    return .Some(raw[start..end].clone())
+                }
+            },
+            .None => (),
+        }
+    }
+    if btk.proxy.json.field(raw, doc, root, "messages") is .Some(_) {
+        return .Some(raw.clone())
+    }
+    .None
+}
+
+fn api_for(body: str) -> str {
+    if body.contains("\"cache_control\"") || body.contains("\"tool_result\"") {
+        return "anthropic".clone()
+    }
+    "openai".clone()
+}
+
+/// Run the proxy's cache-safe editor over a native request-hook payload and return the
+/// harness-shaped response. Unsupported events, malformed payloads and unchanged requests
+/// return `{}` so the harness proceeds exactly as before (fail-open).
+pub fn bridge(event: str, harness: str, raw: str, cfg: btk.proxy.editor.EditConfig) -> BridgeResult {
+    if !is_request_event(event) {
+        return neutral()
+    }
+    let doc = match btk.proxy.json.parse(raw) {
+        .Some(d) => d,
+        .None => return neutral(),
+    }
+    if doc.root == btk.proxy.json.NONE {
+        return neutral()
+    }
+    let body = match request_slice(raw, doc, doc.root, event, harness) {
+        .Some(b) => b,
+        .None => return neutral(),
+    }
+    let result = btk.proxy.editor.edit_request(body, api_for(body), cfg)
+    if !result.edited {
+        return neutral()
+    }
+    let response = if event == "BeforeModel" && harness == "gemini-cli" {
+        "{\"hookSpecificOutput\":{\"hookEventName\":\"BeforeModel\",\"llm_request\":${result.output}}}"
+    } else {
+        "{\"request\":${result.output}}"
+    }
+    BridgeResult {
+        edited: true,
+        response: response,
+        session: result.session.clone(),
+        tokens_before: result.tokens_before,
+        tokens_after: result.tokens_after,
+    }
+}

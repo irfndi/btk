@@ -19,13 +19,20 @@ struct Flight {
     pub overflow: bool,
 }
 
+@derive(Eq, Show, Copy)
+struct SessionEntry {
+    pub ts: i64,
+    pub tokens: u64,
+    pub cost_micros: u64,
+}
+
 struct GatewayState {
     pub flights: Map<u64, Flight>,
-    pub sessions: Map<str, u64>,
+    pub sessions: Map<str, Vec<SessionEntry>>,
 }
 
 fn state_new() -> GatewayState {
-    GatewayState { flights: Map.new<u64, Flight>(), sessions: Map.new<str, u64>() }
+    GatewayState { flights: Map.new<u64, Flight>(), sessions: Map.new<str, Vec<SessionEntry>>() }
 }
 
 fn header_pairs(raw: [u8]) -> Vec<(str, str)> {
@@ -136,15 +143,15 @@ fn trim_base(base: str) -> str {
     b[0u64..end].clone()
 }
 
-fn upstream_url(cfg: btk.proxy.config.ProxyConfig, api: str, target: str) -> str {
+fn upstream_url(base: str, target: str) -> str {
     if target.starts_with("http://") || target.starts_with("https://") {
         return target.clone()
     }
-    let base = if api == "anthropic" { trim_base(cfg.anthropic_upstream) } else { trim_base(cfg.openai_upstream) }
+    let trimmed = trim_base(base)
     if target.starts_with("/") {
-        return "$base$target"
+        return "$trimmed$target"
     }
-    "$base/$target"
+    "$trimmed/$target"
 }
 
 fn header_valid(name: str, value: str) -> bool {
@@ -172,17 +179,43 @@ fn build_upstream_request(req: http.Request, pairs: Vec<(str, str)>, url: str, m
     cr
 }
 
-fn session_used(state: std.sync.Mutex<GatewayState>, session: str) -> u64 {
-    std.sync.Mutex.with<GatewayState, u64>(state, |mut st: GatewayState| -> u64 {
-        st.sessions.lookup(session) ?? 0u64
+fn entries_spend(entries: Vec<SessionEntry>, now: i64, window_secs: u64) -> btk.proxy.budget.Spend {
+    let spend = btk.proxy.budget.Spend {}
+    for e in entries {
+        if btk.proxy.budget.in_window(e.ts, now, window_secs) {
+            spend.tokens += e.tokens
+            spend.cost_micros += e.cost_micros
+        }
+    }
+    spend
+}
+
+fn session_spend(state: std.sync.Mutex<GatewayState>, session: str, now: i64, window_secs: u64) -> btk.proxy.budget.Spend {
+    std.sync.Mutex.with<GatewayState, btk.proxy.budget.Spend>(state, |mut st: GatewayState| -> btk.proxy.budget.Spend {
+        if st.sessions.lookup(session) is .Some(entries) {
+            return entries_spend(entries.clone(), now, window_secs)
+        }
+        btk.proxy.budget.Spend {}
     })
 }
 
-fn add_session_tokens(state: std.sync.Mutex<GatewayState>, session: str, delta: u64) {
+fn add_session_spend(state: std.sync.Mutex<GatewayState>, session: str, tokens: u64, cost_micros: u64, now: i64, window_secs: u64) {
     std.sync.Mutex.with<GatewayState, ()>(state, |mut st: GatewayState| {
-        let prev = st.sessions.lookup(session) ?? 0u64
+        let prev: Vec<SessionEntry> = st.sessions.lookup(session) ?? Vec.new()
         st.sessions.remove(session)
-        st.sessions.insert(session.clone(), prev + delta)
+        if window_secs > 0u64 {
+            let keep: Vec<SessionEntry> = Vec.new()
+            for e in prev {
+                if btk.proxy.budget.in_window(e.ts, now, window_secs) {
+                    keep.push(e)
+                }
+            }
+            keep.push(SessionEntry { ts: now, tokens: tokens, cost_micros: cost_micros })
+            st.sessions.insert(session.clone(), keep)
+        } else {
+            prev.push(SessionEntry { ts: now, tokens: tokens, cost_micros: cost_micros })
+            st.sessions.insert(session.clone(), prev)
+        }
     })
 }
 
@@ -225,11 +258,29 @@ fn record_usage(flight: Flight) needs { std.sys.Env, std.sys.Fs, std.sys.Clock }
     }
 }
 
-fn budget_response(api: str) -> http.Response {
-    if api == "anthropic" {
-        http.Response.text(429u16, "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"btk proxy session budget exceeded\"}}")
+fn budget_message(session: str, used: btk.proxy.budget.Spend, cfg: btk.proxy.config.ProxyConfig) -> str {
+    let window_clause = if cfg.budget_window_secs == 0u64 {
+        "window=session".clone()
     } else {
-        http.Response.text(429u16, "{\"error\":{\"message\":\"btk proxy session budget exceeded\",\"type\":\"insufficient_quota\"}}")
+        "window=${cfg.budget_window_secs}s".clone()
+    }
+    let limit_clause = if cfg.budget_cost_micros > 0u64 && (cfg.budget == 0u64) {
+        "cost_limit=${cfg.budget_cost_micros} micros used=${used.cost_micros} micros".clone()
+    } else if cfg.budget_cost_micros > 0u64 {
+        "token_limit=${cfg.budget} used=${used.tokens} tokens, cost_limit=${cfg.budget_cost_micros} micros used=${used.cost_micros} micros".clone()
+    } else {
+        "token_limit=${cfg.budget} used=${used.tokens} tokens".clone()
+    }
+    "btk proxy session budget exceeded: session=$session $limit_clause $window_clause; raise [proxy] budget or start a new session".clone()
+}
+
+fn budget_response(api: str, session: str, used: btk.proxy.budget.Spend, cfg: btk.proxy.config.ProxyConfig) -> http.Response {
+    let message = budget_message(session, used, cfg)
+    let encoded = std.json.encode(message)
+    if api == "anthropic" {
+        http.Response.text(429u16, "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":$encoded}}")
+    } else {
+        http.Response.text(429u16, "{\"error\":{\"message\":$encoded,\"type\":\"insufficient_quota\"}}")
     }
 }
 
@@ -259,21 +310,30 @@ pub layer Gateway(cfg: btk.proxy.config.ProxyConfig): http.Exchange needs { std.
         let original_bytes: Vec<u8> = Vec.with_capacity(body_slice.len())
         original_bytes.push_bytes(body_slice)
         let body_text = std.text.from_utf8_slice(body_slice) catch { _ => "" }
-        let edit_result = btk.proxy.editor.edit_request(body_text, api, cfg.edit)
-        let session = if edit_result.session != "proxy" {
-            edit_result.session.clone()
+        let probe = btk.proxy.editor.edit_request(body_text, api, btk.proxy.editor.EditConfig { enabled: false })
+        let session = if probe.session != "proxy" {
+            probe.session.clone()
         } else if session_header(pairs) is .Some(s) {
             s
         } else {
             "proxy".clone()
         }
         let harness = harness_of(pairs)
-        if cfg.budget > 0u64 {
-            let used = session_used(state, session)
-            if used >= cfg.budget {
-                return http.Outcome.Reply(budget_response(api))
-            }
+        let now = btk.core.clock.now_secs()
+        let spend = session_spend(state, session.clone(), now, cfg.budget_window_secs)
+        let decision = btk.proxy.budget.state(spend, cfg.budget, cfg.budget_cost_micros, cfg.budget_warn_pct)
+        if decision == btk.proxy.budget.BudgetState.Over {
+            let _ = btk.ledger.record(harness.clone(), session.clone(), route.clone(), "proxy.budget.refuse", spend.tokens, spend.tokens)
+            return http.Outcome.Reply(budget_response(api, session.clone(), spend, cfg))
         }
+        let edit_cfg = if decision == btk.proxy.budget.BudgetState.Warn {
+            let _ = btk.ledger.record(harness.clone(), session.clone(), route.clone(), "proxy.budget.warn", spend.tokens, spend.tokens)
+            btk.proxy.budget.squeeze(cfg.edit)
+        } else {
+            cfg.edit
+        }
+        let resolution = btk.proxy.route.resolve(body_text, api, cfg)
+        let edit_result = btk.proxy.editor.edit_request(resolution.body.clone(), api, edit_cfg)
         let edited = edit_result.edited
         for raw in edit_result.recall {
             if (btk.exec.store.save(raw) ?? "").is_empty() {
@@ -283,10 +343,14 @@ pub layer Gateway(cfg: btk.proxy.config.ProxyConfig): http.Exchange needs { std.
         }
         let out_bytes: Vec<u8> = if edited {
             std.bytes.of_str(edit_result.output)
+        } else if resolution.routed {
+            std.bytes.of_str(resolution.body)
         } else {
-            move original_bytes
+            let copy: Vec<u8> = Vec::with_capacity(original_bytes.len())
+            copy.push_bytes(original_bytes.view_of())
+            copy
         }
-        let url = upstream_url(cfg, api, route)
+        let url = upstream_url(resolution.base_url, route)
         let upstream = build_upstream_request(req, pairs, url, move out_bytes)
         let entry = Flight {
             session: session.clone(),
@@ -351,7 +415,9 @@ pub layer Gateway(cfg: btk.proxy.config.ProxyConfig): http.Exchange needs { std.
             if u.found {
                 let total_in = if f_api == "anthropic" { u.input + u.cache_creation + u.cache_read } else { u.input }
                 let spent = total_in + u.output
-                add_session_tokens(state, sess, spent)
+                let cost = btk.proxy.budget.cost_micros(total_in, cfg.input_price_micros_per_mtok)
+                    + btk.proxy.budget.cost_micros(u.output, cfg.output_price_micros_per_mtok)
+                add_session_spend(state, sess, spent, cost, btk.core.clock.now_secs(), cfg.budget_window_secs)
             }
         }
         if done { http.PullStep.Done } else { http.PullStep.More }
@@ -365,7 +431,60 @@ pub layer Gateway(cfg: btk.proxy.config.ProxyConfig): http.Exchange needs { std.
 }
 
 
-fn usage_text(events: Vec<btk.ledger.Event>) -> str {
+struct BudgetRow {
+    pub session: str,
+    pub tokens: u64,
+    pub cost_micros: u64,
+}
+
+fn state_label(state: btk.proxy.budget.BudgetState) -> str {
+    match state {
+        btk.proxy.budget.BudgetState.Ok => "ok".clone(),
+        btk.proxy.budget.BudgetState.Warn => "warn-squeeze".clone(),
+        btk.proxy.budget.BudgetState.Over => "over-refuse".clone(),
+    }
+}
+
+fn budget_header(cfg: btk.proxy.config.ProxyConfig) -> str {
+    let token_limit = if cfg.budget > 0u64 { "${cfg.budget}".clone() } else { "unlimited".clone() }
+    let cost_limit = if cfg.budget_cost_micros > 0u64 { "${cfg.budget_cost_micros}".clone() } else { "unlimited".clone() }
+    let window = if cfg.budget_window_secs == 0u64 { "session".clone() } else { "${cfg.budget_window_secs}s".clone() }
+    "budget token_limit=$token_limit cost_limit=$cost_limit window=$window warn_pct=${cfg.budget_warn_pct}".clone()
+}
+
+fn budget_rows(events: Vec<btk.ledger.Event>, cfg: btk.proxy.config.ProxyConfig, now: i64) -> Vec<BudgetRow> {
+    let rows: Vec<BudgetRow> = Vec.new()
+    for e in events {
+        if e.kind != "proxy.usage.input" && e.kind != "proxy.output" {
+            continue
+        }
+        if !btk.proxy.budget.in_window(e.ts, now, cfg.budget_window_secs) {
+            continue
+        }
+        let idx = 0u64
+        let found = false
+        while idx < rows.len() {
+            if rows[idx].session == e.session_id {
+                found = true
+                break
+            }
+            idx += 1u64
+        }
+        if !found {
+            rows.push(BudgetRow { session: e.session_id.clone(), tokens: 0u64, cost_micros: 0u64 })
+            idx = rows.len() - 1u64
+        }
+        rows[idx].tokens += e.tokens_before
+        if e.kind == "proxy.usage.input" {
+            rows[idx].cost_micros += btk.proxy.budget.cost_micros(e.tokens_before, cfg.input_price_micros_per_mtok)
+        } else {
+            rows[idx].cost_micros += btk.proxy.budget.cost_micros(e.tokens_before, cfg.output_price_micros_per_mtok)
+        }
+    }
+    rows
+}
+
+fn usage_text(events: Vec<btk.ledger.Event>, cfg: btk.proxy.config.ProxyConfig, now: i64) -> str {
     let sessions: Vec<Stat> = Vec.new()
     for e in events {
         if !e.kind.starts_with("proxy.") {
@@ -403,14 +522,25 @@ fn usage_text(events: Vec<btk.ledger.Event>) -> str {
             sessions[idx].edit_saved += e.saved
         }
     }
-    if sessions.len() == 0u64 {
-        return "proxy status\nno proxy events recorded\n"
-    }
     let lines: Vec<str> = Vec.new()
     lines.push("proxy status (from ledger)".clone())
-    lines.push("session  requests  prompt_tokens  cache_hits  output_tokens  edit_saved  edits".clone())
-    for s in sessions {
-        lines.push("${s.session}  ${s.requests}  ${s.prompt_tokens}  ${s.cache_hits}  ${s.output_tokens}  ${s.edit_saved}  ${s.edits}")
+    if sessions.len() == 0u64 {
+        lines.push("no proxy events recorded".clone())
+    } else {
+        lines.push("session  requests  prompt_tokens  cache_hits  output_tokens  edit_saved  edits".clone())
+        for s in sessions {
+            lines.push("${s.session}  ${s.requests}  ${s.prompt_tokens}  ${s.cache_hits}  ${s.output_tokens}  ${s.edit_saved}  ${s.edits}")
+        }
+    }
+    lines.push(budget_header(cfg))
+    for row in budget_rows(events, cfg, now) {
+        let state = btk.proxy.budget.state(
+            btk.proxy.budget.Spend { tokens: row.tokens, cost_micros: row.cost_micros },
+            cfg.budget,
+            cfg.budget_cost_micros,
+            cfg.budget_warn_pct,
+        )
+        lines.push("budget ${row.session} used_tokens=${row.tokens} used_cost_micros=${row.cost_micros} state=${state_label(state)}")
     }
     let joined = std.text.join(lines, "\n")
     "$joined\n"
@@ -427,9 +557,9 @@ struct Stat {
 }
 
 
-fn status_reply() -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+fn status_reply(cfg: btk.proxy.config.ProxyConfig) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let events = btk.ledger.query(0i64, 4_000_000_000i64, Option.None)
-    btk.cli.Reply { text: usage_text(events), code: 0u8 }
+    btk.cli.Reply { text: usage_text(events, cfg, btk.core.clock.now_secs()), code: 0u8 }
 }
 
 fn usage_lines() -> str {
@@ -439,6 +569,10 @@ usage: btk proxy [--port <p>] [--upstream anthropic=<url>] [--upstream openai=<u
 
 Starts a loopback-only gateway for Anthropic Messages and OpenAI Chat Completions.
 Config lives in [proxy] of the shared config.toml; [proxy.profiles.<name>] overrides it.
+Endpoints: port, anthropic_upstream, openai_upstream, [proxy.upstreams.<name>] (kind, base_url,
+model), [proxy.routes.<requested-model>] = "<upstream>" or { upstream, model }.
+Budget: budget (tokens), budget_window_secs (0 = whole session), budget_warn_pct,
+budget_cost_micros, input_price_micros_per_mtok, output_price_micros_per_mtok.
 Edit rules: enabled, prune, dedupe, cap, window_messages, max_tool_result_bytes,
 trim_head_bytes, trim_tail_bytes, openai_implicit_safe.
 """
@@ -516,10 +650,10 @@ pub fn run(args: [str]) -> btk.cli.Reply needs { std.sys.Env, std.sys.Fs, std.sy
         }
         return btk.cli.Reply { text: "btk proxy: unknown flag '$a'\n", code: 2u8 }
     }
-    if status_only {
-        return status_reply()
-    }
     let cfg = btk.proxy.config.load(paths.config_file, profile)
+    if status_only {
+        return status_reply(cfg)
+    }
     if port_override is .Some(p) {
         cfg.port = p.to_u16()
     }

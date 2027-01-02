@@ -12,6 +12,7 @@ class H(BaseHTTPRequestHandler):
         tid=self.headers.get('x-test-id','none')
         open(os.path.join(DIR,'req_'+tid+'.bin'),'wb').write(body)
         open(os.path.join(DIR,'hdr_'+tid+'.txt'),'w').write(str(self.headers))
+        open(os.path.join(DIR,'path_'+tid+'.txt'),'w').write(self.path)
         mode=self.headers.get('x-stub-mode','json')
         if mode=='sse-anthropic':
             events=[
@@ -35,7 +36,7 @@ class H(BaseHTTPRequestHandler):
                 self.wfile.write(('%x\\r\\n'%len(ev)).encode()+ev+b'\\r\\n'); self.wfile.flush(); time.sleep(0.2)
             self.wfile.write(b'0\\r\\n\\r\\n'); self.wfile.flush()
         else:
-            if self.path.startswith('/v1/messages'):
+            if '/v1/messages' in self.path:
                 resp=b'{"id":"msg_fixed","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":100,"output_tokens":20,"cache_creation_input_tokens":50,"cache_read_input_tokens":300}}'
             else:
                 resp=b'{"id":"chat_fixed","choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":80,"completion_tokens":10,"prompt_tokens_details":{"cached_tokens":60}}}'
@@ -245,6 +246,160 @@ test "proxy e2e replays recorded tool logs and measures prompt-cache impact" {
         let (code, out, err) = proxy_e2e_run_shell("timeout 40 python3 tests/proxy_cache_replay.py $bin $dir")
         dbg(out)
         if code != 0u8 { dbg(err) }
+        assert code == 0u8
+    }
+}
+
+const PROXY_GAPS_DRIVER: str = """
+import sys, os, json, time, http.client, socket, subprocess
+BIN, HOME, DIR = sys.argv[1], sys.argv[2], sys.argv[3]
+def free_port():
+    s=socket.socket(); s.bind(('127.0.0.1',0)); p=s.getsockname()[1]; s.close(); return p
+stub_port=free_port(); proxy_port=free_port()
+stub_proc=subprocess.Popen([sys.executable, os.path.join(DIR,'stub.py'), str(stub_port), DIR], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+os.makedirs(HOME, exist_ok=True)
+cfg = (
+    '[proxy]\\n'
+    'port = %d\\n'
+    'anthropic_upstream = "http://127.0.0.1:%d"\\n'
+    'openai_upstream = "http://127.0.0.1:%d"\\n'
+    'budget = 600\\n'
+    'budget_window_secs = 3600\\n'
+    'budget_warn_pct = 50\\n'
+    'budget_cost_micros = 0\\n'
+    'input_price_micros_per_mtok = 1000000\\n'
+    'output_price_micros_per_mtok = 2000000\\n'
+    'window_messages = 20\\n'
+    'max_tool_result_bytes = 100000\\n'
+    'trim_head_bytes = 5000\\n'
+    'trim_tail_bytes = 5000\\n'
+    '[proxy.upstreams.cheap]\\n'
+    'kind = "openai"\\n'
+    'base_url = "http://127.0.0.1:%d"\\n'
+    'model = "cheap-model"\\n'
+    '[proxy.upstreams.alt]\\n'
+    'kind = "anthropic"\\n'
+    'base_url = "http://127.0.0.1:%d/alt"\\n'
+    '[proxy.routes]\\n'
+    '"expensive-model" = "cheap"\\n'
+    '"alt-model" = "alt"\\n'
+) % (proxy_port, stub_port, stub_port, stub_port, stub_port)
+open(os.path.join(HOME,'config.toml'),'w').write(cfg)
+env=dict(os.environ); env['BTK_HOME']=HOME
+log_path=os.path.join(DIR,'proxy.log')
+logf=open(log_path,'wb')
+proxy_proc=subprocess.Popen([BIN,'proxy'], env=env, stdout=logf, stderr=subprocess.STDOUT)
+def wait_port(port):
+    for _ in range(160):
+        try:
+            s=socket.create_connection(('127.0.0.1',port),0.1); s.close(); return
+        except OSError:
+            time.sleep(0.05)
+    raise SystemExit('listener not up')
+def request(method, path, body, headers=None, timeout=8):
+    c=http.client.HTTPConnection('127.0.0.1',proxy_port,timeout=timeout)
+    h={'Content-Type':'application/json'}
+    if headers: h.update(headers)
+    c.request(method, path, body=body, headers=h)
+    r=c.getresponse(); data=r.read(); st=r.status; c.close()
+    return st, data
+def edit_body(session, old, new):
+    return json.dumps({"model":"m","messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"old","content":old},{"type":"text","text":"cached","cache_control":{"type":"ephemeral"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"new","content":new}]}],"metadata":{"user_id":session}},separators=(',',':')).encode()
+try:
+    wait_port(stub_port)
+    wait_port(proxy_port)
+    old='X'*5000; new='Y'*5000
+    # First request in the session stays under the warn band so no squeeze is applied.
+    st,resp=request('POST','/v1/messages',edit_body('sess-budget', old, new),{'x-test-id':'budget-1'})
+    assert st==200, (st, resp)
+    first=json.loads(open(os.path.join(DIR,'req_budget-1.bin'),'rb').read())
+    assert first['messages'][1]['content'][0]['content']==new
+    # Second request lands in the warn band: pruning is tightened on the same cache-safe path.
+    st,resp=request('POST','/v1/messages',edit_body('sess-budget', old, new),{'x-test-id':'budget-2'})
+    assert st==200, (st, resp)
+    second=json.loads(open(os.path.join(DIR,'req_budget-2.bin'),'rb').read())
+    assert second['messages'][0]['content'][0]['content']==old
+    c=second['messages'][1]['content'][0]['content']
+    assert '[btk trimmed tool result:' in c and len(c)<len(new), c[:80]
+    # Third request is over the hard limit and gets a clear 429 error.
+    st,resp=request('POST','/v1/messages',edit_body('sess-budget', old, new),{'x-test-id':'budget-3'})
+    assert st==429, (st, resp)
+    err=json.loads(resp)
+    msg=err['error']['message']
+    assert 'btk proxy session budget exceeded' in msg, msg
+    assert 'token_limit=600' in msg, msg
+    assert 'used=940 tokens' in msg, msg
+    assert 'window=3600s' in msg, msg
+    assert 'sess-budget' in msg, msg
+    # Status shows the configurable budget, window and per-session state line.
+    status=subprocess.check_output([BIN,'proxy','--status'], env=env, timeout=5).decode()
+    assert 'budget token_limit=600 cost_limit=unlimited window=3600s warn_pct=50' in status, status
+    assert 'budget sess-budget used_tokens=940 used_cost_micros=980 state=over-refuse' in status, status
+    # Model route rewrites the model name and selects the configured upstream.
+    routed=json.dumps({"model":"expensive-model","messages":[{"role":"user","content":"hi"}],"user":"sess-route"},separators=(',',':')).encode()
+    st,resp=request('POST','/v1/chat/completions',routed,{'x-test-id':'route-model'})
+    assert st==200, (st, resp)
+    got=json.loads(open(os.path.join(DIR,'req_route-model.bin'),'rb').read())
+    assert got['model']=='cheap-model', got
+    assert got['messages']==[{"role":"user","content":"hi"}], got
+    alt=json.dumps({"model":"alt-model","max_tokens":1,"messages":[{"role":"user","content":"hi"}],"metadata":{"user_id":"sess-alt"}},separators=(',',':')).encode()
+    st,resp=request('POST','/v1/messages',alt,{'x-test-id':'alt-route'})
+    assert st==200, (st, resp)
+    path=open(os.path.join(DIR,'path_alt-route.txt')).read()
+    assert path=='/alt/v1/messages', path
+    # Native Gemini BeforeModel hook takes the same cache-safe editor path.
+    hook_home=os.path.join(DIR,'hook-home'); os.makedirs(hook_home, exist_ok=True)
+    env_hook=dict(os.environ); env_hook['BTK_HOME']=hook_home
+    payload=json.dumps({"session_id":"s-hook","llm_request":json.loads(edit_body('s-hook', old, new))},separators=(',',':')).encode()
+    hook_out=subprocess.check_output([BIN,'hook','BeforeModel','--harness','gemini-cli'], input=payload, env=env_hook, timeout=5).decode()
+    hooked=json.loads(hook_out)
+    assert 'hookSpecificOutput' in hooked, hook_out[:200]
+    req=hooked['hookSpecificOutput']['llm_request']
+    assert req['messages'][0]['content'][0]['content']==old
+    hc=req['messages'][1]['content'][0]['content']
+    assert '[btk trimmed tool result:' in hc and len(hc)<len(new), hc[:80]
+    bad=subprocess.check_output([BIN,'hook','BeforeModel','--harness','gemini-cli'], input=b'{bad', env=env_hook, timeout=5).decode()
+    assert bad.strip()=='{}', bad
+    hook_gain=json.loads(subprocess.check_output([BIN,'gain','--json'], env=env_hook, timeout=5).decode())
+    assert hook_gain['events']>=1, hook_gain
+    gain=json.loads(subprocess.check_output([BIN,'gain','--json'], env=env, timeout=5).decode())
+    assert gain['events']>=6, gain
+    print('gaps driver ok')
+finally:
+    for p in (proxy_proc, stub_proc):
+        try:
+            p.terminate(); p.wait(timeout=3)
+        except Exception:
+            try: p.kill()
+            except Exception: pass
+    logf.close()
+"""
+
+test "proxy e2e enforces session budget policy, routes models, reads endpoint config and bridges request hooks" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-proxy-gaps")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let home = tmp.join("home")?
+        std.sys.Fs.make_dir_all(home) catch { _ => () }
+        let stub_path = std.path.join(dir, "stub.py")
+        let driver_path = std.path.join(dir, "driver.py")
+        std.sys.write_text(stub_path, PROXY_E2E_STUB.clone()) catch { _ => () }
+        std.sys.write_text(driver_path, PROXY_GAPS_DRIVER.clone()) catch { _ => () }
+        let bin = match proxy_e2e_bin(dir) {
+            .Ok(b) => b,
+            .Err(msg) => {
+                dbg(msg)
+                assert false
+                return
+            },
+        }
+        let script = "timeout 40 python3 $driver_path $bin $home $dir"
+        let (code, out, err) = proxy_e2e_run_shell(script)
+        dbg(out)
+        if code != 0u8 {
+            dbg(err)
+        }
         assert code == 0u8
     }
 }

@@ -407,10 +407,10 @@ Legend: ● full · ◐ partial · ○ rules-only · ? unknown/unverified · —
 | `proxy.tool_result_prune` | proxy | Oversized tool results are replaced by a preview + marker with an in-request retrieve tool (CCR-style). | integration, e2e, tla | implemented | 22 |
 | `proxy.history_compact` | proxy | Deterministic history dedupe/compaction at a cache-safe boundary, preserving the prefix. | integration, e2e, lean | implemented | 22 |
 | `proxy.cache_accounting` | proxy | Every request records provider cache read/write/uncached token usage. | integration, e2e | implemented | 22 |
-| `proxy.session_budget` | proxy | Per-session token/cost budgets with warn and stop thresholds. | e2e | in-progress | 22 |
-| `proxy.model_route` | proxy | Eligible auxiliary or large-read requests route to a cheaper model while keeping the cache warm and sticky. | e2e, tla | planned | 22 |
-| `proxy.endpoint_config` | proxy | `btk init` writes the proxy base URL and token into the detected harness's config or env. | integration, e2e | planned | 31 |
-| `proxy.request_hook_bridge` | proxy | Apply the same cache-safe edits through native request hooks where a harness exposes them. | integration, e2e | planned | 5 |
+| `proxy.session_budget` | proxy | Per-session token/cost budgets with warn and stop thresholds. | integration, e2e | implemented | 22 |
+| `proxy.model_route` | proxy | Eligible auxiliary or large-read requests route to a cheaper model while keeping the cache warm and sticky. | integration, e2e | implemented | 22 |
+| `proxy.endpoint_config` | proxy | Upstream endpoints (Anthropic, OpenAI, any OpenAI-compatible base URL), port and profiles are configurable from the TOML config with sane defaults. | integration, e2e | implemented | 31 |
+| `proxy.request_hook_bridge` | proxy | Apply the same cache-safe edits through native request hooks where a harness exposes them. | integration, e2e | implemented | 5 |
 | `memory.store` | memory | One local schema for observations, decisions, facts and the session ledger. | integration, tla | implemented | 20 |
 | `memory.ingest.transcripts` | memory | Parse harness session transcripts (JSONL/SQLite/JSON) into normalized memory records. | integration, e2e | implemented | 23 |
 | `memory.inject.session_start` | memory | Inject a budgeted memory slice at session start or prompt submit through the harness's context hook or instruction file. | integration, e2e | implemented | 17 |
