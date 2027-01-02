@@ -390,8 +390,8 @@ fn edit_doc(body: str, api: str, cfg: EditConfig, doc: btk.proxy.json.Doc) -> Ed
     let last_end = 0u64
     for unit in units {
         let duplicate = seen.contains(unit.text)
+        seen.push(unit.text.clone())
         if unit.content_start < boundary {
-            seen.push(unit.text.clone())
             continue
         }
         if unit.content_start < last_end {
@@ -421,8 +421,6 @@ fn edit_doc(body: str, api: str, cfg: EditConfig, doc: btk.proxy.json.Doc) -> Ed
             let encoded = std.json.encode(new_text)
             repls.push(Repl { start: unit.content_start, end: unit.content_end, text: encoded, recall: raw })
             last_end = unit.content_end
-        } else {
-            seen.push(unit.text.clone())
         }
     }
     let added = if api == "anthropic" && cfg.cache_breakpoints && cfg.max_cache_breakpoints > 0u64 {

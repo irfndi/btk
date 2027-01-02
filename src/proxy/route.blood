@@ -1,0 +1,106 @@
+namespace btk.proxy.route
+
+/// The outcome of routing one request body. `routed` is false whenever the table has no
+/// usable row for this model or the provider kind does not match the request API, in which
+/// case every field is the fail-open default.
+pub struct Resolution {
+    pub body: str,
+    pub base_url: str,
+    pub kind: str,
+    pub routed: bool,
+    pub model: str,
+}
+
+fn default_kind(api: str) -> str {
+    if api == "anthropic" { "anthropic".clone() } else { "openai".clone() }
+}
+
+fn default_base(cfg: btk.proxy.config.ProxyConfig, api: str) -> str {
+    if api == "anthropic" {
+        cfg.anthropic_upstream.clone()
+    } else {
+        cfg.openai_upstream.clone()
+    }
+}
+
+fn compatible(api: str, kind: str) -> bool {
+    if api == "anthropic" {
+        return kind == "anthropic"
+    }
+    kind != "anthropic"
+}
+
+fn rewrite_model(body: str, doc: btk.proxy.json.Doc, root: u32, target: str) -> Option<str> {
+    let Some(node) = btk.proxy.json.field(body, doc, root, "model") else { return .None }
+    if btk.proxy.json.kind_of(doc, node) != btk.proxy.json.K_STRING {
+        return .None
+    }
+    let start = btk.proxy.json.span_start(doc, node)
+    let end = btk.proxy.json.span_end(doc, node)
+    if start > end || end > body.len() {
+        return .None
+    }
+    let encoded = std.json.encode(target)
+    let head = body[0u64..start]
+    let tail = body[end..body.len()]
+    let out = "$head$encoded$tail"
+    if btk.proxy.json.parse(out) is .None {
+        return .None
+    }
+    .Some(out)
+}
+
+/// Resolve the model routing table for one request. Any parse, lookup or splice failure
+/// returns the original body and the default upstream for the API (fail-open).
+pub fn resolve(body: str, api: str, cfg: btk.proxy.config.ProxyConfig) -> Resolution {
+    let original = Resolution {
+        body: body.clone(),
+        base_url: default_base(cfg, api),
+        kind: default_kind(api),
+        routed: false,
+        model: "".clone(),
+    }
+    let doc = match btk.proxy.json.parse(body) {
+        .Some(d) => d,
+        .None => return original,
+    }
+    if doc.root == btk.proxy.json.NONE {
+        return original
+    }
+    let requested = match btk.proxy.json.field_str(body, doc, doc.root, "model") {
+        .Some(m) => m,
+        .None => return original,
+    }
+    let route = match btk.proxy.config.find_route(cfg, requested.clone()) {
+        .Some(r) => r,
+        .None => return original,
+    }
+    let upstream = match btk.proxy.config.find_upstream(cfg, route.upstream.clone()) {
+        .Some(u) => u,
+        .None => return original,
+    }
+    if !compatible(api, upstream.kind) {
+        return original
+    }
+    let target = requested.clone()
+    if route.target_model.len() > 0u64 {
+        target = route.target_model.clone()
+    } else if upstream.model.len() > 0u64 {
+        target = upstream.model.clone()
+    }
+    let routed_body = if target != requested {
+        match rewrite_model(body, doc, doc.root, target.clone()) {
+            .Some(out) => out,
+            .None => return original,
+        }
+    } else {
+        body.clone()
+    }
+    Resolution {
+        body: routed_body,
+        base_url: upstream.base_url.clone(),
+        kind: upstream.kind.clone(),
+        routed: true,
+        model: target,
+    }
+}
