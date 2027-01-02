@@ -2,6 +2,8 @@ import BTK.Accounting
 import BTK.Shaping
 import BTK.Cache
 import BTK.Memory
+import BTK.Adapters
+import BTK.Report
 
 /-!
 BTK formal-verification library. Each module models one invariant that the Blood implementation

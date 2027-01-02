@@ -12,3 +12,11 @@ import BTK
 #print axioms BTK.merge_comm
 #print axioms BTK.merge_idem
 #print axioms BTK.merge_assoc
+#print axioms BTK.Adapters.init_preserves_user
+#print axioms BTK.Adapters.init_idempotent
+#print axioms BTK.Adapters.uninstall_preserves_user
+#print axioms BTK.Adapters.uninstall_idempotent
+#print axioms BTK.Adapters.uninstall_init_clean
+#print axioms BTK.Report.rate_cap_preserved
+#print axioms BTK.Report.at_most_once
+#print axioms BTK.Report.redact_idempotent
