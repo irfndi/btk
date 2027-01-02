@@ -128,7 +128,8 @@ test "Anthropic breakpoint injection preserves the original prefix and honors th
     }
     let prior = if existing { 1u64 } else { 0u64 }
     let slots = if max_count > prior { max_count - prior } else { 0u64 }
-    let expected = if slots < 3u64 { slots } else { 3u64 }
+    let eligible = if existing { 2u64 } else { 3u64 }
+    let expected = if slots < eligible { slots } else { eligible }
     assert result.breakpoints_added == expected
     assert btk.proxy.json.count_marked(result.output, doc, doc.root, "cache_control") == prior + expected
     assert result.edited == (expected > 0u64)
@@ -140,6 +141,13 @@ test "Anthropic adds no cache breakpoint to a deferred tool" {
     assert result.breakpoints_added == 1u64
     assert result.output.contains("\"defer_loading\":true}")
     assert result.output.contains("\"text\":\"instructions\",\"cache_control\"")
+}
+
+test "Anthropic leaves tool breakpoints alone when a system block specifies a longer TTL" {
+    let body = "{\"system\":[{\"type\":\"text\",\"text\":\"instructions\",\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"1h\"}}],\"tools\":[{\"name\":\"search\"}]}"
+    let result = btk.proxy.editor.edit_request(body, "anthropic", btk.proxy.editor.default_config())
+    assert result.breakpoints_added == 0u64
+    assert result.output == body
 }
 
 test "Anthropic skips breakpoint candidates before the boundary or overlapping edits" {

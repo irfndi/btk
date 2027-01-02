@@ -309,9 +309,11 @@ fn add_breakpoints(body: str, doc: btk.proxy.json.Doc, root: u32, boundary: u64,
     let existing = btk.proxy.json.count_marked(body, doc, root, "cache_control")
     let added = 0u64
     if existing >= max_count { return added }
-    let tool = last_field_item(body, doc, root, "tools")
-    if !deferred_tool(body, doc, tool) && try_breakpoint(body, doc, tool, boundary, mut repls) {
-        added += 1u64
+    if existing == 0u64 {
+        let tool = last_field_item(body, doc, root, "tools")
+        if !deferred_tool(body, doc, tool) && try_breakpoint(body, doc, tool, boundary, mut repls) {
+            added += 1u64
+        }
     }
     if added < max_count - existing {
         if try_breakpoint(body, doc, last_field_item(body, doc, root, "system"), boundary, mut repls) {
