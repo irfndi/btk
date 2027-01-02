@@ -1,0 +1,38 @@
+   Compiling btk v0.0.1 (/workspace/btk)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.51s
+     Running unittests src/lib.rs
+
+test core::case_00 ... ok
+test core::case_01 ... ok
+test core::case_02 ... ok
+test core::case_03 ... ok
+test core::case_04 ... ok
+test core::case_05 ... ok
+test core::case_06 ... ok
+test core::case_07 ... ok
+test core::case_08 ... ok
+test core::case_09 ... ok
+test core::case_10 ... ok
+test core::case_11 ... ok
+test core::case_12 ... ok
+test core::case_13 ... ok
+test core::case_14 ... ok
+test core::case_15 ... ok
+test core::case_16 ... ok
+test core::case_17 ... ok
+test core::case_18 ... ok
+test core::case_19 ... ok
+test core::case_20 ... ok
+test core::case_21 ... ok
+test core::case_22 ... ok
+test core::case_23 ... ok
+test core::conservation ... FAILED
+
+failures:
+
+---- core::conservation stdout ----
+thread 'core::conservation' panicked at src/core.rs:42:9:
+assertion `left == right` failed
+  left: 10
+ right: 9
+test result: FAILED. 24 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s

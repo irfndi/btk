@@ -1,0 +1,180 @@
+namespace btk.tests
+
+struct ReplayHook {
+    fixture: str,
+    event: str,
+    harness: str,
+    expect: str,
+    signal: str,
+}
+
+fn replay_run_shell(script: str) -> (u8, str, str) needs { std.sys.Process, std.sys.Env } {
+    let output = std.sys.Process.run_status(std.sys.shell_command(script)) catch {
+        _ => return (255u8, "".clone(), "spawn failed".clone())
+    }
+    let code = match output.status {
+        std.sys.Exit.Code { code } => code,
+        _ => 254u8,
+    }
+    (code, output.stdout.clone(), output.stderr.clone())
+}
+
+fn replay_bin(tmp_path: str) -> Result<str, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match std.sys.Env.var("BTK_TEST_BIN") {
+        .Some(p) => return .Ok(p),
+        .None => (),
+    }
+    let local = "./btk"
+    let present = std.sys.Fs.exists(local) catch { _ => false }
+    if present {
+        return .Ok(local.clone())
+    }
+    let built = std.path.join(tmp_path, "btk-replay-test-bin")
+    let output = std.sys.Process.run_status(std.sys.shell_command("blood build -o $built")) catch {
+        _ => return .Err("blood build could not run".clone())
+    }
+    let ok = match output.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        _ => false,
+    }
+    if ok {
+        .Ok(built)
+    } else {
+        .Err("blood build failed".clone())
+    }
+}
+
+fn replay_is_json(text: str) -> bool {
+    let parsed = std.json.Value.parse(text) catch { _ => std.json.Value.Null }
+    std.json.Value.is_object(parsed)
+}
+
+/// e2e: replay the recorded harness hook payloads under tests/fixtures/replay through `btk hook`.
+/// Each payload is realistic for its harness; every hook must shape the tool output into that
+/// harness's documented field, stay valid JSON, and record the saving in the ledger.
+test "replay corpora flow through btk hook for the primary harnesses" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-replay-hook")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let bh = tmp.join("btkhome")?
+        let bin = match replay_bin(tmp.path()) {
+            .Ok(b) => b,
+            .Err(_) => {
+                assert false
+                return
+            },
+        }
+        let (sc, _, _) = replay_run_shell("mkdir -p $bh && printf '[exec]\\nmax_output_bytes = 500\\n' > $bh/config.toml")
+        assert sc == 0u8
+
+        let cases = [
+            ReplayHook {
+                fixture: "tests/fixtures/replay/claude_post_tool_use.json".clone(),
+                event: "PostToolUse".clone(),
+                harness: "claude-code".clone(),
+                expect: "updatedToolOutput".clone(),
+                signal: "FAILED".clone(),
+            },
+            ReplayHook {
+                fixture: "tests/fixtures/replay/codex_post_tool_use.json".clone(),
+                event: "PostToolUse".clone(),
+                harness: "codex".clone(),
+                expect: "\"reason\"".clone(),
+                signal: "FAILED".clone(),
+            },
+            ReplayHook {
+                fixture: "tests/fixtures/replay/gemini_after_tool.json".clone(),
+                event: "AfterTool".clone(),
+                harness: "gemini-cli".clone(),
+                expect: "\"decision\":\"deny\"".clone(),
+                signal: "modified:".clone(),
+            },
+            ReplayHook {
+                fixture: "tests/fixtures/replay/opencode_execute_after.json".clone(),
+                event: "execute.after".clone(),
+                harness: "opencode".clone(),
+                expect: "\"result\"".clone(),
+                signal: "FAILED".clone(),
+            },
+            ReplayHook {
+                fixture: "tests/fixtures/replay/copilot_post_tool_use.json".clone(),
+                event: "postToolUse".clone(),
+                harness: "copilot-cli".clone(),
+                expect: "modifiedResult".clone(),
+                signal: "FAILED".clone(),
+            },
+        ].to_vec()
+
+        for c in cases {
+            let script = "BTK_HOME=$bh $bin hook ${c.event} --harness ${c.harness} < ${c.fixture}"
+            let (code, out, err) = replay_run_shell(script)
+            if code != 0u8 || !err.trim().is_empty() {
+                dbg(c.fixture.clone())
+                dbg(out.clone())
+                dbg(err.clone())
+            }
+            assert code == 0u8
+            assert err.trim().is_empty()
+            assert replay_is_json(out.clone())
+            assert out.contains(c.expect.clone())
+            assert out.contains(c.signal.clone())
+            assert !out.contains("test_case_00 PASSED")
+            assert !out.contains("Your branch is up to date")
+            assert out.len() < 2000u64
+        }
+
+        let (gc, gout, _) = replay_run_shell("BTK_HOME=$bh $bin gain --json")
+        assert gc == 0u8
+        assert gout.contains("\"events\":5")
+    }
+}
+
+/// e2e: replay the recorded command outputs through `btk exec`, prove the cut answer keeps the
+/// signal under budget, and that the recall pointer restores the full original.
+test "replay corpora flow through btk exec and recall the original" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("btk-replay-exec")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let bh = tmp.join("btkhome")?
+        let bin = match replay_bin(tmp.path()) {
+            .Ok(b) => b,
+            .Err(_) => {
+                assert false
+                return
+            },
+        }
+        let (sc, _, _) = replay_run_shell("mkdir -p $bh")
+        assert sc == 0u8
+        let full = std.sys.Fs.read_text("tests/fixtures/replay/exec_pytest.txt") catch { _ => "".clone() }
+        assert full.len() > 800u64
+
+        let (code, out, err) = replay_run_shell("BTK_HOME=$bh $bin exec --budget 700 -- cat tests/fixtures/replay/exec_pytest.txt")
+        if code != 0u8 {
+            dbg(err.clone())
+        }
+        assert code == 0u8
+        assert err.trim().is_empty()
+        assert out.contains("FAILED")
+        assert out.contains("--recall ")
+        assert out.len() <= 700u64
+
+        let at = out.find("--recall ") ?? 0u64
+        let rest = out[at + 9u64..]
+        let lines = rest.lines()
+        let id = if lines.len() > 0u64 { lines[0u64].trim().clone() } else { "".clone() }
+        assert !id.is_empty()
+        let (rc, rout, _) = replay_run_shell("BTK_HOME=$bh $bin exec --recall $id")
+        assert rc == 0u8
+        assert rout == full
+
+        let (cc, cout, _) = replay_run_shell("BTK_HOME=$bh $bin exec --budget 700 -- cat tests/fixtures/replay/exec_cargo_test.txt")
+        assert cc == 0u8
+        assert cout.contains("FAILED")
+        assert cout.contains("--recall ")
+        assert cout.len() <= 700u64
+
+        let (gc, gout, _) = replay_run_shell("BTK_HOME=$bh $bin gain --json")
+        assert gc == 0u8
+        assert gout.contains("exec")
+    }
+}

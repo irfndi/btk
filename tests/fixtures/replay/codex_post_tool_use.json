@@ -1,0 +1,10 @@
+{
+  "session_id": "codex-sess-7",
+  "cwd": "/workspace/btk",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "shell",
+  "tool_input": {
+    "command": "cargo test"
+  },
+  "tool_response": "   Compiling btk v0.0.1 (/workspace/btk)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.51s\n     Running unittests src/lib.rs\n\ntest core::case_00 ... ok\ntest core::case_01 ... ok\ntest core::case_02 ... ok\ntest core::case_03 ... ok\ntest core::case_04 ... ok\ntest core::case_05 ... ok\ntest core::case_06 ... ok\ntest core::case_07 ... ok\ntest core::case_08 ... ok\ntest core::case_09 ... ok\ntest core::case_10 ... ok\ntest core::case_11 ... ok\ntest core::case_12 ... ok\ntest core::case_13 ... ok\ntest core::case_14 ... ok\ntest core::case_15 ... ok\ntest core::case_16 ... ok\ntest core::case_17 ... ok\ntest core::case_18 ... ok\ntest core::case_19 ... ok\ntest core::case_20 ... ok\ntest core::case_21 ... ok\ntest core::case_22 ... ok\ntest core::case_23 ... ok\ntest core::conservation ... FAILED\n\nfailures:\n\n---- core::conservation stdout ----\nthread 'core::conservation' panicked at src/core.rs:42:9:\nassertion `left == right` failed\n  left: 10\n right: 9\ntest result: FAILED. 24 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s\n"
+}
