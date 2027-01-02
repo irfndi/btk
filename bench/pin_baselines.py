@@ -9,6 +9,10 @@ import subprocess
 
 def execute(argv, cwd, *, data=None):
     env = os.environ | {"NO_COLOR": "1", "RTK_TELEMETRY_DISABLED": "1"}
+    env.pop("TOKF_PRESERVE_COLOR", None)
+    binary = argv[0]
+    if os.sep in binary or (os.altsep and os.altsep in binary):
+        argv = [os.path.abspath(binary), *argv[1:]]
     proc = subprocess.run(argv, cwd=cwd, env=env, input=data, capture_output=True, timeout=30, check=False)
     if proc.returncode != 0:
         raise SystemExit(f"{argv}: exit {proc.returncode}\n{proc.stderr.decode(errors='replace')}")

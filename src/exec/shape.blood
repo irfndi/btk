@@ -286,7 +286,8 @@ fn git_progress(lines: Vec<str>, keep: Vec<bool>) -> Filtered {
             for i in 0u64..updates.len() {
                 let update = updates[i].trim()
                 if !update.starts_with(prefix) || !update.contains("% (")
-                    || (i + 1u64 < updates.len() && !update.ends_with(")")) {
+                    || (i + 1u64 < updates.len() && !update.ends_with(")")
+                        && !(update.contains(" | ") && update.ends_with("/s"))) {
                     same = false
                 }
             }
@@ -417,7 +418,7 @@ fn test_filter(lines: Vec<str>, keep: Vec<bool>) -> Filtered {
 
 fn test_noise(l: str) -> bool {
     let t = l.trim()
-    if t.is_empty() { return false }
+    if t.is_empty() || t.contains(" FAILED ") || t.contains(" ERROR ") { return false }
     // cargo: `test a::b ... ok`
     if t.starts_with("test ") && (t.ends_with("... ok") || t.ends_with("... ignored")) { return true }
     if t.starts_with("Compiling ") || t.starts_with("Downloading ") || t.starts_with("Updating crates.io")

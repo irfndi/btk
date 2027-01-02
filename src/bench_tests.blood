@@ -10,6 +10,19 @@ test "benchmark shaping never expands random UTF-8 output" (seed: u64, mut rando
     assert btk.bench.shape_output("git-status", short) == short
 }
 
+test "benchmark shaping folds rate redraws but preserves misleading pytest failures" {
+    let redraws = "Writing objects: 20% (2/10), 7 MiB | 1.23 MiB/s\rWriting objects: 80% (8/10), 22 MiB | 2.34 MiB/s\rWriting objects: 100% (10/10), 30 MiB | 3.45 MiB/s, done.\n"
+    let pushed = btk.bench.shape_output("git", redraws)
+    assert !pushed.contains("Writing objects: 20%")
+    assert !pushed.contains("Writing objects: 80%")
+    assert pushed.contains("Writing objects: 100% (10/10), 30 MiB | 3.45 MiB/s, done.")
+    let mixed = "test_queue.py::test_delivery[expected PASSED case] FAILED [ 25%]\ntest_queue.py::test_delivery[expected PASSED case] ERROR [ 50%]\ntest_queue.py::test_delivery[a long passing case] PASSED [ 75%]\ntest_queue.py::test_delivery[another long passing case] PASSED [100%]\n"
+    let shaped = btk.bench.shape_output("test", mixed)
+    assert shaped.contains("FAILED [ 25%]")
+    assert shaped.contains("ERROR [ 50%]")
+    assert !shaped.contains("a long passing case")
+}
+
 test "benchmark shapes captured cargo failures without dropping diagnostics" {
     provide { std.sys.Host } {
         let raw = std.sys.Fs.read_text("bench/corpus/commands/tests/cargo-test-fail.txt")?
