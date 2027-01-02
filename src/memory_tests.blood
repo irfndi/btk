@@ -358,6 +358,8 @@ test "codex rollout e2e: real redacted fixture ingests and searches" {
     assert sc == 0u8
     assert sout.contains("\"query\":\"git\"")
     assert sout.contains("git log -n 25 --stat")
+    assert sout.contains("01a2d402-2f2e-7411-9796-02b86e01f71e")
+    assert !sout.contains("environment_context")
 
     let (lc, lout, _) = run_shell("BTK_HOME=$home $bin memory list --limit 50")
     assert lc == 0u8

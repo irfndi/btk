@@ -529,6 +529,19 @@ fn emit_function_args(mut items: Vec<Item>, ts: i64, tool: str, args: str, sessi
     }
 }
 
+/// Keyword matching alone misses failures like `No such file or directory`; Codex output
+/// carries the exit status either as `Process exited with code N` (plain text) or as
+/// `"exit_code": N` in the JSON envelope's metadata.
+fn output_failed(raw: str) -> bool {
+    if looks_error(raw) {
+        return true
+    }
+    if raw.contains("Process exited with code") && !raw.contains("Process exited with code 0") {
+        return true
+    }
+    raw.contains("\"exit_code\"") && !raw.contains("\"exit_code\": 0") && !raw.contains("\"exit_code\":0")
+}
+
 /// A Codex `function_call_output` is either plain text or a JSON envelope
 /// (`{"output": "...", "metadata": {...}}`); unwrap the envelope when present.
 fn unwrap_output_text(raw: str) -> str {
@@ -1152,7 +1165,7 @@ fn collect_items_from_files(
             .Some(h) => h.clone(),
             .None => infer_harness(f),
         }
-        let session = file_stem(f)
+        let session = if harness == "codex" { codex_session_from_file(f) } else { file_stem(f) }
         if is_sqlite_path(f) {
             ingest_sqlite_file(f, harness, session, mut items, mut stats)
         } else {
