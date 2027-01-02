@@ -6,6 +6,7 @@
   "commands": [
     {
       "id": "git-status-dirty",
+      "argv": ["git", "status"],
       "category": "git",
       "path": "commands/git/git-status-dirty.txt",
       "exit_code": 0,
@@ -26,6 +27,7 @@
     },
     {
       "id": "git-diff-multi",
+      "argv": ["git", "diff"],
       "category": "git",
       "path": "commands/git/git-diff-multi.txt",
       "exit_code": 0,
@@ -47,6 +49,7 @@
     },
     {
       "id": "git-log-verbose",
+      "argv": ["git", "log"],
       "category": "git",
       "path": "commands/git/git-log-verbose.txt",
       "exit_code": 0,
@@ -67,6 +70,7 @@
     },
     {
       "id": "git-push-verbose",
+      "argv": ["git", "push"],
       "category": "git",
       "path": "commands/git/git-push-verbose.txt",
       "exit_code": 0,
@@ -87,6 +91,7 @@
     },
     {
       "id": "cargo-test-pass",
+      "argv": ["cargo", "test"],
       "category": "tests",
       "path": "commands/tests/cargo-test-pass.txt",
       "exit_code": 0,
@@ -107,6 +112,7 @@
     },
     {
       "id": "cargo-test-fail",
+      "argv": ["cargo", "test"],
       "category": "tests",
       "path": "commands/tests/cargo-test-fail.txt",
       "exit_code": 101,
@@ -128,6 +134,7 @@
     },
     {
       "id": "pytest-mixed",
+      "argv": ["pytest"],
       "category": "tests",
       "path": "commands/tests/pytest-mixed.txt",
       "exit_code": 1,
@@ -149,6 +156,7 @@
     },
     {
       "id": "vitest-run",
+      "argv": ["vitest", "run"],
       "category": "tests",
       "path": "commands/tests/vitest-run.txt",
       "exit_code": 0,
@@ -170,6 +178,7 @@
     },
     {
       "id": "blood-test",
+      "argv": ["blood", "test"],
       "category": "tests",
       "path": "commands/tests/blood-test.txt",
       "exit_code": 0,
@@ -190,6 +199,7 @@
     },
     {
       "id": "ls-la-large",
+      "argv": ["ls", "-la"],
       "category": "files",
       "path": "commands/files/ls-la-large.txt",
       "exit_code": 0,
@@ -210,6 +220,7 @@
     },
     {
       "id": "find-tree",
+      "argv": ["find"],
       "category": "files",
       "path": "commands/files/find-tree.txt",
       "exit_code": 0,
@@ -230,6 +241,7 @@
     },
     {
       "id": "rg-search-hits",
+      "argv": ["rg"],
       "category": "files",
       "path": "commands/files/rg-search-hits.txt",
       "exit_code": 0,
@@ -250,6 +262,7 @@
     },
     {
       "id": "cargo-build-warnings",
+      "argv": ["cargo", "build"],
       "category": "build",
       "path": "commands/build/cargo-build-warnings.txt",
       "exit_code": 0,
@@ -270,6 +283,7 @@
     },
     {
       "id": "tsc-errors",
+      "argv": ["tsc", "--noEmit"],
       "category": "build",
       "path": "commands/build/tsc-errors.txt",
       "exit_code": 2,
@@ -291,6 +305,7 @@
     },
     {
       "id": "docker-build",
+      "argv": ["docker", "build"],
       "category": "build",
       "path": "commands/build/docker-build.txt",
       "exit_code": 0,
@@ -351,6 +366,7 @@
     },
     {
       "id": "existing-cargo-test",
+      "argv": ["cargo", "test"],
       "category": "tests",
       "path": "../../tests/fixtures/cargo_test.txt",
       "exit_code": 101,
@@ -372,6 +388,7 @@
     },
     {
       "id": "existing-typing-errors",
+      "argv": ["tsc", "--noEmit"],
       "category": "build",
       "path": "../../tests/fixtures/tsc.txt",
       "exit_code": 2,

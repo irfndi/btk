@@ -41,8 +41,10 @@ reuse `tests/fixtures` directly. Terminal controls in the capture files are
 intentional.
 
 The benchmark measures output shaping, not the whole BTK product or child
-command runtime. It uses the production Blood shaper on the captured output,
-with no recall pointer overhead. If shaping would make the output longer,
+command runtime. It uses the production Blood shaper and its built-in filter
+packs, never local overrides. The optional fixture `argv` selects command-specific
+packs; the runner does not execute it. Replay excludes recall pointer overhead.
+If shaping would make the output longer,
 the runner keeps the original rather than cutting it to fit.
 `exit_code_preserved` checks the status carried alongside that capture during
 replay; real subprocess status, stderr, tee, recall, and bypass are separately

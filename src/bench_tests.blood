@@ -70,6 +70,20 @@ test "e2e: btk bench reports pinned and live measurements plus separate session 
         assert exit_of(json) == 0u64
         let report = std.json.decode<btk.bench.Report>(json.stdout)?
         assert report.reference_mode == "pinned"
+        let path = "bench/corpus/commands/git"
+        let packs = btk.exec.packs.builtins()
+        let git_diff = std.sys.Fs.read_text("$path/git-diff-multi.txt")?
+        let packed_diff = btk.exec.shape.fail_open_with_packs(.GitDiff, ["git", "diff"], packs, git_diff, std.u64.MAX)
+        assert packed_diff.len() < btk.bench.shape_output("git-diff", git_diff).len()
+        let git_status = std.sys.Fs.read_text("$path/git-status-dirty.txt")?
+        let git_log = std.sys.Fs.read_text("$path/git-log-verbose.txt")?
+        let git_push = std.sys.Fs.read_text("$path/git-push-verbose.txt")?
+        let packed_status = btk.exec.shape.fail_open_with_packs(.GitStatus, ["git", "status"], packs, git_status, std.u64.MAX)
+        let packed_log = btk.exec.shape.fail_open_with_packs(.GitLog, ["git", "log"], packs, git_log, std.u64.MAX)
+        let packed_push = btk.exec.shape.fail_open_with_packs(.Git, ["git", "push"], packs, git_push, std.u64.MAX)
+        assert report.categories[0u64].tokens.btk == btk.ledger.estimate_tokens(packed_diff)
+            + btk.ledger.estimate_tokens(packed_status) + btk.ledger.estimate_tokens(packed_log)
+            + btk.ledger.estimate_tokens(packed_push)
         let categories = Vec.new<str>()
         for row in report.categories { categories.push(row.category.clone()) }
         assert categories == ["git", "tests", "files", "build", "logs"]

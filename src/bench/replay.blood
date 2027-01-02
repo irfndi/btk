@@ -14,6 +14,7 @@ struct Fixture {
     exit_code: u8,
     capability: Vec<str>,
     filter: str,
+    argv: Option<Vec<str>>,
     rtk: Reference,
     tokf: Reference,
 }
@@ -118,10 +119,16 @@ pub fn shape_output(category: str, raw: str) -> str {
     btk.exec.shape.fail_open(kind, raw, std.u64.MAX)
 }
 
-fn shape_replay(category: str, raw: Replay) -> Replay {
+fn shape_replay(fixture: Fixture, packs: Vec<btk.exec.packs.Pack>, raw: Replay) -> Replay {
     // On failure, filters that don't recognize diagnostics only normalize/repeat-fold.
-    let kind = if raw.exit_code != 0u8 && category != "test" { "generic" } else { category.clone() }
-    Replay { output: shape_output(kind, raw.output), exit_code: raw.exit_code }
+    let kind: btk.exec.classify.Kind = if raw.exit_code != 0u8 && fixture.filter != "test" {
+        .Generic
+    } else {
+        btk.exec.classify.parse(fixture.filter) ?? .Generic
+    }
+    let argv = fixture.argv ?? Vec.new<str>()
+    let output = btk.exec.shape.fail_open_with_packs(kind, argv.view_of(), packs, raw.output, std.u64.MAX)
+    Replay { output: output, exit_code: raw.exit_code }
 }
 
 fn zero() -> Comparison {
@@ -263,6 +270,7 @@ pub fn replay_corpus(root: str) -> Result<Report, str> needs { std.sys.Fs, std.s
         .Err(msg) => return .Err(msg),
     }
     let measured = Vec.new<Measurement>()
+    let packs = btk.exec.packs.builtins()
     let category_names = Vec.new<str>()
     let rtk_passthrough = 0u64
     let tokf_passthrough = 0u64
@@ -280,7 +288,7 @@ pub fn replay_corpus(root: str) -> Result<Report, str> needs { std.sys.Fs, std.s
         let raw = std.sys.Fs.read_text(path) catch { _ => return .Err("cannot read $path") }
         let capture = Replay { output: raw, exit_code: fixture.exit_code }
         let timer = std.time.Timer.start()
-        let shaped = shape_replay(fixture.filter, capture)
+        let shaped = shape_replay(fixture, packs, capture)
         let elapsed = timer.elapsed_ns() / 1000u64
         if shaped.output.len() > capture.output.len() { expands += 1u64 }
         if shaped.exit_code != capture.exit_code { bad_exits += 1u64 }
